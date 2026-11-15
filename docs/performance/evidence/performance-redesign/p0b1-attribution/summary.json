@@ -1,0 +1,2778 @@
+[
+  {
+    "label": "performance-redesign-p0b1-wet3",
+    "status": "success",
+    "tick_oracles": 3,
+    "stages": [
+      {
+        "allocated_bytes": 80552318,
+        "allocations": 102271,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 38310,
+            "history.encoded_records": 38,
+            "history.frame_hash_bytes": 45912,
+            "store.frame_range_bytes": 30648,
+            "store.record_index_rows": 146
+          },
+          "timings": {
+            "bundle.save": {
+              "calls": 1,
+              "exclusive_ns": 21622526,
+              "inclusive_ns": 24512724
+            },
+            "history.decode_history_frame": {
+              "calls": 10,
+              "exclusive_ns": 53421,
+              "inclusive_ns": 87081
+            },
+            "history.digest": {
+              "calls": 12,
+              "exclusive_ns": 42120,
+              "inclusive_ns": 42120
+            },
+            "history.encode_history_frame": {
+              "calls": 2,
+              "exclusive_ns": 10930,
+              "inclusive_ns": 19390
+            },
+            "reader.event": {
+              "calls": 40,
+              "exclusive_ns": 219330,
+              "inclusive_ns": 310131
+            },
+            "reader.indexed_frame": {
+              "calls": 40,
+              "exclusive_ns": 62920,
+              "inclusive_ns": 90801
+            },
+            "reader.validate_catalog_indexes": {
+              "calls": 6,
+              "exclusive_ns": 2209925,
+              "inclusive_ns": 2276236
+            },
+            "store.catalog_publication": {
+              "calls": 2,
+              "exclusive_ns": 1978575,
+              "inclusive_ns": 2182016
+            },
+            "store.directory_sync": {
+              "calls": 8,
+              "exclusive_ns": 4406302,
+              "inclusive_ns": 4406302
+            },
+            "store.flush_durable": {
+              "calls": 4,
+              "exclusive_ns": 86410,
+              "inclusive_ns": 5365635
+            },
+            "store.insert_indexes": {
+              "calls": 2,
+              "exclusive_ns": 171541,
+              "inclusive_ns": 171541
+            },
+            "store.read_frame_range": {
+              "calls": 8,
+              "exclusive_ns": 55421,
+              "inclusive_ns": 55421
+            },
+            "store.segment_sync": {
+              "calls": 2,
+              "exclusive_ns": 1580895,
+              "inclusive_ns": 1580895
+            }
+          }
+        },
+        "elapsed_ns": 112224859,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 7624692,
+        "memory": {
+          "peak_rss_kib": 35560,
+          "rss_kib": 31424
+        },
+        "process_cpu_ticks": 4,
+        "process_peak_heap_bytes": 30532448,
+        "stage": "bootstrap",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 1571211769,
+        "allocations": 9389366,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 45121466,
+            "history.encoded_records": 169821,
+            "history.frame_hash_bytes": 90235596,
+            "hydrology.coarse_processes": 0,
+            "hydrology.proposal_events": 39008,
+            "hydrology.transfer_receipts": 70564,
+            "store.frame_range_bytes": 7321
+          },
+          "timings": {
+            "action": {
+              "calls": 1,
+              "exclusive_ns": 350,
+              "inclusive_ns": 350
+            },
+            "checkpoint.if_due": {
+              "calls": 1,
+              "exclusive_ns": 240,
+              "inclusive_ns": 240
+            },
+            "cognition": {
+              "calls": 1,
+              "exclusive_ns": 580,
+              "inclusive_ns": 580
+            },
+            "dag.commit": {
+              "calls": 1,
+              "exclusive_ns": 2060256,
+              "inclusive_ns": 126439492
+            },
+            "dag.index": {
+              "calls": 1,
+              "exclusive_ns": 6773470,
+              "inclusive_ns": 6773470
+            },
+            "dag.install": {
+              "calls": 1,
+              "exclusive_ns": 14614584,
+              "inclusive_ns": 14614584
+            },
+            "dag.order": {
+              "calls": 1,
+              "exclusive_ns": 56402931,
+              "inclusive_ns": 56402931
+            },
+            "dag.resolve": {
+              "calls": 1,
+              "exclusive_ns": 35355607,
+              "inclusive_ns": 35355607
+            },
+            "dag.validate": {
+              "calls": 1,
+              "exclusive_ns": 11232644,
+              "inclusive_ns": 11232644
+            },
+            "history.decode_history_frame": {
+              "calls": 2,
+              "exclusive_ns": 84008424,
+              "inclusive_ns": 91355316
+            },
+            "history.digest": {
+              "calls": 3,
+              "exclusive_ns": 14753314,
+              "inclusive_ns": 14753314
+            },
+            "history.encode_history_frame": {
+              "calls": 1,
+              "exclusive_ns": 83336392,
+              "inclusive_ns": 90742814
+            },
+            "history.overlay_append": {
+              "calls": 1,
+              "exclusive_ns": 38280735,
+              "inclusive_ns": 1451033575
+            },
+            "history.prepare": {
+              "calls": 1,
+              "exclusive_ns": 7780704,
+              "inclusive_ns": 7780704
+            },
+            "history.publish": {
+              "calls": 1,
+              "exclusive_ns": 233775317,
+              "inclusive_ns": 3274130364
+            },
+            "history.stage_evidence": {
+              "calls": 4,
+              "exclusive_ns": 720959396,
+              "inclusive_ns": 2065474602
+            },
+            "history.validate_records": {
+              "calls": 2,
+              "exclusive_ns": 181142786,
+              "inclusive_ns": 2819997212
+            },
+            "hydrology.anchor_after_state": {
+              "calls": 1,
+              "exclusive_ns": 9296209,
+              "inclusive_ns": 9296209
+            },
+            "hydrology.commit": {
+              "calls": 1,
+              "exclusive_ns": 79453119,
+              "inclusive_ns": 2431777118
+            },
+            "hydrology.dag_build": {
+              "calls": 1,
+              "exclusive_ns": 69203139,
+              "inclusive_ns": 69203139
+            },
+            "hydrology.evidence": {
+              "calls": 1,
+              "exclusive_ns": 102315539,
+              "inclusive_ns": 102315539
+            },
+            "hydrology.execute": {
+              "calls": 1,
+              "exclusive_ns": 10406071,
+              "inclusive_ns": 2588243310
+            },
+            "legacy.hydrology.build_after_state": {
+              "calls": 1,
+              "exclusive_ns": 191040,
+              "inclusive_ns": 191040
+            },
+            "legacy.hydrology.build_conservation": {
+              "calls": 1,
+              "exclusive_ns": 151090,
+              "inclusive_ns": 151090
+            },
+            "legacy.hydrology.coarse_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 810,
+              "inclusive_ns": 810
+            },
+            "legacy.hydrology.coarse_vertical_pass": {
+              "calls": 2,
+              "exclusive_ns": 460,
+              "inclusive_ns": 460
+            },
+            "legacy.hydrology.propose": {
+              "calls": 1,
+              "exclusive_ns": 11876076,
+              "inclusive_ns": 146060121
+            },
+            "legacy.hydrology.route": {
+              "calls": 2,
+              "exclusive_ns": 92818370,
+              "inclusive_ns": 92818370
+            },
+            "legacy.hydrology.substage_boundary_export": {
+              "calls": 1,
+              "exclusive_ns": 110,
+              "inclusive_ns": 110
+            },
+            "legacy.hydrology.substage_conveyance": {
+              "calls": 1,
+              "exclusive_ns": 14091523,
+              "inclusive_ns": 14091523
+            },
+            "legacy.hydrology.substage_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 130,
+              "inclusive_ns": 130
+            },
+            "legacy.hydrology.substage_forcing": {
+              "calls": 1,
+              "exclusive_ns": 6660,
+              "inclusive_ns": 6660
+            },
+            "legacy.hydrology.substage_infiltration": {
+              "calls": 1,
+              "exclusive_ns": 11858296,
+              "inclusive_ns": 11858296
+            },
+            "legacy.hydrology.substage_percolation": {
+              "calls": 1,
+              "exclusive_ns": 15065556,
+              "inclusive_ns": 15065556
+            },
+            "lifecycle": {
+              "calls": 1,
+              "exclusive_ns": 800,
+              "inclusive_ns": 800
+            },
+            "mana": {
+              "calls": 1,
+              "exclusive_ns": 851563,
+              "inclusive_ns": 851563
+            },
+            "perception": {
+              "calls": 1,
+              "exclusive_ns": 1820,
+              "inclusive_ns": 1820
+            },
+            "physics": {
+              "calls": 1,
+              "exclusive_ns": 417391,
+              "inclusive_ns": 2593481646
+            },
+            "reader.event": {
+              "calls": 5,
+              "exclusive_ns": 246211,
+              "inclusive_ns": 326601
+            },
+            "reader.evidence": {
+              "calls": 384849,
+              "exclusive_ns": 3983328582,
+              "inclusive_ns": 3983328582
+            },
+            "reader.indexed_frame": {
+              "calls": 5,
+              "exclusive_ns": 51020,
+              "inclusive_ns": 80390
+            },
+            "resolution": {
+              "calls": 1,
+              "exclusive_ns": 27190,
+              "inclusive_ns": 27190
+            },
+            "runtime.summary": {
+              "calls": 1,
+              "exclusive_ns": 2407808,
+              "inclusive_ns": 2407808
+            },
+            "runtime.tick": {
+              "calls": 1,
+              "exclusive_ns": 4720,
+              "inclusive_ns": 6062727271
+            },
+            "store.read_frame_range": {
+              "calls": 1,
+              "exclusive_ns": 8340,
+              "inclusive_ns": 8340
+            },
+            "tick.boundary_validation": {
+              "calls": 1,
+              "exclusive_ns": 10763643,
+              "inclusive_ns": 10763643
+            },
+            "tick.close": {
+              "calls": 1,
+              "exclusive_ns": 157403745,
+              "inclusive_ns": 3465716603
+            },
+            "tick.preimage": {
+              "calls": 1,
+              "exclusive_ns": 2510,
+              "inclusive_ns": 234191
+            }
+          }
+        },
+        "elapsed_ns": 6062728311,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 230971348,
+        "memory": {
+          "peak_rss_kib": 380744,
+          "rss_kib": 337524
+        },
+        "process_cpu_ticks": 604,
+        "process_peak_heap_bytes": 357450399,
+        "stage": "tick",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 2564986100,
+        "allocations": 14269185,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 121143594,
+            "history.encoded_records": 165518,
+            "history.frame_hash_bytes": 159154633,
+            "hydrology.coarse_processes": 18422,
+            "hydrology.proposal_events": 30573,
+            "hydrology.transfer_receipts": 35211,
+            "store.frame_range_bytes": 166265060,
+            "store.full_frame_scans": 1,
+            "store.record_index_rows": 1299630
+          },
+          "timings": {
+            "action": {
+              "calls": 1,
+              "exclusive_ns": 440,
+              "inclusive_ns": 440
+            },
+            "checkpoint.if_due": {
+              "calls": 1,
+              "exclusive_ns": 74768275,
+              "inclusive_ns": 76436922
+            },
+            "cognition": {
+              "calls": 1,
+              "exclusive_ns": 650,
+              "inclusive_ns": 650
+            },
+            "dag.commit": {
+              "calls": 1,
+              "exclusive_ns": 6027578,
+              "inclusive_ns": 261908021
+            },
+            "dag.index": {
+              "calls": 1,
+              "exclusive_ns": 20267931,
+              "inclusive_ns": 20267931
+            },
+            "dag.install": {
+              "calls": 1,
+              "exclusive_ns": 31084534,
+              "inclusive_ns": 31084534
+            },
+            "dag.order": {
+              "calls": 1,
+              "exclusive_ns": 114103735,
+              "inclusive_ns": 114103735
+            },
+            "dag.resolve": {
+              "calls": 1,
+              "exclusive_ns": 69087059,
+              "inclusive_ns": 69087059
+            },
+            "dag.validate": {
+              "calls": 1,
+              "exclusive_ns": 21337184,
+              "inclusive_ns": 21337184
+            },
+            "history.decode_history_frame": {
+              "calls": 4,
+              "exclusive_ns": 247584028,
+              "inclusive_ns": 266680585
+            },
+            "history.digest": {
+              "calls": 5,
+              "exclusive_ns": 25276655,
+              "inclusive_ns": 25276655
+            },
+            "history.encode_history_frame": {
+              "calls": 1,
+              "exclusive_ns": 76049861,
+              "inclusive_ns": 82229959
+            },
+            "history.overlay_append": {
+              "calls": 1,
+              "exclusive_ns": 54158543,
+              "inclusive_ns": 1011965799
+            },
+            "history.prepare": {
+              "calls": 1,
+              "exclusive_ns": 10979473,
+              "inclusive_ns": 10979473
+            },
+            "history.publish": {
+              "calls": 1,
+              "exclusive_ns": 407746703,
+              "inclusive_ns": 6028953234
+            },
+            "history.stage_evidence": {
+              "calls": 4,
+              "exclusive_ns": 444938668,
+              "inclusive_ns": 1238449264
+            },
+            "history.validate_records": {
+              "calls": 2,
+              "exclusive_ns": 202189237,
+              "inclusive_ns": 1852014079
+            },
+            "hydrology.anchor_after_state": {
+              "calls": 1,
+              "exclusive_ns": 8285245,
+              "inclusive_ns": 8285245
+            },
+            "hydrology.commit": {
+              "calls": 1,
+              "exclusive_ns": 113045942,
+              "inclusive_ns": 1796251369
+            },
+            "hydrology.dag_build": {
+              "calls": 1,
+              "exclusive_ns": 124694967,
+              "inclusive_ns": 124694967
+            },
+            "hydrology.evidence": {
+              "calls": 1,
+              "exclusive_ns": 68446127,
+              "inclusive_ns": 68446127
+            },
+            "hydrology.execute": {
+              "calls": 1,
+              "exclusive_ns": 11606206,
+              "inclusive_ns": 1907318215
+            },
+            "legacy.hydrology.build_after_state": {
+              "calls": 1,
+              "exclusive_ns": 194811,
+              "inclusive_ns": 194811
+            },
+            "legacy.hydrology.build_conservation": {
+              "calls": 1,
+              "exclusive_ns": 143380,
+              "inclusive_ns": 143380
+            },
+            "legacy.hydrology.coarse_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 790,
+              "inclusive_ns": 790
+            },
+            "legacy.hydrology.coarse_vertical_pass": {
+              "calls": 2,
+              "exclusive_ns": 16833401,
+              "inclusive_ns": 16833401
+            },
+            "legacy.hydrology.propose": {
+              "calls": 1,
+              "exclusive_ns": 14761544,
+              "inclusive_ns": 99460640
+            },
+            "legacy.hydrology.route": {
+              "calls": 2,
+              "exclusive_ns": 54487385,
+              "inclusive_ns": 54487385
+            },
+            "legacy.hydrology.substage_boundary_export": {
+              "calls": 1,
+              "exclusive_ns": 60,
+              "inclusive_ns": 60
+            },
+            "legacy.hydrology.substage_conveyance": {
+              "calls": 1,
+              "exclusive_ns": 13037089,
+              "inclusive_ns": 13037089
+            },
+            "legacy.hydrology.substage_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 130,
+              "inclusive_ns": 130
+            },
+            "legacy.hydrology.substage_forcing": {
+              "calls": 1,
+              "exclusive_ns": 1010,
+              "inclusive_ns": 1010
+            },
+            "legacy.hydrology.substage_infiltration": {
+              "calls": 1,
+              "exclusive_ns": 550,
+              "inclusive_ns": 550
+            },
+            "legacy.hydrology.substage_percolation": {
+              "calls": 1,
+              "exclusive_ns": 490,
+              "inclusive_ns": 490
+            },
+            "lifecycle": {
+              "calls": 1,
+              "exclusive_ns": 1120,
+              "inclusive_ns": 1120
+            },
+            "mana": {
+              "calls": 1,
+              "exclusive_ns": 1443404,
+              "inclusive_ns": 1443404
+            },
+            "open.scan_records": {
+              "calls": 1,
+              "exclusive_ns": 64071,
+              "inclusive_ns": 96071
+            },
+            "perception": {
+              "calls": 1,
+              "exclusive_ns": 1520,
+              "inclusive_ns": 1520
+            },
+            "physics": {
+              "calls": 1,
+              "exclusive_ns": 660002,
+              "inclusive_ns": 1912605691
+            },
+            "reader.event": {
+              "calls": 4,
+              "exclusive_ns": 47390,
+              "inclusive_ns": 47390
+            },
+            "reader.evidence": {
+              "calls": 229227,
+              "exclusive_ns": 2443288048,
+              "inclusive_ns": 2443288048
+            },
+            "resolution": {
+              "calls": 1,
+              "exclusive_ns": 33150,
+              "inclusive_ns": 33150
+            },
+            "runtime.summary": {
+              "calls": 1,
+              "exclusive_ns": 2443687,
+              "inclusive_ns": 2443687
+            },
+            "runtime.tick": {
+              "calls": 1,
+              "exclusive_ns": 5360,
+              "inclusive_ns": 8155933352
+            },
+            "store.catalog_publication": {
+              "calls": 1,
+              "exclusive_ns": 397576882,
+              "inclusive_ns": 3470823482
+            },
+            "store.directory_sync": {
+              "calls": 6,
+              "exclusive_ns": 3307591,
+              "inclusive_ns": 3307591
+            },
+            "store.flush_durable": {
+              "calls": 3,
+              "exclusive_ns": 54056924,
+              "inclusive_ns": 3553233961
+            },
+            "store.insert_indexes": {
+              "calls": 2,
+              "exclusive_ns": 2870738868,
+              "inclusive_ns": 2870738868
+            },
+            "store.read_frame_range": {
+              "calls": 4,
+              "exclusive_ns": 13716751,
+              "inclusive_ns": 13716751
+            },
+            "store.segment_sync": {
+              "calls": 1,
+              "exclusive_ns": 28330925,
+              "inclusive_ns": 28330925
+            },
+            "tick.boundary_validation": {
+              "calls": 1,
+              "exclusive_ns": 14985355,
+              "inclusive_ns": 14985355
+            },
+            "tick.close": {
+              "calls": 1,
+              "exclusive_ns": 94089703,
+              "inclusive_ns": 6239395410
+            },
+            "tick.preimage": {
+              "calls": 1,
+              "exclusive_ns": 2920,
+              "inclusive_ns": 2920
+            }
+          }
+        },
+        "elapsed_ns": 8155934312,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 128915602,
+        "memory": {
+          "peak_rss_kib": 915108,
+          "rss_kib": 820404
+        },
+        "process_cpu_ticks": 798,
+        "process_peak_heap_bytes": 838666172,
+        "stage": "tick",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 1691955807,
+        "allocations": 10412974,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 74727575,
+            "history.encoded_records": 161401,
+            "history.frame_hash_bytes": 111436745,
+            "hydrology.coarse_processes": 18422,
+            "hydrology.proposal_events": 30292,
+            "hydrology.transfer_receipts": 31651,
+            "store.frame_range_bytes": 38018385
+          },
+          "timings": {
+            "action": {
+              "calls": 1,
+              "exclusive_ns": 570,
+              "inclusive_ns": 570
+            },
+            "checkpoint.if_due": {
+              "calls": 1,
+              "exclusive_ns": 150,
+              "inclusive_ns": 150
+            },
+            "cognition": {
+              "calls": 1,
+              "exclusive_ns": 600,
+              "inclusive_ns": 600
+            },
+            "dag.commit": {
+              "calls": 1,
+              "exclusive_ns": 7001291,
+              "inclusive_ns": 255823823
+            },
+            "dag.index": {
+              "calls": 1,
+              "exclusive_ns": 19387688,
+              "inclusive_ns": 19387688
+            },
+            "dag.install": {
+              "calls": 1,
+              "exclusive_ns": 33818872,
+              "inclusive_ns": 33818872
+            },
+            "dag.order": {
+              "calls": 1,
+              "exclusive_ns": 114227955,
+              "inclusive_ns": 114227955
+            },
+            "dag.resolve": {
+              "calls": 1,
+              "exclusive_ns": 59386140,
+              "inclusive_ns": 59386140
+            },
+            "dag.validate": {
+              "calls": 1,
+              "exclusive_ns": 22001877,
+              "inclusive_ns": 22001877
+            },
+            "history.decode_history_frame": {
+              "calls": 3,
+              "exclusive_ns": 144485158,
+              "inclusive_ns": 157955639
+            },
+            "history.digest": {
+              "calls": 4,
+              "exclusive_ns": 19470049,
+              "inclusive_ns": 19470049
+            },
+            "history.encode_history_frame": {
+              "calls": 1,
+              "exclusive_ns": 71250026,
+              "inclusive_ns": 77249594
+            },
+            "history.overlay_append": {
+              "calls": 1,
+              "exclusive_ns": 37072062,
+              "inclusive_ns": 905579438
+            },
+            "history.prepare": {
+              "calls": 1,
+              "exclusive_ns": 9530049,
+              "inclusive_ns": 9530049
+            },
+            "history.publish": {
+              "calls": 1,
+              "exclusive_ns": 283993168,
+              "inclusive_ns": 2205468948
+            },
+            "history.stage_evidence": {
+              "calls": 4,
+              "exclusive_ns": 446568463,
+              "inclusive_ns": 1241829084
+            },
+            "history.validate_records": {
+              "calls": 2,
+              "exclusive_ns": 173697283,
+              "inclusive_ns": 1736244489
+            },
+            "hydrology.anchor_after_state": {
+              "calls": 1,
+              "exclusive_ns": 8046914,
+              "inclusive_ns": 8046914
+            },
+            "hydrology.commit": {
+              "calls": 1,
+              "exclusive_ns": 119438562,
+              "inclusive_ns": 1787581575
+            },
+            "hydrology.dag_build": {
+              "calls": 1,
+              "exclusive_ns": 110373994,
+              "inclusive_ns": 110373994
+            },
+            "hydrology.evidence": {
+              "calls": 1,
+              "exclusive_ns": 66125490,
+              "inclusive_ns": 66125490
+            },
+            "hydrology.execute": {
+              "calls": 1,
+              "exclusive_ns": 9648419,
+              "inclusive_ns": 1899350022
+            },
+            "legacy.hydrology.build_after_state": {
+              "calls": 1,
+              "exclusive_ns": 210331,
+              "inclusive_ns": 210331
+            },
+            "legacy.hydrology.build_conservation": {
+              "calls": 1,
+              "exclusive_ns": 146531,
+              "inclusive_ns": 146531
+            },
+            "legacy.hydrology.coarse_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 9990,
+              "inclusive_ns": 9990
+            },
+            "legacy.hydrology.coarse_vertical_pass": {
+              "calls": 2,
+              "exclusive_ns": 19259558,
+              "inclusive_ns": 19259558
+            },
+            "legacy.hydrology.propose": {
+              "calls": 1,
+              "exclusive_ns": 15558596,
+              "inclusive_ns": 102120028
+            },
+            "legacy.hydrology.route": {
+              "calls": 2,
+              "exclusive_ns": 52298128,
+              "inclusive_ns": 52298128
+            },
+            "legacy.hydrology.substage_boundary_export": {
+              "calls": 1,
+              "exclusive_ns": 110,
+              "inclusive_ns": 110
+            },
+            "legacy.hydrology.substage_conveyance": {
+              "calls": 1,
+              "exclusive_ns": 14620464,
+              "inclusive_ns": 14620464
+            },
+            "legacy.hydrology.substage_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 710,
+              "inclusive_ns": 710
+            },
+            "legacy.hydrology.substage_forcing": {
+              "calls": 1,
+              "exclusive_ns": 14560,
+              "inclusive_ns": 14560
+            },
+            "legacy.hydrology.substage_infiltration": {
+              "calls": 1,
+              "exclusive_ns": 600,
+              "inclusive_ns": 600
+            },
+            "legacy.hydrology.substage_percolation": {
+              "calls": 1,
+              "exclusive_ns": 450,
+              "inclusive_ns": 450
+            },
+            "lifecycle": {
+              "calls": 1,
+              "exclusive_ns": 1450,
+              "inclusive_ns": 1450
+            },
+            "mana": {
+              "calls": 1,
+              "exclusive_ns": 1490295,
+              "inclusive_ns": 1490295
+            },
+            "perception": {
+              "calls": 1,
+              "exclusive_ns": 1690,
+              "inclusive_ns": 1690
+            },
+            "physics": {
+              "calls": 1,
+              "exclusive_ns": 672642,
+              "inclusive_ns": 1905091619
+            },
+            "reader.event": {
+              "calls": 11,
+              "exclusive_ns": 466821,
+              "inclusive_ns": 90909885
+            },
+            "reader.evidence": {
+              "calls": 217707,
+              "exclusive_ns": 2357606116,
+              "inclusive_ns": 2357606116
+            },
+            "reader.indexed_frame": {
+              "calls": 11,
+              "exclusive_ns": 110980,
+              "inclusive_ns": 90443064
+            },
+            "resolution": {
+              "calls": 1,
+              "exclusive_ns": 28960,
+              "inclusive_ns": 28960
+            },
+            "runtime.summary": {
+              "calls": 1,
+              "exclusive_ns": 2725688,
+              "inclusive_ns": 2725688
+            },
+            "runtime.tick": {
+              "calls": 1,
+              "exclusive_ns": 5940,
+              "inclusive_ns": 4283035349
+            },
+            "store.read_frame_range": {
+              "calls": 2,
+              "exclusive_ns": 3286080,
+              "inclusive_ns": 3286080
+            },
+            "tick.boundary_validation": {
+              "calls": 1,
+              "exclusive_ns": 22535778,
+              "inclusive_ns": 22535778
+            },
+            "tick.close": {
+              "calls": 1,
+              "exclusive_ns": 36454851,
+              "inclusive_ns": 2283034433
+            },
+            "tick.preimage": {
+              "calls": 1,
+              "exclusive_ns": 3250,
+              "inclusive_ns": 90654104
+            }
+          }
+        },
+        "elapsed_ns": 4283036359,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 326962588,
+        "memory": {
+          "peak_rss_kib": 915108,
+          "rss_kib": 820448
+        },
+        "process_cpu_ticks": 426,
+        "process_peak_heap_bytes": 838666172,
+        "stage": "tick",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 892474994,
+        "allocations": 3278632,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 119841720,
+            "history.frame_hash_bytes": 119841700,
+            "store.frame_range_bytes": 119841720,
+            "store.full_frame_scans": 1,
+            "store.record_index_rows": 645687
+          },
+          "timings": {
+            "bundle.save": {
+              "calls": 1,
+              "exclusive_ns": 178809802,
+              "inclusive_ns": 2137292722
+            },
+            "history.decode_history_frame": {
+              "calls": 4,
+              "exclusive_ns": 266497156,
+              "inclusive_ns": 286022805
+            },
+            "history.digest": {
+              "calls": 4,
+              "exclusive_ns": 19525649,
+              "inclusive_ns": 19525649
+            },
+            "open.scan_records": {
+              "calls": 1,
+              "exclusive_ns": 131189366,
+              "inclusive_ns": 357139609
+            },
+            "store.catalog_publication": {
+              "calls": 1,
+              "exclusive_ns": 285253343,
+              "inclusive_ns": 1567634360
+            },
+            "store.directory_sync": {
+              "calls": 6,
+              "exclusive_ns": 4043322,
+              "inclusive_ns": 4043322
+            },
+            "store.flush_durable": {
+              "calls": 2,
+              "exclusive_ns": 15442956,
+              "inclusive_ns": 1597329099
+            },
+            "store.insert_indexes": {
+              "calls": 1,
+              "exclusive_ns": 1209782337,
+              "inclusive_ns": 1209782337
+            },
+            "store.read_frame_range": {
+              "calls": 4,
+              "exclusive_ns": 12526118,
+              "inclusive_ns": 12526118
+            },
+            "store.segment_sync": {
+              "calls": 1,
+              "exclusive_ns": 14222673,
+              "inclusive_ns": 14222673
+            }
+          }
+        },
+        "elapsed_ns": 2137294262,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 150010463,
+        "memory": {
+          "peak_rss_kib": 915108,
+          "rss_kib": 820448
+        },
+        "process_cpu_ticks": 204,
+        "process_peak_heap_bytes": 838666172,
+        "stage": "save",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 7602,
+        "allocations": 37,
+        "costs": {
+          "counters": {},
+          "timings": {
+            "store.flush_durable": {
+              "calls": 1,
+              "exclusive_ns": 200,
+              "inclusive_ns": 200
+            }
+          }
+        },
+        "elapsed_ns": 48796587,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 3435,
+        "memory": {
+          "peak_rss_kib": 915108,
+          "rss_kib": 798660
+        },
+        "process_cpu_ticks": 5,
+        "process_peak_heap_bytes": 838666172,
+        "stage": "shutdown",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 4071047338,
+        "allocations": 30709217,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 1041873611,
+            "history.frame_hash_bytes": 1041873431,
+            "store.frame_range_bytes": 1125006141,
+            "store.full_frame_scans": 6
+          },
+          "timings": {
+            "bundle.open": {
+              "calls": 1,
+              "exclusive_ns": 182084286,
+              "inclusive_ns": 20621776569
+            },
+            "history.decode_history_frame": {
+              "calls": 36,
+              "exclusive_ns": 1886734710,
+              "inclusive_ns": 2060356607
+            },
+            "history.digest": {
+              "calls": 36,
+              "exclusive_ns": 173621897,
+              "inclusive_ns": 173621897
+            },
+            "open.index_validation_or_rebuild": {
+              "calls": 1,
+              "exclusive_ns": 26088237,
+              "inclusive_ns": 6197535683
+            },
+            "open.scan_records": {
+              "calls": 5,
+              "exclusive_ns": 708940883,
+              "inclusive_ns": 1630562270
+            },
+            "open.verify_checkpoints": {
+              "calls": 1,
+              "exclusive_ns": 19248679,
+              "inclusive_ns": 664908721
+            },
+            "open.verify_segments": {
+              "calls": 1,
+              "exclusive_ns": 13942182,
+              "inclusive_ns": 21856776
+            },
+            "reader.event": {
+              "calls": 45485,
+              "exclusive_ns": 267035613,
+              "inclusive_ns": 522092186
+            },
+            "reader.indexed_frame": {
+              "calls": 45488,
+              "exclusive_ns": 2222368,
+              "inclusive_ns": 255056943
+            },
+            "reader.validate_catalog_indexes": {
+              "calls": 3,
+              "exclusive_ns": 17229990498,
+              "inclusive_ns": 17971380463
+            },
+            "store.open": {
+              "calls": 1,
+              "exclusive_ns": 604101,
+              "inclusive_ns": 7488889077
+            },
+            "store.read_frame_range": {
+              "calls": 37,
+              "exclusive_ns": 111263115,
+              "inclusive_ns": 111263115
+            }
+          }
+        },
+        "elapsed_ns": 20621778429,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 202826835,
+        "memory": {
+          "peak_rss_kib": 915108,
+          "rss_kib": 800788
+        },
+        "process_cpu_ticks": 2050,
+        "process_peak_heap_bytes": 838666172,
+        "stage": "open",
+        "status": "success"
+      }
+    ]
+  },
+  {
+    "label": "performance-redesign-p0b1-wet3-final",
+    "status": "timeout",
+    "tick_oracles": 3,
+    "stages": [
+      {
+        "allocated_bytes": 80552662,
+        "allocations": 102270,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 38310,
+            "history.encoded_records": 38,
+            "history.frame_hash_bytes": 45912,
+            "sql.index_validation_query_requests": 380,
+            "sql.index_validation_returned_rows": 444,
+            "store.frame_range_bytes": 30648,
+            "store.record_index_rows": 146
+          },
+          "timings": {
+            "bundle.save": {
+              "calls": 1,
+              "exclusive_ns": 20938513,
+              "inclusive_ns": 23789502
+            },
+            "history.decode_history_frame": {
+              "calls": 10,
+              "exclusive_ns": 48540,
+              "inclusive_ns": 79340
+            },
+            "history.digest": {
+              "calls": 12,
+              "exclusive_ns": 38670,
+              "inclusive_ns": 38670
+            },
+            "history.encode_history_frame": {
+              "calls": 2,
+              "exclusive_ns": 9910,
+              "inclusive_ns": 17780
+            },
+            "reader.event": {
+              "calls": 40,
+              "exclusive_ns": 216301,
+              "inclusive_ns": 309341
+            },
+            "reader.indexed_frame": {
+              "calls": 40,
+              "exclusive_ns": 64450,
+              "inclusive_ns": 93040
+            },
+            "reader.validate_catalog_indexes": {
+              "calls": 6,
+              "exclusive_ns": 783132,
+              "inclusive_ns": 2087476
+            },
+            "reader.validate_indexed_frame": {
+              "calls": 4,
+              "exclusive_ns": 1249113,
+              "inclusive_ns": 1249113
+            },
+            "store.catalog_publication": {
+              "calls": 2,
+              "exclusive_ns": 1936026,
+              "inclusive_ns": 2126246
+            },
+            "store.directory_sync": {
+              "calls": 8,
+              "exclusive_ns": 4269953,
+              "inclusive_ns": 4269953
+            },
+            "store.flush_durable": {
+              "calls": 4,
+              "exclusive_ns": 78670,
+              "inclusive_ns": 5174405
+            },
+            "store.insert_indexes": {
+              "calls": 2,
+              "exclusive_ns": 162240,
+              "inclusive_ns": 162240
+            },
+            "store.read_frame_range": {
+              "calls": 8,
+              "exclusive_ns": 47421,
+              "inclusive_ns": 47421
+            },
+            "store.segment_sync": {
+              "calls": 2,
+              "exclusive_ns": 1550245,
+              "inclusive_ns": 1550245
+            }
+          }
+        },
+        "elapsed_ns": 106852545,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 7624728,
+        "memory": {
+          "peak_rss_kib": 35316,
+          "rss_kib": 31468
+        },
+        "process_cpu_ticks": 4,
+        "process_peak_heap_bytes": 30532490,
+        "stage": "bootstrap",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 1571211085,
+        "allocations": 9389365,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 45121466,
+            "history.encoded_records": 169821,
+            "history.frame_hash_bytes": 90235596,
+            "hydrology.coarse_processes": 0,
+            "hydrology.proposal_events": 39008,
+            "hydrology.transfer_receipts": 70564,
+            "store.frame_range_bytes": 7321
+          },
+          "timings": {
+            "action": {
+              "calls": 1,
+              "exclusive_ns": 390,
+              "inclusive_ns": 390
+            },
+            "checkpoint.if_due": {
+              "calls": 1,
+              "exclusive_ns": 3940,
+              "inclusive_ns": 3940
+            },
+            "cognition": {
+              "calls": 1,
+              "exclusive_ns": 650,
+              "inclusive_ns": 650
+            },
+            "dag.commit": {
+              "calls": 1,
+              "exclusive_ns": 2192397,
+              "inclusive_ns": 128417262
+            },
+            "dag.index": {
+              "calls": 1,
+              "exclusive_ns": 7163152,
+              "inclusive_ns": 7163152
+            },
+            "dag.install": {
+              "calls": 1,
+              "exclusive_ns": 14478964,
+              "inclusive_ns": 14478964
+            },
+            "dag.order": {
+              "calls": 1,
+              "exclusive_ns": 57621785,
+              "inclusive_ns": 57621785
+            },
+            "dag.resolve": {
+              "calls": 1,
+              "exclusive_ns": 35258148,
+              "inclusive_ns": 35258148
+            },
+            "dag.validate": {
+              "calls": 1,
+              "exclusive_ns": 11702816,
+              "inclusive_ns": 11702816
+            },
+            "history.decode_history_frame": {
+              "calls": 2,
+              "exclusive_ns": 100427796,
+              "inclusive_ns": 107733748
+            },
+            "history.digest": {
+              "calls": 3,
+              "exclusive_ns": 18706377,
+              "inclusive_ns": 18706377
+            },
+            "history.encode_history_frame": {
+              "calls": 1,
+              "exclusive_ns": 128351551,
+              "inclusive_ns": 139751976
+            },
+            "history.evidence_lookup": {
+              "calls": 128283,
+              "exclusive_ns": 35208233,
+              "inclusive_ns": 2077515130
+            },
+            "history.overlay_append": {
+              "calls": 1,
+              "exclusive_ns": 49968433,
+              "inclusive_ns": 1747476678
+            },
+            "history.prepare": {
+              "calls": 1,
+              "exclusive_ns": 12771499,
+              "inclusive_ns": 12771499
+            },
+            "history.publish": {
+              "calls": 1,
+              "exclusive_ns": 288963821,
+              "inclusive_ns": 3991152638
+            },
+            "history.stage_evidence": {
+              "calls": 4,
+              "exclusive_ns": 234610657,
+              "inclusive_ns": 2312142617
+            },
+            "history.validate_records": {
+              "calls": 2,
+              "exclusive_ns": 393725292,
+              "inclusive_ns": 3404768870
+            },
+            "hydrology.anchor_after_state": {
+              "calls": 1,
+              "exclusive_ns": 9519399,
+              "inclusive_ns": 9519399
+            },
+            "hydrology.commit": {
+              "calls": 1,
+              "exclusive_ns": 94470068,
+              "inclusive_ns": 2691795956
+            },
+            "hydrology.dag_build": {
+              "calls": 1,
+              "exclusive_ns": 67448125,
+              "inclusive_ns": 67448125
+            },
+            "hydrology.evidence": {
+              "calls": 1,
+              "exclusive_ns": 104645119,
+              "inclusive_ns": 104645119
+            },
+            "hydrology.execute": {
+              "calls": 1,
+              "exclusive_ns": 17228022,
+              "inclusive_ns": 2852979767
+            },
+            "legacy.hydrology.build_after_state": {
+              "calls": 1,
+              "exclusive_ns": 182501,
+              "inclusive_ns": 182501
+            },
+            "legacy.hydrology.build_conservation": {
+              "calls": 1,
+              "exclusive_ns": 218021,
+              "inclusive_ns": 218021
+            },
+            "legacy.hydrology.coarse_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 870,
+              "inclusive_ns": 870
+            },
+            "legacy.hydrology.coarse_vertical_pass": {
+              "calls": 2,
+              "exclusive_ns": 350,
+              "inclusive_ns": 350
+            },
+            "legacy.hydrology.propose": {
+              "calls": 1,
+              "exclusive_ns": 11578835,
+              "inclusive_ns": 143955789
+            },
+            "legacy.hydrology.route": {
+              "calls": 2,
+              "exclusive_ns": 88291649,
+              "inclusive_ns": 88291649
+            },
+            "legacy.hydrology.substage_boundary_export": {
+              "calls": 1,
+              "exclusive_ns": 170,
+              "inclusive_ns": 170
+            },
+            "legacy.hydrology.substage_conveyance": {
+              "calls": 1,
+              "exclusive_ns": 15069476,
+              "inclusive_ns": 15069476
+            },
+            "legacy.hydrology.substage_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 160,
+              "inclusive_ns": 160
+            },
+            "legacy.hydrology.substage_forcing": {
+              "calls": 1,
+              "exclusive_ns": 13200,
+              "inclusive_ns": 13200
+            },
+            "legacy.hydrology.substage_infiltration": {
+              "calls": 1,
+              "exclusive_ns": 13784172,
+              "inclusive_ns": 13784172
+            },
+            "legacy.hydrology.substage_percolation": {
+              "calls": 1,
+              "exclusive_ns": 14816385,
+              "inclusive_ns": 14816385
+            },
+            "lifecycle": {
+              "calls": 1,
+              "exclusive_ns": 960,
+              "inclusive_ns": 960
+            },
+            "mana": {
+              "calls": 1,
+              "exclusive_ns": 835603,
+              "inclusive_ns": 835603
+            },
+            "perception": {
+              "calls": 1,
+              "exclusive_ns": 1890,
+              "inclusive_ns": 1890
+            },
+            "physics": {
+              "calls": 1,
+              "exclusive_ns": 416873,
+              "inclusive_ns": 2858286854
+            },
+            "reader.event": {
+              "calls": 5,
+              "exclusive_ns": 253330,
+              "inclusive_ns": 344000
+            },
+            "reader.evidence": {
+              "calls": 384849,
+              "exclusive_ns": 4412947810,
+              "inclusive_ns": 4412947810
+            },
+            "reader.evidence_count": {
+              "calls": 128283,
+              "exclusive_ns": 640372845,
+              "inclusive_ns": 640372845
+            },
+            "reader.indexed_frame": {
+              "calls": 5,
+              "exclusive_ns": 48880,
+              "inclusive_ns": 90670
+            },
+            "resolution": {
+              "calls": 1,
+              "exclusive_ns": 27770,
+              "inclusive_ns": 27770
+            },
+            "runtime.summary": {
+              "calls": 1,
+              "exclusive_ns": 2488618,
+              "inclusive_ns": 2488618
+            },
+            "runtime.tick": {
+              "calls": 1,
+              "exclusive_ns": 5670,
+              "inclusive_ns": 7071925391
+            },
+            "store.read_frame_range": {
+              "calls": 1,
+              "exclusive_ns": 7580,
+              "inclusive_ns": 7580
+            },
+            "tick.boundary_validation": {
+              "calls": 1,
+              "exclusive_ns": 15112486,
+              "inclusive_ns": 15112486
+            },
+            "tick.close": {
+              "calls": 1,
+              "exclusive_ns": 170980453,
+              "inclusive_ns": 4210035516
+            },
+            "tick.preimage": {
+              "calls": 1,
+              "exclusive_ns": 2200,
+              "inclusive_ns": 241470
+            }
+          }
+        },
+        "elapsed_ns": 7071926481,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 230970664,
+        "memory": {
+          "peak_rss_kib": 379664,
+          "rss_kib": 337448
+        },
+        "process_cpu_ticks": 693,
+        "process_peak_heap_bytes": 357449715,
+        "stage": "tick",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 2564986568,
+        "allocations": 14269185,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 121143594,
+            "history.encoded_records": 165518,
+            "history.frame_hash_bytes": 159154633,
+            "hydrology.coarse_processes": 18422,
+            "hydrology.proposal_events": 30573,
+            "hydrology.transfer_receipts": 35211,
+            "store.frame_range_bytes": 166265060,
+            "store.full_frame_scans": 1,
+            "store.record_index_rows": 1299630
+          },
+          "timings": {
+            "action": {
+              "calls": 1,
+              "exclusive_ns": 570,
+              "inclusive_ns": 570
+            },
+            "checkpoint.if_due": {
+              "calls": 1,
+              "exclusive_ns": 99864496,
+              "inclusive_ns": 101464850
+            },
+            "cognition": {
+              "calls": 1,
+              "exclusive_ns": 810,
+              "inclusive_ns": 810
+            },
+            "dag.commit": {
+              "calls": 1,
+              "exclusive_ns": 8641366,
+              "inclusive_ns": 370656180
+            },
+            "dag.index": {
+              "calls": 1,
+              "exclusive_ns": 29591140,
+              "inclusive_ns": 29591140
+            },
+            "dag.install": {
+              "calls": 1,
+              "exclusive_ns": 48497708,
+              "inclusive_ns": 48497708
+            },
+            "dag.order": {
+              "calls": 1,
+              "exclusive_ns": 156435227,
+              "inclusive_ns": 156435227
+            },
+            "dag.resolve": {
+              "calls": 1,
+              "exclusive_ns": 96317024,
+              "inclusive_ns": 96317024
+            },
+            "dag.validate": {
+              "calls": 1,
+              "exclusive_ns": 31173715,
+              "inclusive_ns": 31173715
+            },
+            "history.decode_history_frame": {
+              "calls": 4,
+              "exclusive_ns": 338397121,
+              "inclusive_ns": 362056734
+            },
+            "history.digest": {
+              "calls": 5,
+              "exclusive_ns": 34097135,
+              "inclusive_ns": 34097135
+            },
+            "history.encode_history_frame": {
+              "calls": 1,
+              "exclusive_ns": 127631769,
+              "inclusive_ns": 138069291
+            },
+            "history.evidence_lookup": {
+              "calls": 76409,
+              "exclusive_ns": 34888967,
+              "inclusive_ns": 1254116888
+            },
+            "history.overlay_append": {
+              "calls": 1,
+              "exclusive_ns": 62684111,
+              "inclusive_ns": 1157572750
+            },
+            "history.prepare": {
+              "calls": 1,
+              "exclusive_ns": 20425672,
+              "inclusive_ns": 20425672
+            },
+            "history.publish": {
+              "calls": 1,
+              "exclusive_ns": 559795287,
+              "inclusive_ns": 7660248259
+            },
+            "history.stage_evidence": {
+              "calls": 4,
+              "exclusive_ns": 193789267,
+              "inclusive_ns": 1447906155
+            },
+            "history.validate_records": {
+              "calls": 2,
+              "exclusive_ns": 385740523,
+              "inclusive_ns": 2190387130
+            },
+            "hydrology.anchor_after_state": {
+              "calls": 1,
+              "exclusive_ns": 8368076,
+              "inclusive_ns": 8368076
+            },
+            "hydrology.commit": {
+              "calls": 1,
+              "exclusive_ns": 190302460,
+              "inclusive_ns": 2248051655
+            },
+            "hydrology.dag_build": {
+              "calls": 1,
+              "exclusive_ns": 168234733,
+              "inclusive_ns": 168234733
+            },
+            "hydrology.evidence": {
+              "calls": 1,
+              "exclusive_ns": 100623537,
+              "inclusive_ns": 100623537
+            },
+            "hydrology.execute": {
+              "calls": 1,
+              "exclusive_ns": 17728454,
+              "inclusive_ns": 2410849911
+            },
+            "legacy.hydrology.build_after_state": {
+              "calls": 1,
+              "exclusive_ns": 201560,
+              "inclusive_ns": 201560
+            },
+            "legacy.hydrology.build_conservation": {
+              "calls": 1,
+              "exclusive_ns": 316971,
+              "inclusive_ns": 316971
+            },
+            "legacy.hydrology.coarse_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 900,
+              "inclusive_ns": 900
+            },
+            "legacy.hydrology.coarse_vertical_pass": {
+              "calls": 2,
+              "exclusive_ns": 17652624,
+              "inclusive_ns": 17652624
+            },
+            "legacy.hydrology.propose": {
+              "calls": 1,
+              "exclusive_ns": 24759685,
+              "inclusive_ns": 145069802
+            },
+            "legacy.hydrology.route": {
+              "calls": 2,
+              "exclusive_ns": 83110054,
+              "inclusive_ns": 83110054
+            },
+            "legacy.hydrology.substage_boundary_export": {
+              "calls": 1,
+              "exclusive_ns": 60,
+              "inclusive_ns": 60
+            },
+            "legacy.hydrology.substage_conveyance": {
+              "calls": 1,
+              "exclusive_ns": 19025728,
+              "inclusive_ns": 19025728
+            },
+            "legacy.hydrology.substage_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 220,
+              "inclusive_ns": 220
+            },
+            "legacy.hydrology.substage_forcing": {
+              "calls": 1,
+              "exclusive_ns": 920,
+              "inclusive_ns": 920
+            },
+            "legacy.hydrology.substage_infiltration": {
+              "calls": 1,
+              "exclusive_ns": 610,
+              "inclusive_ns": 610
+            },
+            "legacy.hydrology.substage_percolation": {
+              "calls": 1,
+              "exclusive_ns": 470,
+              "inclusive_ns": 470
+            },
+            "lifecycle": {
+              "calls": 1,
+              "exclusive_ns": 1360,
+              "inclusive_ns": 1360
+            },
+            "mana": {
+              "calls": 1,
+              "exclusive_ns": 1753766,
+              "inclusive_ns": 1753766
+            },
+            "open.scan_records": {
+              "calls": 1,
+              "exclusive_ns": 66840,
+              "inclusive_ns": 99270
+            },
+            "perception": {
+              "calls": 1,
+              "exclusive_ns": 2450,
+              "inclusive_ns": 2450
+            },
+            "physics": {
+              "calls": 1,
+              "exclusive_ns": 667592,
+              "inclusive_ns": 2416168887
+            },
+            "reader.event": {
+              "calls": 4,
+              "exclusive_ns": 47221,
+              "inclusive_ns": 47221
+            },
+            "reader.evidence": {
+              "calls": 229227,
+              "exclusive_ns": 2645479596,
+              "inclusive_ns": 2645479596
+            },
+            "reader.evidence_count": {
+              "calls": 76409,
+              "exclusive_ns": 378347711,
+              "inclusive_ns": 378347711
+            },
+            "resolution": {
+              "calls": 1,
+              "exclusive_ns": 41740,
+              "inclusive_ns": 41740
+            },
+            "runtime.summary": {
+              "calls": 1,
+              "exclusive_ns": 6055018,
+              "inclusive_ns": 6055018
+            },
+            "runtime.tick": {
+              "calls": 1,
+              "exclusive_ns": 6350,
+              "inclusive_ns": 10375990270
+            },
+            "store.catalog_publication": {
+              "calls": 1,
+              "exclusive_ns": 524432170,
+              "inclusive_ns": 4485991950
+            },
+            "store.directory_sync": {
+              "calls": 6,
+              "exclusive_ns": 3507670,
+              "inclusive_ns": 3507670
+            },
+            "store.flush_durable": {
+              "calls": 3,
+              "exclusive_ns": 78696590,
+              "inclusive_ns": 4603225297
+            },
+            "store.insert_indexes": {
+              "calls": 2,
+              "exclusive_ns": 3680369833,
+              "inclusive_ns": 3680369833
+            },
+            "store.read_frame_range": {
+              "calls": 4,
+              "exclusive_ns": 23273080,
+              "inclusive_ns": 23273080
+            },
+            "store.segment_sync": {
+              "calls": 1,
+              "exclusive_ns": 38509877,
+              "inclusive_ns": 38509877
+            },
+            "tick.boundary_validation": {
+              "calls": 1,
+              "exclusive_ns": 17477183,
+              "inclusive_ns": 17477183
+            },
+            "tick.close": {
+              "calls": 1,
+              "exclusive_ns": 118952123,
+              "inclusive_ns": 7951956189
+            },
+            "tick.preimage": {
+              "calls": 1,
+              "exclusive_ns": 3130,
+              "inclusive_ns": 3130
+            }
+          }
+        },
+        "elapsed_ns": 10375991300,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 128915638,
+        "memory": {
+          "peak_rss_kib": 913244,
+          "rss_kib": 820384
+        },
+        "process_cpu_ticks": 999,
+        "process_peak_heap_bytes": 838665506,
+        "stage": "tick",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 1691955159,
+        "allocations": 10412973,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 74727575,
+            "history.encoded_records": 161401,
+            "history.frame_hash_bytes": 111436745,
+            "hydrology.coarse_processes": 18422,
+            "hydrology.proposal_events": 30292,
+            "hydrology.transfer_receipts": 31651,
+            "store.frame_range_bytes": 38018385
+          },
+          "timings": {
+            "action": {
+              "calls": 1,
+              "exclusive_ns": 840,
+              "inclusive_ns": 840
+            },
+            "checkpoint.if_due": {
+              "calls": 1,
+              "exclusive_ns": 1260,
+              "inclusive_ns": 1260
+            },
+            "cognition": {
+              "calls": 1,
+              "exclusive_ns": 960,
+              "inclusive_ns": 960
+            },
+            "dag.commit": {
+              "calls": 1,
+              "exclusive_ns": 13580141,
+              "inclusive_ns": 342133123
+            },
+            "dag.index": {
+              "calls": 1,
+              "exclusive_ns": 25285827,
+              "inclusive_ns": 25285827
+            },
+            "dag.install": {
+              "calls": 1,
+              "exclusive_ns": 45385849,
+              "inclusive_ns": 45385849
+            },
+            "dag.order": {
+              "calls": 1,
+              "exclusive_ns": 147327899,
+              "inclusive_ns": 147327899
+            },
+            "dag.resolve": {
+              "calls": 1,
+              "exclusive_ns": 80602766,
+              "inclusive_ns": 80602766
+            },
+            "dag.validate": {
+              "calls": 1,
+              "exclusive_ns": 29950641,
+              "inclusive_ns": 29950641
+            },
+            "history.decode_history_frame": {
+              "calls": 3,
+              "exclusive_ns": 176325588,
+              "inclusive_ns": 192577187
+            },
+            "history.digest": {
+              "calls": 4,
+              "exclusive_ns": 22397467,
+              "inclusive_ns": 22397467
+            },
+            "history.encode_history_frame": {
+              "calls": 1,
+              "exclusive_ns": 93815867,
+              "inclusive_ns": 99961735
+            },
+            "history.evidence_lookup": {
+              "calls": 72569,
+              "exclusive_ns": 24149619,
+              "inclusive_ns": 1356890042
+            },
+            "history.overlay_append": {
+              "calls": 1,
+              "exclusive_ns": 36710282,
+              "inclusive_ns": 1094587619
+            },
+            "history.prepare": {
+              "calls": 1,
+              "exclusive_ns": 10976943,
+              "inclusive_ns": 10976943
+            },
+            "history.publish": {
+              "calls": 1,
+              "exclusive_ns": 367076779,
+              "inclusive_ns": 2703081025
+            },
+            "history.stage_evidence": {
+              "calls": 4,
+              "exclusive_ns": 155003371,
+              "inclusive_ns": 1512108113
+            },
+            "history.validate_records": {
+              "calls": 2,
+              "exclusive_ns": 319407996,
+              "inclusive_ns": 2114175239
+            },
+            "hydrology.anchor_after_state": {
+              "calls": 1,
+              "exclusive_ns": 8529797,
+              "inclusive_ns": 8529797
+            },
+            "hydrology.commit": {
+              "calls": 1,
+              "exclusive_ns": 181366743,
+              "inclusive_ns": 2258746679
+            },
+            "hydrology.dag_build": {
+              "calls": 1,
+              "exclusive_ns": 140937850,
+              "inclusive_ns": 140937850
+            },
+            "hydrology.evidence": {
+              "calls": 1,
+              "exclusive_ns": 94902269,
+              "inclusive_ns": 94902269
+            },
+            "hydrology.execute": {
+              "calls": 1,
+              "exclusive_ns": 20378351,
+              "inclusive_ns": 2424294663
+            },
+            "legacy.hydrology.build_after_state": {
+              "calls": 1,
+              "exclusive_ns": 296001,
+              "inclusive_ns": 296001
+            },
+            "legacy.hydrology.build_conservation": {
+              "calls": 1,
+              "exclusive_ns": 249541,
+              "inclusive_ns": 249541
+            },
+            "legacy.hydrology.coarse_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 13271,
+              "inclusive_ns": 13271
+            },
+            "legacy.hydrology.coarse_vertical_pass": {
+              "calls": 2,
+              "exclusive_ns": 28331536,
+              "inclusive_ns": 28331536
+            },
+            "legacy.hydrology.propose": {
+              "calls": 1,
+              "exclusive_ns": 21754066,
+              "inclusive_ns": 145169633
+            },
+            "legacy.hydrology.route": {
+              "calls": 2,
+              "exclusive_ns": 72871702,
+              "inclusive_ns": 72871702
+            },
+            "legacy.hydrology.substage_boundary_export": {
+              "calls": 1,
+              "exclusive_ns": 170,
+              "inclusive_ns": 170
+            },
+            "legacy.hydrology.substage_conveyance": {
+              "calls": 1,
+              "exclusive_ns": 21619916,
+              "inclusive_ns": 21619916
+            },
+            "legacy.hydrology.substage_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 2590,
+              "inclusive_ns": 2590
+            },
+            "legacy.hydrology.substage_forcing": {
+              "calls": 1,
+              "exclusive_ns": 28650,
+              "inclusive_ns": 28650
+            },
+            "legacy.hydrology.substage_infiltration": {
+              "calls": 1,
+              "exclusive_ns": 690,
+              "inclusive_ns": 690
+            },
+            "legacy.hydrology.substage_percolation": {
+              "calls": 1,
+              "exclusive_ns": 1500,
+              "inclusive_ns": 1500
+            },
+            "lifecycle": {
+              "calls": 1,
+              "exclusive_ns": 1530,
+              "inclusive_ns": 1530
+            },
+            "mana": {
+              "calls": 1,
+              "exclusive_ns": 2089346,
+              "inclusive_ns": 2089346
+            },
+            "perception": {
+              "calls": 1,
+              "exclusive_ns": 2260,
+              "inclusive_ns": 2260
+            },
+            "physics": {
+              "calls": 1,
+              "exclusive_ns": 1677035,
+              "inclusive_ns": 2432228528
+            },
+            "reader.event": {
+              "calls": 11,
+              "exclusive_ns": 891902,
+              "inclusive_ns": 116674204
+            },
+            "reader.evidence": {
+              "calls": 217707,
+              "exclusive_ns": 2698637767,
+              "inclusive_ns": 2698637767
+            },
+            "reader.evidence_count": {
+              "calls": 72569,
+              "exclusive_ns": 428463308,
+              "inclusive_ns": 428463308
+            },
+            "reader.indexed_frame": {
+              "calls": 11,
+              "exclusive_ns": 131050,
+              "inclusive_ns": 115782302
+            },
+            "resolution": {
+              "calls": 1,
+              "exclusive_ns": 48331,
+              "inclusive_ns": 48331
+            },
+            "runtime.summary": {
+              "calls": 1,
+              "exclusive_ns": 2856619,
+              "inclusive_ns": 2856619
+            },
+            "runtime.tick": {
+              "calls": 1,
+              "exclusive_ns": 8510,
+              "inclusive_ns": 5382991237
+            },
+            "store.read_frame_range": {
+              "calls": 2,
+              "exclusive_ns": 8231055,
+              "inclusive_ns": 8231055
+            },
+            "tick.boundary_validation": {
+              "calls": 1,
+              "exclusive_ns": 41822847,
+              "inclusive_ns": 41822847
+            },
+            "tick.close": {
+              "calls": 1,
+              "exclusive_ns": 58840219,
+              "inclusive_ns": 2829763260
+            },
+            "tick.preimage": {
+              "calls": 1,
+              "exclusive_ns": 4720,
+              "inclusive_ns": 115991053
+            }
+          }
+        },
+        "elapsed_ns": 5382992337,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 326961904,
+        "memory": {
+          "peak_rss_kib": 913244,
+          "rss_kib": 820428
+        },
+        "process_cpu_ticks": 523,
+        "process_peak_heap_bytes": 838665506,
+        "stage": "tick",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 892475122,
+        "allocations": 3278631,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 119841720,
+            "history.frame_hash_bytes": 119841700,
+            "store.frame_range_bytes": 119841720,
+            "store.full_frame_scans": 1,
+            "store.record_index_rows": 645687
+          },
+          "timings": {
+            "bundle.save": {
+              "calls": 1,
+              "exclusive_ns": 234881028,
+              "inclusive_ns": 2723890139
+            },
+            "history.decode_history_frame": {
+              "calls": 4,
+              "exclusive_ns": 350100608,
+              "inclusive_ns": 377808533
+            },
+            "history.digest": {
+              "calls": 4,
+              "exclusive_ns": 27707925,
+              "inclusive_ns": 27707925
+            },
+            "open.scan_records": {
+              "calls": 1,
+              "exclusive_ns": 180028298,
+              "inclusive_ns": 488151198
+            },
+            "store.catalog_publication": {
+              "calls": 1,
+              "exclusive_ns": 344588031,
+              "inclusive_ns": 1956903449
+            },
+            "store.directory_sync": {
+              "calls": 6,
+              "exclusive_ns": 4225723,
+              "inclusive_ns": 4225723
+            },
+            "store.flush_durable": {
+              "calls": 2,
+              "exclusive_ns": 24436145,
+              "inclusive_ns": 1996660780
+            },
+            "store.insert_indexes": {
+              "calls": 1,
+              "exclusive_ns": 1521141960,
+              "inclusive_ns": 1521141960
+            },
+            "store.read_frame_range": {
+              "calls": 4,
+              "exclusive_ns": 21487825,
+              "inclusive_ns": 21487825
+            },
+            "store.segment_sync": {
+              "calls": 1,
+              "exclusive_ns": 15292596,
+              "inclusive_ns": 15292596
+            }
+          }
+        },
+        "elapsed_ns": 2723891759,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 150010505,
+        "memory": {
+          "peak_rss_kib": 913244,
+          "rss_kib": 820428
+        },
+        "process_cpu_ticks": 257,
+        "process_peak_heap_bytes": 838665506,
+        "stage": "save",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 7632,
+        "allocations": 37,
+        "costs": {
+          "counters": {},
+          "timings": {
+            "store.flush_durable": {
+              "calls": 1,
+              "exclusive_ns": 330,
+              "inclusive_ns": 330
+            }
+          }
+        },
+        "elapsed_ns": 69953953,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 3447,
+        "memory": {
+          "peak_rss_kib": 913244,
+          "rss_kib": 798640
+        },
+        "process_cpu_ticks": 6,
+        "process_peak_heap_bytes": 838665506,
+        "stage": "shutdown",
+        "status": "success"
+      }
+    ]
+  },
+  {
+    "label": "performance-redesign-p0b1-wet1-final",
+    "status": "success",
+    "tick_oracles": 1,
+    "stages": [
+      {
+        "allocated_bytes": 80552662,
+        "allocations": 102270,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 38310,
+            "history.encoded_records": 38,
+            "history.frame_hash_bytes": 45912,
+            "sql.index_validation_query_requests": 380,
+            "sql.index_validation_returned_rows": 444,
+            "store.frame_range_bytes": 30648,
+            "store.record_index_rows": 146
+          },
+          "timings": {
+            "bundle.save": {
+              "calls": 1,
+              "exclusive_ns": 19711789,
+              "inclusive_ns": 22904080
+            },
+            "history.decode_history_frame": {
+              "calls": 10,
+              "exclusive_ns": 51760,
+              "inclusive_ns": 82760
+            },
+            "history.digest": {
+              "calls": 12,
+              "exclusive_ns": 41110,
+              "inclusive_ns": 41110
+            },
+            "history.encode_history_frame": {
+              "calls": 2,
+              "exclusive_ns": 10010,
+              "inclusive_ns": 20120
+            },
+            "reader.event": {
+              "calls": 40,
+              "exclusive_ns": 201351,
+              "inclusive_ns": 290471
+            },
+            "reader.indexed_frame": {
+              "calls": 40,
+              "exclusive_ns": 60000,
+              "inclusive_ns": 89120
+            },
+            "reader.validate_catalog_indexes": {
+              "calls": 6,
+              "exclusive_ns": 791362,
+              "inclusive_ns": 2190407
+            },
+            "reader.validate_indexed_frame": {
+              "calls": 4,
+              "exclusive_ns": 1340715,
+              "inclusive_ns": 1340715
+            },
+            "store.catalog_publication": {
+              "calls": 2,
+              "exclusive_ns": 1921415,
+              "inclusive_ns": 2115126
+            },
+            "store.directory_sync": {
+              "calls": 8,
+              "exclusive_ns": 4601255,
+              "inclusive_ns": 4601255
+            },
+            "store.flush_durable": {
+              "calls": 4,
+              "exclusive_ns": 79710,
+              "inclusive_ns": 5154495
+            },
+            "store.insert_indexes": {
+              "calls": 2,
+              "exclusive_ns": 165661,
+              "inclusive_ns": 165661
+            },
+            "store.read_frame_range": {
+              "calls": 8,
+              "exclusive_ns": 47740,
+              "inclusive_ns": 47740
+            },
+            "store.segment_sync": {
+              "calls": 2,
+              "exclusive_ns": 1550325,
+              "inclusive_ns": 1550325
+            }
+          }
+        },
+        "elapsed_ns": 103938737,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 7624728,
+        "memory": {
+          "peak_rss_kib": 36376,
+          "rss_kib": 32036
+        },
+        "process_cpu_ticks": 4,
+        "process_peak_heap_bytes": 30532490,
+        "stage": "bootstrap",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 1571211085,
+        "allocations": 9389365,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 45121466,
+            "history.encoded_records": 169821,
+            "history.frame_hash_bytes": 90235596,
+            "hydrology.coarse_processes": 0,
+            "hydrology.proposal_events": 39008,
+            "hydrology.transfer_receipts": 70564,
+            "store.frame_range_bytes": 7321
+          },
+          "timings": {
+            "action": {
+              "calls": 1,
+              "exclusive_ns": 450,
+              "inclusive_ns": 450
+            },
+            "checkpoint.if_due": {
+              "calls": 1,
+              "exclusive_ns": 130,
+              "inclusive_ns": 130
+            },
+            "cognition": {
+              "calls": 1,
+              "exclusive_ns": 630,
+              "inclusive_ns": 630
+            },
+            "dag.commit": {
+              "calls": 1,
+              "exclusive_ns": 2093426,
+              "inclusive_ns": 131279631
+            },
+            "dag.index": {
+              "calls": 1,
+              "exclusive_ns": 7234422,
+              "inclusive_ns": 7234422
+            },
+            "dag.install": {
+              "calls": 1,
+              "exclusive_ns": 16634141,
+              "inclusive_ns": 16634141
+            },
+            "dag.order": {
+              "calls": 1,
+              "exclusive_ns": 58600039,
+              "inclusive_ns": 58600039
+            },
+            "dag.resolve": {
+              "calls": 1,
+              "exclusive_ns": 35189958,
+              "inclusive_ns": 35189958
+            },
+            "dag.validate": {
+              "calls": 1,
+              "exclusive_ns": 11527645,
+              "inclusive_ns": 11527645
+            },
+            "history.decode_history_frame": {
+              "calls": 2,
+              "exclusive_ns": 90505196,
+              "inclusive_ns": 99134762
+            },
+            "history.digest": {
+              "calls": 3,
+              "exclusive_ns": 16920211,
+              "inclusive_ns": 16920211
+            },
+            "history.encode_history_frame": {
+              "calls": 1,
+              "exclusive_ns": 100938279,
+              "inclusive_ns": 109228924
+            },
+            "history.evidence_lookup": {
+              "calls": 128283,
+              "exclusive_ns": 33418935,
+              "inclusive_ns": 1992628775
+            },
+            "history.overlay_append": {
+              "calls": 1,
+              "exclusive_ns": 38864959,
+              "inclusive_ns": 1482360549
+            },
+            "history.prepare": {
+              "calls": 1,
+              "exclusive_ns": 10925183,
+              "inclusive_ns": 10925183
+            },
+            "history.publish": {
+              "calls": 1,
+              "exclusive_ns": 255415870,
+              "inclusive_ns": 3400726379
+            },
+            "history.stage_evidence": {
+              "calls": 4,
+              "exclusive_ns": 150396640,
+              "inclusive_ns": 2143040275
+            },
+            "history.validate_records": {
+              "calls": 2,
+              "exclusive_ns": 225320903,
+              "inclusive_ns": 2898102094
+            },
+            "hydrology.anchor_after_state": {
+              "calls": 1,
+              "exclusive_ns": 9622269,
+              "inclusive_ns": 9622269
+            },
+            "hydrology.commit": {
+              "calls": 1,
+              "exclusive_ns": 92015911,
+              "inclusive_ns": 2527555581
+            },
+            "hydrology.dag_build": {
+              "calls": 1,
+              "exclusive_ns": 66928605,
+              "inclusive_ns": 66928605
+            },
+            "hydrology.evidence": {
+              "calls": 1,
+              "exclusive_ns": 107039227,
+              "inclusive_ns": 107039227
+            },
+            "hydrology.execute": {
+              "calls": 1,
+              "exclusive_ns": 13511622,
+              "inclusive_ns": 2680456229
+            },
+            "legacy.hydrology.build_after_state": {
+              "calls": 1,
+              "exclusive_ns": 187580,
+              "inclusive_ns": 187580
+            },
+            "legacy.hydrology.build_conservation": {
+              "calls": 1,
+              "exclusive_ns": 147311,
+              "inclusive_ns": 147311
+            },
+            "legacy.hydrology.coarse_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 920,
+              "inclusive_ns": 920
+            },
+            "legacy.hydrology.coarse_vertical_pass": {
+              "calls": 2,
+              "exclusive_ns": 290,
+              "inclusive_ns": 290
+            },
+            "legacy.hydrology.propose": {
+              "calls": 1,
+              "exclusive_ns": 11802367,
+              "inclusive_ns": 139389026
+            },
+            "legacy.hydrology.route": {
+              "calls": 2,
+              "exclusive_ns": 86549214,
+              "inclusive_ns": 86549214
+            },
+            "legacy.hydrology.substage_boundary_export": {
+              "calls": 1,
+              "exclusive_ns": 170,
+              "inclusive_ns": 170
+            },
+            "legacy.hydrology.substage_conveyance": {
+              "calls": 1,
+              "exclusive_ns": 15169716,
+              "inclusive_ns": 15169716
+            },
+            "legacy.hydrology.substage_evapotranspiration": {
+              "calls": 1,
+              "exclusive_ns": 150,
+              "inclusive_ns": 150
+            },
+            "legacy.hydrology.substage_forcing": {
+              "calls": 1,
+              "exclusive_ns": 920,
+              "inclusive_ns": 920
+            },
+            "legacy.hydrology.substage_infiltration": {
+              "calls": 1,
+              "exclusive_ns": 10668392,
+              "inclusive_ns": 10668392
+            },
+            "legacy.hydrology.substage_percolation": {
+              "calls": 1,
+              "exclusive_ns": 14861996,
+              "inclusive_ns": 14861996
+            },
+            "lifecycle": {
+              "calls": 1,
+              "exclusive_ns": 1280,
+              "inclusive_ns": 1280
+            },
+            "mana": {
+              "calls": 1,
+              "exclusive_ns": 984002,
+              "inclusive_ns": 984002
+            },
+            "perception": {
+              "calls": 1,
+              "exclusive_ns": 1890,
+              "inclusive_ns": 1890
+            },
+            "physics": {
+              "calls": 1,
+              "exclusive_ns": 393202,
+              "inclusive_ns": 2685322024
+            },
+            "reader.event": {
+              "calls": 5,
+              "exclusive_ns": 287320,
+              "inclusive_ns": 364030
+            },
+            "reader.evidence": {
+              "calls": 384849,
+              "exclusive_ns": 4025249521,
+              "inclusive_ns": 4025249521
+            },
+            "reader.evidence_count": {
+              "calls": 128283,
+              "exclusive_ns": 606709400,
+              "inclusive_ns": 606709400
+            },
+            "reader.indexed_frame": {
+              "calls": 5,
+              "exclusive_ns": 48610,
+              "inclusive_ns": 76710
+            },
+            "resolution": {
+              "calls": 1,
+              "exclusive_ns": 30181,
+              "inclusive_ns": 30181
+            },
+            "runtime.summary": {
+              "calls": 1,
+              "exclusive_ns": 2572898,
+              "inclusive_ns": 2572898
+            },
+            "runtime.tick": {
+              "calls": 1,
+              "exclusive_ns": 7530,
+              "inclusive_ns": 6292579843
+            },
+            "store.read_frame_range": {
+              "calls": 1,
+              "exclusive_ns": 7870,
+              "inclusive_ns": 7870
+            },
+            "tick.boundary_validation": {
+              "calls": 1,
+              "exclusive_ns": 12228077,
+              "inclusive_ns": 12228077
+            },
+            "tick.close": {
+              "calls": 1,
+              "exclusive_ns": 161562125,
+              "inclusive_ns": 3603426398
+            },
+            "tick.preimage": {
+              "calls": 1,
+              "exclusive_ns": 2260,
+              "inclusive_ns": 232560
+            }
+          }
+        },
+        "elapsed_ns": 6292580463,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 230970664,
+        "memory": {
+          "peak_rss_kib": 376388,
+          "rss_kib": 334260
+        },
+        "process_cpu_ticks": 626,
+        "process_peak_heap_bytes": 357449715,
+        "stage": "tick",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 465041541,
+        "allocations": 2000933,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 45121466,
+            "history.frame_hash_bytes": 45121456,
+            "store.frame_range_bytes": 45121466,
+            "store.full_frame_scans": 1,
+            "store.record_index_rows": 640321
+          },
+          "timings": {
+            "bundle.save": {
+              "calls": 1,
+              "exclusive_ns": 94890901,
+              "inclusive_ns": 2012284588
+            },
+            "history.decode_history_frame": {
+              "calls": 2,
+              "exclusive_ns": 111141749,
+              "inclusive_ns": 118247271
+            },
+            "history.digest": {
+              "calls": 2,
+              "exclusive_ns": 7105522,
+              "inclusive_ns": 7105522
+            },
+            "open.scan_records": {
+              "calls": 1,
+              "exclusive_ns": 61110,
+              "inclusive_ns": 90660
+            },
+            "store.catalog_publication": {
+              "calls": 1,
+              "exclusive_ns": 206863711,
+              "inclusive_ns": 1880206284
+            },
+            "store.directory_sync": {
+              "calls": 6,
+              "exclusive_ns": 3182499,
+              "inclusive_ns": 3182499
+            },
+            "store.flush_durable": {
+              "calls": 2,
+              "exclusive_ns": 18151326,
+              "inclusive_ns": 1914145348
+            },
+            "store.insert_indexes": {
+              "calls": 1,
+              "exclusive_ns": 1549946636,
+              "inclusive_ns": 1549946636
+            },
+            "store.read_frame_range": {
+              "calls": 2,
+              "exclusive_ns": 5178216,
+              "inclusive_ns": 5178216
+            },
+            "store.segment_sync": {
+              "calls": 1,
+              "exclusive_ns": 15762918,
+              "inclusive_ns": 15762918
+            }
+          }
+        },
+        "elapsed_ns": 2012285418,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 72312261,
+        "memory": {
+          "peak_rss_kib": 433772,
+          "rss_kib": 369136
+        },
+        "process_cpu_ticks": 193,
+        "process_peak_heap_bytes": 394416082,
+        "stage": "save",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 7632,
+        "allocations": 37,
+        "costs": {
+          "counters": {},
+          "timings": {
+            "store.flush_durable": {
+              "calls": 1,
+              "exclusive_ns": 110,
+              "inclusive_ns": 110
+            }
+          }
+        },
+        "elapsed_ns": 17603354,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 3319,
+        "memory": {
+          "peak_rss_kib": 433772,
+          "rss_kib": 347476
+        },
+        "process_cpu_ticks": 1,
+        "process_peak_heap_bytes": 394416082,
+        "stage": "shutdown",
+        "status": "success"
+      },
+      {
+        "allocated_bytes": 1532874833,
+        "allocations": 11005041,
+        "costs": {
+          "counters": {
+            "history.decoded_bytes": 360979049,
+            "history.frame_hash_bytes": 360978964,
+            "sql.index_validation_query_requests": 1393323,
+            "sql.index_validation_returned_rows": 2170845,
+            "store.frame_range_bytes": 360979049,
+            "store.full_frame_scans": 5
+          },
+          "timings": {
+            "bundle.open": {
+              "calls": 1,
+              "exclusive_ns": 108972423,
+              "inclusive_ns": 6458159012
+            },
+            "history.decode_history_frame": {
+              "calls": 17,
+              "exclusive_ns": 707348761,
+              "inclusive_ns": 770255304
+            },
+            "history.digest": {
+              "calls": 17,
+              "exclusive_ns": 62906543,
+              "inclusive_ns": 62906543
+            },
+            "open.index_validation_or_rebuild": {
+              "calls": 1,
+              "exclusive_ns": 9656460,
+              "inclusive_ns": 1876469293
+            },
+            "open.scan_records": {
+              "calls": 4,
+              "exclusive_ns": 264494776,
+              "inclusive_ns": 558832107
+            },
+            "open.verify_checkpoints": {
+              "calls": 1,
+              "exclusive_ns": 6352479,
+              "inclusive_ns": 168942996
+            },
+            "open.verify_segments": {
+              "calls": 1,
+              "exclusive_ns": 6970,
+              "inclusive_ns": 6970
+            },
+            "reader.event": {
+              "calls": 45416,
+              "exclusive_ns": 262634436,
+              "inclusive_ns": 377581754
+            },
+            "reader.indexed_frame": {
+              "calls": 45417,
+              "exclusive_ns": 2435304,
+              "inclusive_ns": 114947378
+            },
+            "reader.validate_catalog_indexes": {
+              "calls": 3,
+              "exclusive_ns": 98673371,
+              "inclusive_ns": 5293848815
+            },
+            "reader.validate_indexed_frame": {
+              "calls": 6,
+              "exclusive_ns": 4878788107,
+              "inclusive_ns": 4878788107
+            },
+            "store.open": {
+              "calls": 1,
+              "exclusive_ns": 529132,
+              "inclusive_ns": 2284645180
+            },
+            "store.read_frame_range": {
+              "calls": 17,
+              "exclusive_ns": 55360250,
+              "inclusive_ns": 55360250
+            }
+          }
+        },
+        "elapsed_ns": 6458161462,
+        "error": null,
+        "event": "stage",
+        "live_heap_bytes": 86733066,
+        "memory": {
+          "peak_rss_kib": 433772,
+          "rss_kib": 349252
+        },
+        "process_cpu_ticks": 643,
+        "process_peak_heap_bytes": 394416082,
+        "stage": "open",
+        "status": "success"
+      }
+    ]
+  }
+]

@@ -915,6 +915,7 @@ impl HistoryReader for HistoryStoreReader {
         schema_id: EvidenceSchemaId,
         canonical_key: &[u8],
     ) -> Result<u64, HistoryError> {
+        let _cost = causafera_core::cost_profile::span("reader.evidence_count");
         self.with_connection(|connection, source| {
             let count = connection
                 .query_row(
@@ -1530,6 +1531,9 @@ pub(crate) fn validate_indexed_frame(
     frame: u64,
     records: &[HistoryRecord],
 ) -> Result<(), PersistenceError> {
+    let _cost = causafera_core::cost_profile::span("reader.validate_indexed_frame");
+    let mut queries = 0_u64;
+    let mut returned_rows = 0_u64;
     for (ordinal, record) in records.iter().enumerate() {
         let ordinal = to_i64(u64::try_from(ordinal)?)?;
         match record {
@@ -1638,6 +1642,8 @@ pub(crate) fn validate_indexed_frame(
                         return Err(index_mismatch());
                     }
                 }
+                queries += 5;
+                returned_rows += 3 + event.causes().len() as u64 + event.effects().len() as u64;
             }
             HistoryRecord::Evidence(evidence) => {
                 let indexed = connection
@@ -1688,9 +1694,13 @@ pub(crate) fn validate_indexed_frame(
                 if actual_anchors != evidence.causal_anchors() {
                     return Err(index_mismatch());
                 }
+                queries += 2;
+                returned_rows += 1 + actual_anchors.len() as u64;
             }
         }
     }
+    causafera_core::cost_profile::count("sql.index_validation_query_requests", queries);
+    causafera_core::cost_profile::count("sql.index_validation_returned_rows", returned_rows);
     Ok(())
 }
 

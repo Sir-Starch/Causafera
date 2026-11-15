@@ -883,10 +883,12 @@ impl CausalTraceStore {
         limits: CausalDagBatchLimits,
         allow_staged_overflow: bool,
     ) -> Result<BTreeMap<CausalEventProposalKey, TraceId>, CausalDagCommitError> {
+        let _cost = crate::cost_profile::span("dag.commit");
         if proposals.is_empty() {
             return Ok(BTreeMap::new());
         }
 
+        let stage_cost = crate::cost_profile::span("dag.index");
         // -- unique keys, indexed by key ---------------------------------
         let mut indexed: BTreeMap<CausalEventProposalKey, &CausalEventDagProposal> =
             BTreeMap::new();
@@ -898,6 +900,8 @@ impl CausalTraceStore {
             }
         }
 
+        drop(stage_cost);
+        let stage_cost = crate::cost_profile::span("dag.validate");
         // -- per-event caps, external traces, local references ------------
         for proposal in &proposals {
             if proposal.causes().len() > limits.max_causes_per_event {
@@ -976,6 +980,8 @@ impl CausalTraceStore {
         u32::try_from(final_causes).map_err(|_| CausalDagCommitError::CapacityExceeded)?;
         u32::try_from(final_effects).map_err(|_| CausalDagCommitError::CapacityExceeded)?;
 
+        drop(stage_cost);
+        let stage_cost = crate::cost_profile::span("dag.order");
         // -- canonical topological order -----------------------------------
         let mut pending: BTreeMap<&CausalEventProposalKey, usize> = BTreeMap::new();
         let mut dependents: BTreeMap<&CausalEventProposalKey, Vec<&CausalEventProposalKey>> =
@@ -1039,6 +1045,8 @@ impl CausalTraceStore {
             return Err(CausalDagCommitError::CyclicBatch { key: unresolved });
         }
 
+        drop(stage_cost);
+        let stage_cost = crate::cost_profile::span("dag.resolve");
         // -- reserve identifiers and resolve local causes ------------------
         let mut resolved: BTreeMap<CausalEventProposalKey, TraceId> = BTreeMap::new();
         let mut prepared: Vec<PreparedDagEvent> = Vec::with_capacity(order.len());
@@ -1109,6 +1117,8 @@ impl CausalTraceStore {
             self.evictable_prefix(added_bytes)
                 .map_err(CausalDagCommitError::HistoryRead)?
         };
+        drop(stage_cost);
+        let _install_cost = crate::cost_profile::span("dag.install");
         let hot_budget = self.hot_budget;
         let mut candidate = std::mem::replace(self, Self::with_hot_budget(hot_budget));
         let result = (|| {
@@ -2577,6 +2587,51 @@ mod tests {
             .unwrap();
         assert_eq!(after, vec![TraceId::new(5)]);
         assert_eq!(mixed.len(), 6);
+    }
+
+    #[test]
+    fn diagnostic_dag_stages_preserve_records_and_reconcile_time() {
+        let mut control = CausalTraceStore::new();
+        control
+            .commit_dag_batch(
+                SimulationTime::new(4),
+                Phase::Physics,
+                vertical_chain(),
+                LIMITS,
+            )
+            .unwrap();
+        let capture = crate::cost_profile::Capture::start().unwrap();
+        let mut profiled = CausalTraceStore::new();
+        profiled
+            .commit_dag_batch(
+                SimulationTime::new(4),
+                Phase::Physics,
+                vertical_chain(),
+                LIMITS,
+            )
+            .unwrap();
+        let report = capture.finish().unwrap();
+        assert_eq!(profiled.export_snapshot(), control.export_snapshot());
+        for stage in [
+            "dag.index",
+            "dag.validate",
+            "dag.order",
+            "dag.resolve",
+            "dag.install",
+        ] {
+            assert_eq!(
+                report.timings.get(stage).expect("missing DAG stage").calls,
+                1
+            );
+        }
+        assert_eq!(
+            report.timings["dag.commit"].inclusive_ns,
+            report
+                .timings
+                .values()
+                .map(|timing| timing.exclusive_ns)
+                .sum::<u128>()
+        );
     }
 
     #[test]

@@ -1607,8 +1607,8 @@ a future proposal, not a claimed completion of hydrology depth.
 - Durable [matrix evidence](../docs/performance/evidence/performance-redesign/p0-matrix-20261115/README.md)
   retains 290 exact raw files in a compressed archive, per-file checksums, all command vectors,
   metadata, an executable verification script and numerical summary. Timeout data is never labelled
-  a complete sample. Matrix checkpoint allowlist: its six evidence files, the enclosing evidence
-  README/SHA256 manifest and this canonical plan; no Rust changes. Checkpoint hash recorded next.
+  a complete sample. Matrix checkpoint `7d74435` (`perf: record complete bounded P0 baseline matrix and timeouts`); archive member/checksum, case/oracle/timer reconciliation, local link and staged whitespace checks passed. Its explicit allowlist: its six evidence files, the enclosing evidence
+  README/SHA256 manifest and this canonical plan; no Rust changes. Hash recorded here before the next implementation wave.
 - P0 profiling closure and semantic-oracle requirements remain open after the matrix. This does
   not authorize starting P1. Timers still mix numeric and witness work in legacy substages, and
   full continuation/actor/substage goldens and missing attribution counters require P0b work.
@@ -1682,3 +1682,37 @@ causal kind is at record byte 45, causal time at byte 29, evidence schema at byt
 count, bounds and final offset before reporting. Interpret kinds 42/43/44 using the current numeric
 registry in `runtime/src/hydrology_events.rs`. This is a narrow reproducible counting procedure;
 use the real registered decoder for any claim of integrity, schema validity or replay correctness.
+
+### P0b attribution refinement
+
+- Matrix evidence identifies per-record evidence lookups and an insufficiently split hydrology
+  commit as targets for **measurement**, not optimization. Next green checkpoint is P0b1: split
+  DAG index/validation/topological order/resolution/installation, staged evidence validation,
+  runtime frame validation/append and hydrology after-state anchoring; retain exact old outputs.
+- Allowlist: this plan, `crates/causafera-core/src/provenance.rs`,
+  `crates/causafera-runtime/src/{history_reader,history_transaction,hydrology}.rs`, direct core and
+  existing equivalence tests, `crates/causafera-persistence/src/history_store_reader.rs`,
+  `crates/causafera-persistence/tests/history_store.rs`, and new canonical attribution evidence/README/checksum files.
+  Full P0 semantic-oracle/attribution acceptance remains unchanged; this is not P0 closure.
+
+- P0b1 implemented the stated diagnostic splits, including evidence COUNT lookup and successful
+  per-frame index-validation SELECT/result counters. Its initially RED DAG-stage test passed
+  after instrumentation. A direct two-frame catalog test measured the existing duplicate
+  durable-reader validation pass; source confirmed both call sites before expected counts were
+  corrected to 24 SELECT requests / 22 result rows / four frame validations. No validation or
+  simulation work was optimized away.
+- P0b1 final validation: core suite 64 passing tests; persistence suite 126 passing tests (one
+  existing manual latency probe ignored); runtime history-reader six and history-transaction eight
+  tests; exact profiling-equivalence/legacy-golden targets eight tests; focused Clippy with
+  `-D warnings`, formatting and whitespace checks passed. Earlier P0a audit environment failures
+  remain unresolved; full workspace/frontend validation is not claimed.
+- Three <=45-second probes retained exact typed projection equality against the prior matrix:
+  initial refined wet9/3 completed, final wet9/3 timed out during open after recording all three
+  ticks, and final wet9/1 completed with exact save/reopen. The latter measured 1,393,323 successful
+  index-validation SELECT requests / 2,170,845 result rows / 360,979,049 decoded frame bytes during
+  open. These counters cover their named path, not all SQL/CPU/device activity.
+- [P0b1 evidence](../docs/performance/evidence/performance-redesign/p0b1-attribution/README.md)
+  retains every probe and focused test log with checksums and source/binary identities. P0b1
+  checkpoint hash is recorded after committing. P0b2 still owes numeric-substage and populated
+  continuation goldens, complete missing measurement coverage and overhead/attribution closure.
+  P1–P11 remain unstarted; the overall plan is not complete.

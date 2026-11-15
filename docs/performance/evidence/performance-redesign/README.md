@@ -3,7 +3,9 @@
 The canonical [plan](../../../../plans/deterministic-simulation-performance-redesign.md) is active.
 P0a is the profiling/harness checkpoint. The subsequently authorized
 [full bounded matrix](p0-matrix-20261115/README.md) completed 27 samples and retained nine timeouts,
-with exact agreement across 160 recorded tick projections. **P0 is not complete** and these samples do not satisfy
+with exact agreement across 160 recorded tick projections.
+[P0b1](p0b1-attribution/README.md) further attributes DAG and evidence validation and records
+additional exact legacy-equivalence checks, including the timed-out probe. **P0 is not complete** and these samples do not satisfy
 its statistical, attribution or semantic-oracle exit gate. No V10 contract/default is implemented.
 
 ## Reproduction

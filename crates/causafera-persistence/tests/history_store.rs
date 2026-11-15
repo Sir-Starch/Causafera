@@ -3369,3 +3369,38 @@ fn cost_counters_reconcile_with_the_durable_catalog() {
         store.status().unwrap().durable_sync_count
     );
 }
+
+#[test]
+fn index_validation_query_counters_count_requests_and_returned_rows() {
+    let temp = TempBundle::new("index-query-counters");
+    let mut store =
+        HistoryStore::create(temp.path(), [0x74; 32], DurabilityMode::EveryTick).unwrap();
+    store.append_tick(vec![causal(1, vec![])]).unwrap();
+    store
+        .append_tick(vec![
+            causal(2, vec![TraceId::new(1)]),
+            evidence(3, 2, b"proof"),
+        ])
+        .unwrap();
+    let capture = causafera_core::cost_profile::Capture::start().unwrap();
+    let reader = store.durable_reader().unwrap();
+    let report = capture.finish().unwrap();
+    // The current durable_reader path verifies the catalog once itself and
+    // once in new_indexed. Two causal records (5 SELECT requests each) and
+    // one evidence record (2) therefore require 24 requests and 22 result rows.
+    assert_eq!(report.timings["reader.validate_catalog_indexes"].calls, 2);
+    assert_eq!(report.counters["sql.index_validation_query_requests"], 24);
+    assert_eq!(report.counters["sql.index_validation_returned_rows"], 22);
+    assert_eq!(report.timings["reader.validate_indexed_frame"].calls, 4);
+    let capture = causafera_core::cost_profile::Capture::start().unwrap();
+    assert_eq!(
+        reader
+            .evidence_count(EvidenceSchemaId::new(0xABCD), b"proof")
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        capture.finish().unwrap().timings["reader.evidence_count"].calls,
+        1
+    );
+}

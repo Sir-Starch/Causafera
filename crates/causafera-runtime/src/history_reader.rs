@@ -92,6 +92,8 @@ impl RuntimeHistoryReader {
         storage_root: [u8; 32],
         evidence_manifest_digest: [u8; 32],
     ) -> Result<(), HistoryError> {
+        let _cost = causafera_core::cost_profile::span("history.overlay_append");
+
         let mut index = self
             .inner
             .lock()
@@ -488,6 +490,7 @@ impl CausalHistoryReader for RuntimeHistoryReader {
         canonical_key: &[u8],
         query: HistoryQuery,
     ) -> Result<HistoryPage<DomainEvidenceRecord>, HistoryError> {
+        let _cost = causafera_core::cost_profile::span("history.evidence_lookup");
         let cold = {
             let index = self
                 .inner
@@ -742,6 +745,8 @@ impl RuntimeHistoryReader {
 }
 
 fn validate_records(index: &HistoryIndex, records: &[HistoryRecord]) -> Result<(), HistoryError> {
+    let _cost = causafera_core::cost_profile::span("history.validate_records");
+
     let mut expected_event = index.frontier.event_id.raw();
     let mut expected_trace = index.frontier.trace_id.raw();
     let has_head = index.cold_records > 0 || !index.overlay.is_empty();

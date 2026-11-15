@@ -289,6 +289,7 @@ impl HydrologyRuntimeSystem {
         // Every anchor the tick moved, resolved from the committed batch. A
         // bucket whose settlement event is missing from the map would mean the
         // store committed a different batch than the one that was built.
+        let anchors_cost = causafera_core::cost_profile::span("hydrology.anchor_after_state");
         let mut after_fields = proposal.after_state().clone();
         for change in proposal.cell_changes() {
             let trace = *traces
@@ -352,6 +353,7 @@ impl HydrologyRuntimeSystem {
             );
         }
 
+        drop(anchors_cost);
         let evidence = hydrology_tick_evidence(
             self.next_time,
             proposal,

@@ -16,6 +16,9 @@ fn profiling_preserves_each_tick_and_encoded_legacy_snapshot() {
         assert_eq!(profiled.hydrology_state(), control.hydrology_state());
         assert!(report.counters["hydrology.proposal_events"] > 0);
         assert_eq!(report.timings["runtime.tick"].calls, 1);
+        assert_eq!(report.timings["dag.commit"].calls, 1);
+        assert!(report.timings["history.stage_evidence"].calls > 0);
+        assert!(report.timings["history.validate_records"].calls > 0);
         let bytes = |runtime: &Runtime| {
             assemble_envelope(&runtime.export_snapshot_with_full_history().unwrap())
                 .unwrap()

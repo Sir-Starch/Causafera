@@ -1360,6 +1360,8 @@ impl HistoryTxn {
         &mut self,
         records: &[DomainEvidenceRecord],
     ) -> Result<(), RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("history.stage_evidence");
+
         let mut seen_keys: BTreeSet<_> = self
             .evidence
             .iter()
@@ -1434,6 +1436,8 @@ impl HistoryTxn {
         mut self,
         traces: &CausalTraceStore,
     ) -> Result<PreparedHistoryFrame, RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("history.prepare");
+
         self.stage_unstaged_causal_records(traces)?;
         let mut frame = self
             .staged
