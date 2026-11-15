@@ -7,7 +7,9 @@ with exact agreement across 160 recorded tick projections.
 [P0b1](p0b1-attribution/README.md) further attributes DAG and evidence validation and records
 additional exact legacy-equivalence checks, including the timed-out probe.
 [P0b2a](p0b2a-substage-oracles/README.md) pins explicit numerical values for all nine hydrology
-substages and records the legacy coarse-forcing rejection as TODO-HYDRO-005. **P0 is not complete** and these samples do not satisfy
+substages and records the legacy coarse-forcing rejection as TODO-HYDRO-005.
+[P0b2b](p0b2b-continuation-oracles/README.md) adds twelve-tick wet/populated typed continuation
+goldens and real save/open/future equivalence. **P0 is not complete** and these samples do not satisfy
 its statistical, attribution or semantic-oracle exit gate. No V10 contract/default is implemented.
 
 ## Reproduction

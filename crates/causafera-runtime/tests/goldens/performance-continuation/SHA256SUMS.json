@@ -1,0 +1,132 @@
+{
+  "populated-wet1-01.snap.gz": {
+    "sha256": "c362dc6c7ef510ee8a6d06bd858991cb162cbe91b711cbbd8bed417bce3c0a82",
+    "gzip_bytes": 220198,
+    "decoded_bytes": 2092934
+  },
+  "populated-wet1-02.snap.gz": {
+    "sha256": "f060a59c606d6b46027dc8828bf4869beae127e38380439d9d706f4a7c2245c5",
+    "gzip_bytes": 339408,
+    "decoded_bytes": 3186006
+  },
+  "populated-wet1-03.snap.gz": {
+    "sha256": "b9dd9e02158c13632516466c0453408b7a4d72fd0c10475ae81454d0e9e79992",
+    "gzip_bytes": 430610,
+    "decoded_bytes": 4085500
+  },
+  "populated-wet1-04.snap.gz": {
+    "sha256": "6f7069ddf4701b001963ebc69ed6c4b780b871f6270493b6c232b013822a529c",
+    "gzip_bytes": 520605,
+    "decoded_bytes": 4984833
+  },
+  "populated-wet1-05.snap.gz": {
+    "sha256": "7db1bd0328fbc538fa539bb2b225e33cfba7fcd9cc98478686a5907891a3ea0d",
+    "gzip_bytes": 598968,
+    "decoded_bytes": 5787344
+  },
+  "populated-wet1-06.snap.gz": {
+    "sha256": "43fb9e67f2a0ae30bccb4e1ec538c7999e71f0241a2e93a7a780edbdff30fd5f",
+    "gzip_bytes": 676753,
+    "decoded_bytes": 6589871
+  },
+  "populated-wet1-07.snap.gz": {
+    "sha256": "23a974e5f5475a8c74d73ef558ace8f9c757f7f6cf4f5518a46d41d7e7b411b9",
+    "gzip_bytes": 755259,
+    "decoded_bytes": 7392842
+  },
+  "populated-wet1-08.snap.gz": {
+    "sha256": "7a21187f3d27ce0133b33d47c3b7542dfcdada709f8e801b7fd4aaefc88bc485",
+    "gzip_bytes": 833566,
+    "decoded_bytes": 8196949
+  },
+  "populated-wet1-09.snap.gz": {
+    "sha256": "6617b1d9d26a51c2fe18414619c7f0a1bbf703e4bc3b9a67f568820a562d71ab",
+    "gzip_bytes": 774166,
+    "decoded_bytes": 7322637
+  },
+  "populated-wet1-10.snap.gz": {
+    "sha256": "49eb84fc8bf1673199c9188d4418a44415d1dbf993585328bedd66ff7e577c7a",
+    "gzip_bytes": 741734,
+    "decoded_bytes": 7036082
+  },
+  "populated-wet1-11.snap.gz": {
+    "sha256": "5a3dee08ccf3b515e14d00580e9045a33b2bc909815288ea0a16c9add557b05d",
+    "gzip_bytes": 721660,
+    "decoded_bytes": 6848073
+  },
+  "populated-wet1-12.snap.gz": {
+    "sha256": "8316ce0c78a7e8d76f3bcca84d31ff15243fc7a9e89d5aa70166d53672ad925e",
+    "gzip_bytes": 700367,
+    "decoded_bytes": 6658612
+  },
+  "populated-wet1.ndjson.gz": {
+    "sha256": "c7151c284604bfedc8437878bb7d69958247de4a7ed149d88889a13d01c29a96",
+    "gzip_bytes": 239817,
+    "decoded_bytes": 3724375
+  },
+  "wet1-01.snap.gz": {
+    "sha256": "a8c42ab9ae453423476458df17ca3e548e8b1de4da4efe5f9d59484ac16c8e4b",
+    "gzip_bytes": 219864,
+    "decoded_bytes": 2090890
+  },
+  "wet1-02.snap.gz": {
+    "sha256": "05b7e7cd06f405c0f4a7b7ecb731353c37ab4cff3a764d7838375bc9fb1ac332",
+    "gzip_bytes": 338859,
+    "decoded_bytes": 3183146
+  },
+  "wet1-03.snap.gz": {
+    "sha256": "1a808d5d98b3dfad4ce696283c5703ffcd57c60cc887d5ca91c534c939b717a8",
+    "gzip_bytes": 429890,
+    "decoded_bytes": 4082287
+  },
+  "wet1-04.snap.gz": {
+    "sha256": "71c90e45294e00274c258bd3afb3dfd9979783e8dfb53ca29a2a4fea7488a5d7",
+    "gzip_bytes": 519891,
+    "decoded_bytes": 4981275
+  },
+  "wet1-05.snap.gz": {
+    "sha256": "43020b77435370cd4572df1bb8906adfae4fd3bf2c12d034d7539daa629ad13f",
+    "gzip_bytes": 598171,
+    "decoded_bytes": 5783441
+  },
+  "wet1-06.snap.gz": {
+    "sha256": "b500405c46cfbf1098071d8f9490b6b180ecfaf3c2ca806ae4bb3637672a8a54",
+    "gzip_bytes": 675859,
+    "decoded_bytes": 6585607
+  },
+  "wet1-07.snap.gz": {
+    "sha256": "0fb9accae63e3873ea33c89e0b22eaaa9a0bdd0acd98f2a18bc4cb9b56d57ddf",
+    "gzip_bytes": 754334,
+    "decoded_bytes": 7388217
+  },
+  "wet1-08.snap.gz": {
+    "sha256": "e6e89a1932ec52fcb25366b9cc12587b0fc79eed0843a095b2c9924a2edc49a7",
+    "gzip_bytes": 832645,
+    "decoded_bytes": 8191963
+  },
+  "wet1-09.snap.gz": {
+    "sha256": "13f080dbd3615dca79f1c2037b7c070ebec7e3c9da05c2a3cc2c5c217e033b7f",
+    "gzip_bytes": 773087,
+    "decoded_bytes": 7317402
+  },
+  "wet1-10.snap.gz": {
+    "sha256": "c28bff32694da19ceba31da6c1eb456be11e0cbeaf1a5072ca007e0af7290247",
+    "gzip_bytes": 740512,
+    "decoded_bytes": 7030794
+  },
+  "wet1-11.snap.gz": {
+    "sha256": "964cd2306b409f010c259b4be90b45a7d6aaf89f1f0a1aab19e1282e772a9835",
+    "gzip_bytes": 720612,
+    "decoded_bytes": 6842773
+  },
+  "wet1-12.snap.gz": {
+    "sha256": "50658412937915adef0e091272a0429026d1d8dc2a4804a54d2f89b27abac32d",
+    "gzip_bytes": 699241,
+    "decoded_bytes": 6653292
+  },
+  "wet1.ndjson.gz": {
+    "sha256": "7689b4e82049f0558f04028aa63fe75f32aa03d7b3b34aaf90fe4dfb65ff3dbe",
+    "gzip_bytes": 238602,
+    "decoded_bytes": 3721586
+  }
+}

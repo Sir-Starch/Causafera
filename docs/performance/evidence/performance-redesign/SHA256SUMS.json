@@ -1,5 +1,5 @@
 {
-  "README.md": "688913f861bd38ca1b72b9ee693a99c9510bd6a7da96852e38f58068f331b898",
+  "README.md": "1e99354728bfbd7b369893bb1f1933b1b7a9848b4d3ec89e988af29ccfdff6ee",
   "p0-matrix-20261115/README.md": "9849c7311706f66816a0dd629b46448132e1e0f38dd9599f60465757a6d169f7",
   "p0-matrix-20261115/matrix.ndjson": "f7eed735abeb74b84cea6f9798257fd26410524112e36cfb170f576925efde29",
   "p0-matrix-20261115/raw-SHA256SUMS.json": "4898792f30ecad828234bdcc15b7e71463182da2838e49e82fce4087ac0cbc05",
@@ -33,5 +33,19 @@
   "p0b2a-substage-oracles/domains.log.gz": "ef77ad42cd78e0bf577833dcdd4e1c82226c2accd1f30187098d6cac4aa8860c",
   "p0b2a-substage-oracles/oracles.log.gz": "666b9a5ca4fd73270736793d4a46fddbe4847b19d5154a9bc5f7c653ada32922",
   "p0b2a-substage-oracles/runtime.log.gz": "de761de7639d4d34805573f1030f05917e60b51ef96b2617306c3197da6ae38e",
+  "p0b2b-continuation-oracles/README.md": "7ac779edb63099c631227672c3ac196453191e7a16c67e4a0de06d2aa10a028b",
+  "p0b2b-continuation-oracles/capture-metadata.json": "7fc7b351e60688efac3ba9e3f481f0c65a0dc9062ed47b2d75a34256f35986f4",
+  "p0b2b-continuation-oracles/capture-populated.log.gz": "e7b4a5ecd73b4dc6697023d7ee587f71707f9d0f97a3dd6f166ec5edbc61d84b",
+  "p0b2b-continuation-oracles/capture-test-source.rs.gz": "1660ec89023f7e75de725f0c8092353e09ea4e0bdb2dad31242f9d7fa566a44e",
+  "p0b2b-continuation-oracles/capture-tracked.diff.gz": "6a254ef7a0a09395687ad7df2b0f55a80358a8f8ee095e4908f5de499963eb5e",
+  "p0b2b-continuation-oracles/capture-wet1.log.gz": "37456499ba3a9dd219fd8ba339af5f2d8aa478bc2f1f35db1f36f6f127bccaac",
+  "p0b2b-continuation-oracles/clippy.log.gz": "76e26ee2ef78ec2aaf901e61ba6afc35ba999cf6c6ac741f4f183781054c9b56",
+  "p0b2b-continuation-oracles/mana-control.log.gz": "54cff95dab23e45a84ee26b429036f181e956e5653165e1421e919b0303fdaeb",
+  "p0b2b-continuation-oracles/populated.log.gz": "8085c2a60d472ad62ba4e4eee1e18ffdc7d107faaa86eacefc64232c60be822f",
+  "p0b2b-continuation-oracles/pre-checkpoint.log.gz": "bf9e2a55f92e24b46b539f647a8697208053148db345344cd0ce384b747c1320",
+  "p0b2b-continuation-oracles/resume.log.gz": "928a94402f044e63e522b7f41172e3d31bb7cd9f2acac4082e0a403ff62b1b86",
+  "p0b2b-continuation-oracles/summary.json": "dae8084911c7660441c87ba1f40204765dd03859e81dace83c173aca077b1aba",
+  "p0b2b-continuation-oracles/wet1-missing-fixtures.log.gz": "47300dd5cd294ef50a2f3d408b66fcb4314feadebd82cbd19dffcd09b307add7",
+  "p0b2b-continuation-oracles/wet1.log.gz": "b6cf69aa91e801d68e99cc4d3b79d86d182110504e80394d40c3314b750d4925",
   "release_binary_sha256": "a76eb6a6a36aba30633e13948a738fdb7e0256bba9f090fa7381be1b3e1a5ad5"
 }

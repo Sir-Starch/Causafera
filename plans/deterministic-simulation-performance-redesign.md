@@ -1762,3 +1762,29 @@ use the real registered decoder for any claim of integrity, schema validity or r
   this plan and canonical performance evidence README/checksums. It will capture a small wet
   12-tick production world and populated contact/mana/thermal continuation, with save/open and
   future-step checks. This is correctness evidence, not a replacement for timed-out wet9/12 runs.
+
+- P0b2b captures bounded revision-2 envelopes (all persisted continuation sections plus their
+  history anchor), decoded through existing typed section codecs, and separate JSON numerical /
+  source-anchor projections at each tick. These envelopes require their matching history; they
+  are not standalone legacy snapshots. The P1 exhaustive runtime-field inventory is still owed.
+  `crates/causafera-runtime/Cargo.toml` and `Cargo.lock` join the allowlist solely for the already
+  locked `flate2` dev dependency used to read compact golden fixtures without external commands.
+
+- P0b2b: two one-chunk production worlds now match explicit numerical/source-anchor projections
+  and all persisted typed continuation sections at every tick 1–12, plus exact bounded envelope
+  bytes/header/history anchor. The populated recipe causally bootstraps two actors from population
+  16; it records 18 contacts/actions, 70 perceived features and a mana-mediated material change.
+  Both retain evolving mana/thermal state and zero water/thermal residuals. A real populated wet
+  bundle saved at tick 6 reopens with zero replay/loss and matches uninterrupted summaries and
+  every persisted typed section through tick 13. These are correctness oracles, not replacement
+  nine-chunk performance samples. Bounded snapshots require matching external history; the hot
+  trace cache is derived. P1's complete runtime-field/history-read inventory remains required.
+- Actual P0b2b checks: all three new release tests passed individually under 45-second command
+  limits (8.66 / 8.76 / 23.56 seconds test body); existing material-loop mana-disabled negative
+  control passed. Runtime all-target/all-feature Clippy `-D warnings`, format, Cargo metadata and
+  whitespace checks passed. Initial missing-fixture failure retained; the capture adapter is
+  removed and final golden tests only read fixtures. No runtime/codecs/equations changed.
+  [Evidence and complete file inventory](../docs/performance/evidence/performance-redesign/p0b2b-continuation-oracles/README.md).
+  Remaining P0 gates are missing measurement coverage, instrumentation overhead and attribution
+  closure; P1–P11 remain unstarted. Full workspace/frontend checks and prior audit environment
+  failures are not claimed resolved.

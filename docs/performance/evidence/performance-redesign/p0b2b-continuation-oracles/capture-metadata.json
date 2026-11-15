@@ -1,0 +1,11 @@
+{
+  "head": "4c59a059107c76b41e4ae0ea55b5aad33236751a",
+  "status": " M Cargo.lock\n M crates/causafera-runtime/Cargo.toml\n M plans/deterministic-simulation-performance-redesign.md\n?? crates/causafera-runtime/tests/performance_semantic_oracles.rs\n?? docs/performance/evidence/performance-redesign/p0b2b-continuation-oracles/\n",
+  "cargo_lock_sha256": "307febbbece594dfb5f963fba06f0730cf295044cb4179e05c41f99e99ceb0d4",
+  "profile": "release",
+  "commands": [
+    "timeout 45s cargo test --offline --release -p causafera-runtime --test performance_semantic_oracles capture_wet1_to_target -- --exact --nocapture",
+    "timeout 45s cargo test --offline --release -p causafera-runtime --test performance_semantic_oracles capture_populated_wet1_to_target -- --exact --nocapture"
+  ],
+  "notes": "Temporary capture tests, not performance measurements. Both passed non-vacuity checks. Numeric executor unchanged from 4c59a05."
+}

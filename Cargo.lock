@@ -582,6 +582,7 @@ dependencies = [
  "causafera-resolution",
  "causafera-types",
  "causafera-world",
+ "flate2",
  "serde",
  "serde_json",
  "thiserror 2.0.19",
