@@ -1,7 +1,9 @@
 # Performance redesign execution evidence
 
 The canonical [plan](../../../../plans/deterministic-simulation-performance-redesign.md) is active.
-P0a is the profiling/harness checkpoint. **P0 is not complete** and these samples do not satisfy
+P0a is the profiling/harness checkpoint. The subsequently authorized
+[full bounded matrix](p0-matrix-20261115/README.md) completed 27 samples and retained nine timeouts,
+with exact agreement across 160 recorded tick projections. **P0 is not complete** and these samples do not satisfy
 its statistical, attribution or semantic-oracle exit gate. No V10 contract/default is implemented.
 
 ## Reproduction

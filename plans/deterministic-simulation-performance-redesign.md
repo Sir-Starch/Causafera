@@ -1556,7 +1556,7 @@ a future proposal, not a claimed completion of hydrology depth.
 - P0a checkpoint: `58e4378` (`perf: checkpoint P0a profiling harness and wet-world evidence`).
   Staged/unstaged diffs and status inspected; 44 explicit files staged; staged whitespace check
   passed. Immediately before committing, core diagnostic tests (2) and runtime workload/harness
-  tests (5) were rerun and passed. No implementation wave has begun after this checkpoint.
+  tests (5) were rerun and passed. The bounded matrix began only after the checkpoint and operator authorization were recorded.
 - Actual final checks (all offline Rust commands):
   - `cargo fmt --all -- --check`: pass.
   - `cargo clippy --offline -p causafera-core -p causafera-domains -p causafera-persistence -p causafera-runtime --all-targets --all-features -- -D warnings`: pass.
@@ -1595,6 +1595,23 @@ a future proposal, not a claimed completion of hydrology depth.
   campaign is authorized. The 1,000/10,000-tick and million-cell campaigns remain gated by
   their later prerequisites and operator limits. P0b attribution and semantic
   oracles also remain unfinished; approval of the matrix does not itself complete P0.
+- Approved bounded matrix completed at clean source `8a00788962634c2849f222a2d1bdf0030a54d825`:
+  **36 fresh processes, 27 completed, nine timeouts, zero worker errors**; 859.087 seconds summed
+  subprocess/setup time. All wet9 12-tick processes timed out during ticking after six/seven complete
+  tick-oracle records; all dry9 12-tick processes recorded 12 ticks then timed out during open.
+  Vertical 12-tick processes all completed. No longer or larger run was attempted.
+- Matrix verification passed: exact case/mode/repetition coverage; all **160** complete tick-oracle
+  records (31 distinct case/tick projections) matched across comparable horizons/repetitions/timer
+  modes; zero residuals, genuinely dry controls, expected cell counts, and exact saved-head reopen
+  for every completed process. Nested exclusive timings reconciled exactly with tick-root times.
+- Durable [matrix evidence](../docs/performance/evidence/performance-redesign/p0-matrix-20261115/README.md)
+  retains 290 exact raw files in a compressed archive, per-file checksums, all command vectors,
+  metadata, an executable verification script and numerical summary. Timeout data is never labelled
+  a complete sample. Matrix checkpoint allowlist: its six evidence files, the enclosing evidence
+  README/SHA256 manifest and this canonical plan; no Rust changes. Checkpoint hash recorded next.
+- P0 profiling closure and semantic-oracle requirements remain open after the matrix. This does
+  not authorize starting P1. Timers still mix numeric and witness work in legacy substages, and
+  full continuation/actor/substage goldens and missing attribution counters require P0b work.
 - Full workspace/frontend/xtask suites were not run for this measurement-only checkpoint; final
   platform acceptance and production-default changes remain P11 work.
 
