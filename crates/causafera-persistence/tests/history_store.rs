@@ -3327,3 +3327,45 @@ fn history_recovery_snapshot_faults_restore_catalog_and_retry() {
         assert_eq!(reopened.catalog().counts().expect("counts").snapshots, 1);
     }
 }
+
+#[test]
+fn cost_counters_reconcile_with_the_durable_catalog() {
+    let temp = TempBundle::new("cost-counters");
+    let mut store =
+        HistoryStore::create(temp.path(), [0x73; 32], DurabilityMode::EveryTick).unwrap();
+    let capture = causafera_core::cost_profile::Capture::start().unwrap();
+    store.append_tick(vec![causal(1, vec![])]).unwrap();
+    store
+        .append_tick(vec![
+            causal(2, vec![TraceId::new(1)]),
+            evidence(3, 2, b"proof"),
+        ])
+        .unwrap();
+    let report = capture.finish().unwrap();
+    let counts = store.catalog().counts().unwrap();
+    let catalog = rusqlite::Connection::open_with_flags(
+        temp.path().join("catalog.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let anchors: i64 = catalog
+        .query_row("SELECT COUNT(*) FROM evidence_anchors", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let rows = counts.events
+        + counts.cause_edges
+        + counts.effect_edges
+        + counts.evidence
+        + u64::try_from(anchors).unwrap();
+    assert_eq!(report.counters["store.record_index_rows"], rows);
+    assert_eq!(
+        report.counters["history.encoded_records"],
+        counts.events + counts.evidence
+    );
+    assert_eq!(report.timings["history.encode_history_frame"].calls, 2);
+    assert_eq!(
+        report.timings["store.segment_sync"].calls,
+        store.status().unwrap().durable_sync_count
+    );
+}

@@ -1,0 +1,11 @@
+{
+  "bundle": "target/performance-redesign-p0a-wet9/bundle-0",
+  "elapsed_ns": 41738844485,
+  "event": "sample_status",
+  "exit_code": 0,
+  "repetition": 0,
+  "report": "target/performance-redesign-p0a-wet9/sample-0.ndjson",
+  "report_blake3": "9bb4125a0edb9bee30340be1c4ccea142323c500fb338dacf015a2a4ec35efb4",
+  "status": "success",
+  "stderr": "target/performance-redesign-p0a-wet9/sample-0.stderr"
+}

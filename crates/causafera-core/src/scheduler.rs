@@ -145,6 +145,7 @@ impl Scheduler {
     /// This is primarily useful for testing and for the observer layer
     /// to inspect intermediate state. In normal operation, use [`tick`].
     pub fn run_phase(&mut self, phase: Phase) {
+        let _cost = crate::cost_profile::span(phase.label());
         let phase_idx = phase.id().0 as usize;
         for reg in self.phases[phase_idx].systems.iter_mut() {
             let key = StreamKey {

@@ -33,6 +33,8 @@ impl RuntimeTickTransaction {
         budget: u64,
         section_budget: usize,
     ) -> Result<Self, RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("tick.preimage");
+
         if state.tick_history.is_some() {
             return Err(RuntimeError::HistoryTransactionAlreadyOpen);
         }
@@ -58,6 +60,8 @@ impl RuntimeTickTransaction {
         state: &mut RuntimeState,
         scheduler_time: SimulationTime,
     ) -> Result<(), RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("tick.close");
+
         if let Err(error) =
             validate_completed_tick(state, scheduler_time, self.budget, self.section_budget)
         {
@@ -158,6 +162,8 @@ fn validate_completed_tick(
     budget: u64,
     section_budget: usize,
 ) -> Result<(), RuntimeError> {
+    let _cost = causafera_core::cost_profile::span("tick.boundary_validation");
+
     if let Some(failure) = state.failure.clone() {
         return Err(failure);
     }

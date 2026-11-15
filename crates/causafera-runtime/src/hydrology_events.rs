@@ -596,6 +596,8 @@ fn build_tree(
 pub(crate) fn build_hydrology_batch(
     inputs: HydrologyBatchInputs<'_>,
 ) -> Result<HydrologyBatch, RuntimeError> {
+    let _cost = causafera_core::cost_profile::span("hydrology.dag_build");
+
     let registry = inputs.registry;
     let mut counter = inputs
         .next_node_id

@@ -1,0 +1,11 @@
+{
+  "bundle": "target/performance-redesign-p0a-wet9-control/bundle-0",
+  "elapsed_ns": 41438620888,
+  "event": "sample_status",
+  "exit_code": 0,
+  "repetition": 0,
+  "report": "target/performance-redesign-p0a-wet9-control/sample-0.ndjson",
+  "report_blake3": "e45cce94963f363fd14b0357e4fafb6d1b61bbb2ae0d1026036bbe311257b178",
+  "status": "success",
+  "stderr": "target/performance-redesign-p0a-wet9-control/sample-0.stderr"
+}

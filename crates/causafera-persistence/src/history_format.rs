@@ -202,6 +202,9 @@ pub fn encode_history_frame(
     fields: HistoryFrameHeaderFields,
     records: &[HistoryRecord],
 ) -> Result<Vec<u8>, PersistenceError> {
+    let _cost = causafera_core::cost_profile::span("history.encode_history_frame");
+
+    causafera_core::cost_profile::count("history.encoded_records", records.len() as u64);
     validate_records(records, &fields)?;
     let encoded = records
         .iter()
@@ -236,6 +239,9 @@ pub fn decode_history_frame(
     bytes: &[u8],
     registry: &EvidenceDecoderRegistry,
 ) -> Result<DecodedHistoryFrame, PersistenceError> {
+    let _cost = causafera_core::cost_profile::span("history.decode_history_frame");
+
+    causafera_core::cost_profile::count("history.decoded_bytes", bytes.len() as u64);
     if bytes.len() < HISTORY_FRAME_HEADER_LEN {
         return Err(length_error(
             0,
@@ -756,6 +762,12 @@ fn to_u64(value: usize) -> Result<u64, PersistenceError> {
 }
 
 fn digest(domain: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    let _cost = causafera_core::cost_profile::span("history.digest");
+
+    causafera_core::cost_profile::count(
+        "history.frame_hash_bytes",
+        (domain.len() + parts.iter().map(|part| part.len()).sum::<usize>()) as u64,
+    );
     let mut hasher = blake3::Hasher::new();
     hasher.update(domain);
     for part in parts {

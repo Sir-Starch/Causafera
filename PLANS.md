@@ -86,6 +86,8 @@ Progress
 
 ## Active Plans
 
+- [`plans/deterministic-simulation-performance-redesign.md`](plans/deterministic-simulation-performance-redesign.md) — accepted for staged execution; P0 profiling and semantic oracles in progress. P1 contract acceptance and P2–P11 implementation remain gated on prior waves.
+
 This section lists only accepted or in-progress work with genuinely unfinished implementation stages, acceptance criteria, or close-out work.
 
 

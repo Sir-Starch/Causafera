@@ -1,0 +1,1658 @@
+# Deterministic Simulation Performance and Reconstructable History
+
+**Status:** Accepted for staged execution on 2026-11-15; P0 in progress. P1 contract changes remain gated on P0.
+**Date:** 2026-10-24.
+**Baseline:** `e0a35b9` on `main`; simulation/storage changes from PR #41 merged as
+`e1a2feb455765a189bb799dc2fc6b6d00efebabd`.
+**Execution authority:** The maintainer requested “Execute the pending plan” on 2026-11-15.
+This authorizes staged implementation and the required local checkpoint commits. The original
+2026-10-24 task permitted research and planning only; that restriction describes the research
+record below. P1 must still explicitly settle and document contract changes after P0 passes;
+no production format or runtime default changes during P0.
+**Primary work:** `TODO-PERF-004`; related measurement work: `TODO-PERF-003`.
+
+## Goal
+
+Make authoritative simulation cost follow the physical and cognitive work performed, rather than
+the number of diagnostic graph objects created or the age of a world. Preserve exact deterministic
+continuation, physical conservation, reconstructable past state, and inspectable causal and
+epistemic ancestry. Historical inspection may spend computation to reconstruct detail. Normal
+simulation must not construct and persist that detail merely so it can be inspected later.
+
+The chosen architecture is a **deterministic transition engine with a compact input/commit journal,
+immutable paged continuation checkpoints, and verified replay that materializes causal evidence on
+demand**. A bounded optional evidence cache accelerates repeated inspection. Full eager tracing
+remains a diagnostic oracle, not the production persistence model.
+
+This is a replacement of the event-as-storage architecture, not a promise to make millions of
+SQLite row operations inexpensive. It also replaces history-wide startup verification, receipt-sized
+checkpoints, and graph-dependent execution. Dense numerical kernels and deterministic parallel work
+follow the separation. Approximate physics, GPU execution, and distributed simulation are not
+prerequisites for the replacement.
+
+Performance numbers in the acceptance tables are **engineering requirements**, not measurements or
+predicted speedups. If a gate fails, the work remains incomplete; do not lower it silently.
+
+## Context
+
+### Evidence and its limits
+
+The author of this proposal inspected current source, tests, the local merged PR diff and commit
+history, GitHub PR metadata/discussion, accepted decisions, checked-in benchmark descriptions,
+retained machine-readable reports, and the original saved 100-tick bundle. The initial worktree was
+clean. GitHub returned no discussion comments for [PR #41](https://github.com/Sir-Starch/Causafera/pull/41).
+The PR changed 118 files, adding 35,057 and deleting 1,630 lines. Its scope was structural storage,
+recovery, exact replay, and historical Explanation, not acceptable wet-world throughput.
+
+The original report is
+`.omo/evidence/causal-history-storage/task-11-hydrology-100.ndjson`, SHA-256
+`df82f8293ba381b96f35ffe89a43bbb687ab4adb56a20188619caf2f9fbb7928`.
+That checksum was recomputed during this investigation. The adjacent manifest identifies matching
+implementation `db2bfc2057c66dc150286016a2cca4cff173d22a`; the exact working-tree SHA of the original
+execution was not captured. Do not relabel it as a fresh run at this proposal's baseline.
+
+| Original production-path workload | Recorded result |
+| --- | ---: |
+| Seed / surface grid / active layout | 20260731 / 9,216 hydrology cells / nine area chunks |
+| Promoted actors / bootstrap population | 0 / 0, confirmed from `config()` and `RuntimeConfig::new` |
+| Physics | Conductive wet hydrology with explicit forcing at tick 3; thermal, mana, terrain and resolution systems also run |
+| Build / CPU | Release, Rust 1.97.1, Ryzen 9 7950X3D, 32 logical CPUs |
+| 100 tick calls | 531.942497 s |
+| Explicit save | 10.631516 s |
+| Saved-bundle reopen | 567.273923 s |
+| Recovery replay / reported lost ticks | 0 / 0 |
+| Final bounded snapshot | 35,221,300 bytes; no full-history section `0x000A` |
+| Hot causal history | 4,194,192 / 4,194,304 bytes |
+| Conservation | 100 checked zero residuals |
+| Equality | Physical, history and experiment digests equal after reopening |
+
+The loop timings per ten ticks range from 45.79 to 62.75 seconds. This is not a per-tick
+distribution and is not a CPU profile. In particular, **567 seconds of reopening did not consist of
+replaying 100 ticks**: the report explicitly says zero replayed ticks.
+
+The world is empty of residents, not empty of other physics. Neither old one-chunk numbers nor the
+pre-PR 15-tick export-limited run is a controlled before/after comparison with this 100-tick run.
+There is no justified attribution of a percentage of total tick time to the solver, SQLite, hashing,
+allocations, fsync, checkpoints, or summaries yet.
+
+### New bounded, read-only observations
+
+The retained bundle is
+`target/causafera-hydrology-history-1000-1587034-0`. Its name does **not** mean 1,000 ticks were run.
+Inspection used Python's SQLite connection with `mode=ro&immutable=1` after confirming its WAL was
+empty. No production open, recovery, index rebuild, or mutation was invoked. The connection used a
+15-second progress-handler limit. Counts completed; a subsequent all-evidence-schema grouping was
+interrupted at the limit and produced no result. SQL timings from this inspection are not runtime
+benchmarks. `immutable=1` must not be used against a live writer or a non-empty WAL.
+
+| Artifact / logical table | Exact observed size or count |
+| --- | ---: |
+| `catalog.sqlite` | 4,816,711,680 bytes; 1,175,955 pages of 4,096 bytes; zero freelist pages |
+| Segment files | 51 files; 2,764,230,194 bytes |
+| Checkpoint files | 29 files; 1,290,099,909 bytes |
+| Snapshot files | 2 files; 38,853,995 bytes |
+| Frames | 101; 12,468,343 records; largest frame 169,821 records |
+| Durable catalog generations | 52 including genesis; highest generation 101 |
+| Events | 7,431,871 |
+| Evidence | 5,036,472 |
+| Cause edges | 16,630,509 |
+| Effect edges | 8,112,664 |
+| Evidence anchors | 9,325,415 |
+
+Thus the five large tables contain **46,536,931 rows**, before their secondary indexes. The
+34,068,588 relationship/effect/anchor rows are additional to the 12,468,343 canonical records. The
+catalog is larger than the canonical segments. That is direct write/storage amplification, not an
+inference from elapsed time. The file sizes exclude shared-memory bookkeeping and filesystem
+compression/reflink effects; they are logical file bytes, not device traffic.
+
+Three frames were also inspected by their length delimiters and numeric schema/kind fields. This
+was a framing/count inspection, **not** an independent BLAKE3 integrity audit. The first frame is
+bootstrap; physical ticks 1, 10 and 100 are frame ordinals 1, 10 and 100. Catalog generation is a
+group-publication identity and must not be confused with tick or frame ordinal.
+
+| Frame's physical tick | All records | Encoded bytes | Causal events | Coarse-input leaves / input aggregate nodes / process nodes |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 169,821 | 45,114,145 | 41,538 | 0 / 0 / 0 |
+| 10 | 160,591 | 36,413,070 | 88,934 | 18,432 / 18,412 / 18,412 |
+| 100 | 99,124 | 21,300,364 | 66,802 | 18,432 / 18,412 / 18,412 |
+
+At tick 100 those three coarse families alone contribute 55,256 events and 9,679,168 encoded
+record bytes, excluding SQL amplification. That is about 82.7% of causal events and 45.4% of that
+frame's bytes. Another 1,729 terminal aggregation events occupy 498,645 bytes. Hydrology transfer
+evidence has 20,329 records / 6,873,597 bytes, and storage evidence has 11,721 records / 2,095,877
+bytes. These are measured representation costs, not measured CPU shares.
+
+The small reduction from 18,432 member leaves to 18,412 process invocations across two vertical
+passes demonstrates almost-singleton exact constitutive grouping in this sampled world. It does
+not prove every group is singleton or that changing resolution preserves the trajectory.
+
+### Established mechanisms versus unmeasured hypotheses
+
+| Finding | Source and consequence | What remains unmeasured |
+| --- | --- | --- |
+| Detailed evidence is produced eagerly and declared `ReplayRequired` | `runtime/src/hydrology.rs::hydrology_tick_evidence` constructs one record per change/transfer, serializes carrier addresses and proposal keys, hashes payloads, sorts records and archives them | Its fraction of wall time and allocation traffic |
+| Solver arithmetic and diagnostic construction are entangled | `domains/src/hydrology/evolution.rs` carries event keys, references, receipts, terminal leaves and coarse members alongside water arithmetic; runtime builds a second mapped DAG | Cost of arithmetic alone with identical semantics |
+| Coarse provenance adds near-per-cell scaffolding | `runtime/src/hydrology_events.rs::build_hydrology_batch` emits member leaves, input trees, process events, terminal tree and a conservation event; even evaluated zero groups remain nodes | Contribution to CPU time; homogeneous versus heterogeneous crossover |
+| Exact grouping can fail to reduce work | `domains/src/hydrology/resolution.rs::HydrologyConstitutiveKey` includes complete substrate, metric and boundary identity; terrain-dependent coefficients differ | Numerical benefit of alternative discretizations; none is assumed |
+| Persistence normalizes every event/evidence relation into SQL | `persistence/src/history_store.rs::insert_indexes` executes prepared statements for records and each cause/effect/anchor | Transaction, index maintenance, syscall and device-time breakdown |
+| Open performs historical verification and digest reconstruction repeatedly | `HistoryStore::open_with_registry_and_hooks`: sealed segments, checkpoints, `rebuild_indexes_if_incomplete`, then `for_each_record`; expected counts and index comparison each decode history | Exact pass count and per-stage elapsed time in this workload |
+| A fresh indexed reader also validates all historical indexes | `history_store_reader.rs::new_indexed` calls `validate_catalog_indexes`; that decodes frames and calls `validate_indexed_frame` with multiple SQL queries per record | Which reader construction paths repeat this during a full open |
+| A single cold item is coupled to a large decoded frame | `indexed_frame` / bounded frame cache; current format makes a whole tick one frame | Cache misses, decoded bytes per query and dependency checks during ticks |
+| Tick boundary repeats work over retained history | `tick_transaction.rs::validate_completed_tick` validates hydrology, including all retained batches, then encodes the complete hydrology section solely to measure its size | Time spent rechecking unchanged receipts and re-encoding them |
+| Byte-triggered checkpoints amplify evidence volume | Default 64 MiB of frames or 4,096 ticks triggers a full bounded snapshot; actual 100-tick bundle has 29 checkpoint files | Checkpoint latency distribution and fraction inside tick timings |
+| Every public `tick()` also constructs a runtime snapshot | `runtime.rs::tick`, `run_ticks`, `RuntimeState::snapshot`; physical digest is computed from current state for summaries | Cost relative to physics, including expensive observer projections |
+| Trace bookkeeping participates in execution | Mana's source-descendant selection traverses `CausalTraceStore`; pattern samples, resolution signals, last-change fields and actor ancestry carry trace IDs | Which references only select ancestry and which comparisons/orderings affect numeric outcomes |
+| Current scalability is capped structurally | Radius <= 4, one tick/one bounded frame, monolithic 192 MiB hydrology section / 256 MiB envelope and 128 MiB checkpoint bounds | Performance after removing these structural caps |
+
+The synthetic `history-scale` benchmark appends one causal record per measured tick. It showed
+bounded append CPU versus history age, but neither stresses 100,000-record ticks nor proves fast
+opening; its own million-record reopen took 13.763 seconds. It cannot validate this replacement.
+
+### Source and direct-test map
+
+Paths in the mechanism table abbreviate `crates/causafera-<owner>/src/`. The concrete starting points
+below let an executor navigate without repeating the repository-wide investigation:
+
+| Responsibility | Current source | Direct existing test/evidence starting points |
+| --- | --- | --- |
+| Scheduler, phase order, RNG | `crates/causafera-core/src/{scheduler,phases,random}.rs` | Core unit tests; `crates/causafera-runtime/tests/hydrology_legacy_compatibility.rs` |
+| DAG identity/validation and cold ancestry | `crates/causafera-core/src/provenance.rs`, `crates/causafera-core/src/causal_history/` | `crates/causafera-core/tests/causal_history_provenance.rs` |
+| Runtime publication, undo and summaries | `crates/causafera-runtime/src/{runtime,tick_transaction,tick_undo,history_transaction}.rs` | Tick transaction unit tests; `crates/causafera-runtime/tests/bundle_lifecycle.rs` |
+| Water state and immutable coefficients | `crates/causafera-geography/src/hydrology/{state,substrate,metric,forcing}.rs` | Geography tests and runtime `hydrology_import_validation` target |
+| Water arithmetic, grouping and receipts | `crates/causafera-domains/src/hydrology/{evolution,resolution,proposal,receipts}.rs` | Domain hydrology unit tests; runtime `hydrology_determinism` and `hydrology_runtime` targets |
+| Water event/evidence and import adapters | `crates/causafera-runtime/src/{hydrology,hydrology_events,hydrology_validation,hydrology_undo}.rs` | Runtime `hydrology_history_evidence`, `hydrology_explanation`, `hydrology_persistence` targets |
+| Cross-domain continuation/origins | `crates/causafera-runtime/src/{mana,thermal,pattern_history,resolution,material_surface,bootstrap,population}.rs`, `crates/causafera-runtime/src/actors/` | `material_surface_loop`, `thermal_determinism`, `thermal_conservation_aggregates`, `observer_boundary` targets |
+| Current digest/recipe inventory | `crates/causafera-runtime/src/{digest_inventory,digests,recipe_identity}.rs`, digest methods in `runtime.rs` | `digest_schema_9`, `causal_history_baseline` targets and inventory unit tests |
+| Storage/open/read amplification | `crates/causafera-persistence/src/{history_store,history_store_reader,history_format,checkpoint,checkpoint_trigger}.rs` | Persistence `history_store`, `checkpoint`, `history_format` targets |
+| Bundle/current checkpoint restore | `crates/causafera-runtime/src/{bundle,bounded_snapshot,snapshot_sections,legacy_migration}.rs` | `bundle_lifecycle`, `snapshot_sections_history_anchor`, `causal_history_migration` targets |
+| Historical claims / observer delivery | `crates/causafera-runtime/src/{history_reader,hydrology_history_explanation,hydrology_projection}.rs`, `crates/causafera-explanation/src/ir.rs`, `apps/observer/src-tauri/src/session.rs` | Runtime historical Explanation tests; observer session/protocol tests |
+| Representative versus synthetic benchmarks | `apps/observer/src-tauri/examples/hydrology_bench.rs`, `crates/causafera-runtime/examples/performance_baseline/history_scale.rs` | Archived NDJSON, `docs/performance/benchmarks.md` |
+
+This map names test targets, not commands already executed in this planning task. Sources/tests
+are the implementation baseline; no generated index or prior agent summary was treated as authority.
+
+The old benchmark paragraph asserting “the causal trace store, not the solver” from run-length
+timings is a hypothesis, not a component profile. The stronger evidence above establishes costly
+mechanisms, but this plan does not repeat that attribution as proven.
+
+## Relevant invariants
+
+Retain the goals of INV-001–013, INV-015–025, INV-027–043: explicit causality, physically grounded
+agents and mana, phase-controlled mutation, replay, honest evidence, spatial coherence, versioning,
+modularity and measurement. INV-017 and INV-018 are reasons to replace an inefficient representation,
+not reasons to retain it. No cognition gets an objective trace address.
+
+The accepted execution scope permits reconsidering architectural means at the P1 gate. The following changes must be
+accepted and documented in stage P1 before implementation becomes production guidance:
+
+| Current contract | Replacement contract |
+| --- | --- |
+| INV-014's stored provenance, read alongside TRACE/PERSIST as an eagerly persisted DAG | Stored genesis/continuation checkpoints, complete applied inputs, executor identity and verified commitments must uniquely determine all significant transitions and their causal witnesses. Exact replay is stored provenance; narrative reconstruction is never evidence. |
+| INV-019 emergence inspectability | Preserve full historical inspectability, but distinguish reconstructable history from already materialized evidence; budgeted asynchronous replay is allowed. |
+| INV-026 references to supporting traces | Accept scoped, stable event addresses and verified materialized witnesses. A hash alone cannot support a numeric or causal claim. |
+| RFC-TRACE-001 sequential event IDs and physically appended edges | V9 keeps its identities; V10 uses stable transition addresses and virtual causal relations independent of tracing mode. |
+| RFC-PERSIST-002 every event/evidence record canonical and all reachable bytes checked on open | V9 stays readable. V10 journals inputs/commitments, stores paged continuation checkpoints, verifies consumed objects before use and offers an explicit complete archive scrub. |
+| RFC-HYDRO-001 / hydrology plan mandatory 16-ary causal scaffolding and receipt retention | Preserve equations, substage order, per-process allocations, limiters and exact water accounting; generate fine witnesses and aggregate views during replay rather than as physical state. |
+| TODO-PERF-004 preserving every canonical V9 record/digest as the optimization criterion | Preserve physical/continuation behavior and causal information; intentionally version representation, identifiers, history digest and evidence schemas. |
+
+Execution of this plan does not silently supersede those sources. Its accepted version must link a new
+`docs/rfc/RFC-PERSIST-003.md` and `docs/adr/ADR-007.md`, with explicit supersession scopes in the old
+RFCs. Existing archives and their claimed identities do not change. Tests asserting old identities
+continue on the legacy executor; they are not rewritten to bless different V9 bytes.
+
+## Ontology domains affected
+
+Execution, persistence, provenance, Explanation and observer interfaces are the main surfaces.
+Hydrology is the critical acceptance workload, with thermal, terrain, mana, resolution,
+actor/material contact, perception, cognition and population required for the cross-domain proof.
+This work implements no new ecosystems, civilizations, history synthesis, mana schools, occupations,
+language vocabulary, or human semantic categories. It does not promote current domain maturity.
+
+## Causal carriers affected
+
+Water cell/bucket/face/edge transfers; external forcing; energy reservoirs and thermal exchange;
+standing terrain and temporal physical patterns; mana diffusion and material gates; resolution
+signals; objective actor actions; physical sensory acquisition and subjective interpretation;
+bootstrap dependencies and creation/deletion identities. The carrier remains simulated state. Its
+diagnostic receipt becomes replay output unless the inventory proves it affects future execution.
+
+Persistent autobiographical memory, learned beliefs and documents are **not** disposable diagnostic
+history. Any part consumed by later agents remains authoritative continuation data, even if cold.
+INV-032 does not permit replacing memory accessible to agents with observer-only trace replay.
+
+## Relevant documents
+
+Repository sources read for this investigation and authoritative links for executors:
+
+- [Plan structure and index](../PLANS.md), [agent workflow](../AGENTS.md),
+  [contribution/validation rules](../CONTRIBUTING.md).
+- [Thesis](../docs/vision/project-thesis.md), [distinctive goals](../docs/vision/uniqueness.md),
+  [invariants](../docs/architecture/invariants.md),
+  [development rebaseline](../docs/architecture/detailed-development-rebaseline.md).
+- [Determinism](../docs/architecture/determinism.md),
+  [provenance](../docs/architecture/provenance.md),
+  [performance architecture](../docs/architecture/performance.md),
+  [benchmark evidence](../docs/performance/benchmarks.md),
+  [performance philosophy](../docs/performance/philosophy.md),
+  [metrics](../docs/performance/metrics.md).
+- [TRACE-001](../docs/rfc/RFC-TRACE-001.md), [PERSIST-001](../docs/rfc/RFC-PERSIST-001.md),
+  [PERSIST-002](../docs/rfc/RFC-PERSIST-002.md), [HYDRO-001](../docs/rfc/RFC-HYDRO-001.md),
+  [RES-001](../docs/rfc/RFC-RES-001.md), [EXPLAIN-001](../docs/rfc/RFC-EXPLAIN-001.md).
+- [ADRs 001–006](../docs/adr/ADR-001.md): Rust, modular crates, RNG streams, headless observer,
+  desktop stack, versioned protocol. None mandates eager event persistence or a global runtime lock.
+- [Completed storage plan](causal-history-storage.md), [hydrology plan](hydrology.md),
+  [earlier performance investigation](performance-baseline-and-digest-cost.md),
+  [bootstrap closure](production-bootstrap-receipt-closure.md).
+- [Hydrology implementation description](../docs/world/hydrology.md),
+  [Explanation architecture](../docs/explanation/architecture.md),
+  [carriers](../docs/ontology/causal-carriers.md),
+  [backlog](../docs/development/todo-backlog.md), [roadmap](../docs/roadmap/roadmap.md),
+  [maturity matrix](../docs/ontology/domain-coverage-matrix.md).
+
+External primary sources inform mechanisms, not Causafera performance claims:
+
+- [rr engineering report](https://arxiv.org/abs/1705.05937): practical record/replay makes the
+  nondeterministic boundary explicit. Causafera should replay its simulation semantics, not record
+  operating-system scheduling with rr. The report supplies no speedup estimate for this engine.
+- [SQLite WAL](https://sqlite.org/wal.html) and
+  [synchronous semantics](https://sqlite.org/pragma.html#pragma_synchronous): retain FULL durability
+  for authoritative catalog commits; lowering fsync guarantees is not an optimization substitute.
+- [rand's RNG documentation](https://docs.rs/rand/latest/rand/rngs/struct.StdRng.html): `StdRng`
+  does not promise a stable algorithm across dependency upgrades. Local lockfile currently pins
+  `rand 0.8.7`, `rand_chacha 0.3.1`; local `core/src/random.rs` uses `StdRng`. Preserve the historical
+  generator and sampling implementation explicitly, with golden vectors.
+- [AMReX coarse/fine flux documentation](https://amrex-codes.github.io/amrex/docs_html/AmrCore.html):
+  conservative adaptive grids need interface-flux reconciliation. This illustrates why a future
+  genuine coarse solver cannot be introduced just by deleting fine cells or changing a level flag.
+
+## Current state
+
+### Existing contracts that remain useful
+
+Keep typed fixed-point arithmetic and checked overflow, frozen substage reads, canonical donor then
+receiver allocation, whole-tick rollback, explicit topology/metrics, causal bootstrap, fail-closed
+decoders, generation-pinned readers, honest missing-evidence states, and the existing negative and
+corruption tests. The hot-window/cold-history distinction and bundle lifecycle introduced in PR #41
+are useful concepts. Their present record representation and validation strategy are replaceable.
+
+### Important traps
+
+1. Removing disk writes alone leaves proposal keys, DAG sorting, fingerprints, receipts, clones and
+   cold ancestry lookups on the numerical path. Merely adding `NoPersistence` will not meet the goal.
+2. Removing graph objects without replacing last-change/reference state can alter future behavior,
+   RNG consumption, sample ordering or resume. Current `digest_inventory.rs` is a digest inventory,
+   not proof of a complete Markov/continuation state. For example, configuration and some pending
+   fields are `NotDigested` yet require explicit persistence/derivation reasoning.
+3. A final checkpoint and a seed cannot recover earlier states if inputs or the historical executor
+   are unavailable. End-state equality alone does not prove the same intermediate causal witnesses.
+4. A new history digest cannot equal the V9 fold of every detailed record without calculating those
+   records. Version that contract deliberately instead of pretending it is an implementation detail.
+5. Checking an archive completely requires reading it completely. Constant-age startup and immediate
+   detection of every corrupted ancient byte are incompatible guarantees. Separate startup validity
+   from archive audit and expose both states.
+6. Full dynamic physics over N heterogeneous cells still needs at least linear work/data access.
+   Replay storage does not make a million active cells free. Exact sparse activation cannot skip
+   nonzero diffusion, forcing, periodic samples or cross-domain effects.
+7. Current coarse hydrology omits internal block faces and may alter trajectories by design. A
+   singleton group fast path must retain that face selection; replacing the whole coarse step with
+   a fine step is not an exact optimization.
+8. Group durability's 250 ms is currently checked at append boundaries, not a preemptive deadline.
+   A multi-second tick or stalled writer can exceed it. Preserve the actual acknowledged frontier;
+   do not claim a hard power-loss time bound without a functioning timed writer and a measured bound.
+9. Determinism is established on tested executors/targets, not from “Rust + seed” alone. Floating
+   feature extraction and reductions, stable identities, compiler options, dependency revisions and
+   random distribution algorithms need an execution compatibility contract.
+
+## Proposed architecture
+
+### A. Define exactly what determines the future
+
+Let `C_t` be complete authoritative continuation state at the end of tick `t`, `I_(t+1)` the ordered
+applied external inputs for the next tick, and `E` the immutable execution recipe:
+
+```text
+C_(t+1) = F_E(C_t, I_(t+1))
+W_(t+1,Q) = Audit_E(C_t, I_(t+1), Q)
+```
+
+`W` contains requested causal witnesses for query scope `Q`. It is obtained by executing the same
+numerical transitions with a read-only audit tap. It cannot modify `F`, select resolution, consume
+additional simulation RNG, change tie breaks, or publish into the live world. A second hand-written
+“explanation simulator” is prohibited.
+
+```text
+recipe + complete accepted inputs + prior continuation
+                    |
+           deterministic numeric kernel
+                    |
+         validated next continuation + compact commit
+                    |                       |
+              checkpoint pages       durable input/commit journal
+                    \_______________________/
+                                |
+                    isolated verified replay
+                                |
+                 selected typed causal witnesses
+                                |
+                     Explanation -> observer
+```
+
+`C` includes numeric physical fields, authoritative subjective state/memory, pending next-tick work,
+all stable object/counter identities, resolution and hysteresis, causal origins required for
+continuation, forcing application markers, pattern windows, phase/time state and deterministic
+random counters where applicable. `E` includes complete validated config and bootstrap recipe,
+system/phase ordering, kernel/ruleset revisions, numeric/rounding rules, RNG and sampling versions,
+required data packs and execution-target compatibility. `I` includes accepted intervention payloads,
+applied tick, producer identity, sequence and validation result affecting state. A queued future
+input must survive recovery once its acceptance has been acknowledged, even before it is applied.
+
+Every field in `RuntimeState`, domain state, each `System` object and scheduler receives exactly one
+classification in a checked machine-readable inventory:
+
+| Class | Rule |
+| --- | --- |
+| Continuation | Persist in a versioned page/manifest section and include in continuation identity |
+| Recipe | Persist once by immutable recipe reference; never default absent data on load |
+| Applied/accepted input | Persist in the input journal with ordering and acknowledgment boundary |
+| Derived execution cache | Pure rebuild rule, declared dependencies/invalidation epochs, empty-cache equivalence test |
+| Scratch | No live value at a completed tick, or explicitly reset/derived before consumption |
+| Derived evidence/read model | Reconstruct from `C`, `I`, `E`; excluded from continuation identity |
+| Telemetry | No execution reader; reset/ignore on resume, excluded from identities |
+
+Unknown classification is an error. New fields require inventory and tests. Clearing a cache must
+not clear persistent autobiographical memory, pending proposals, input deduplication markers or
+execution counters. Snapshot tests must advance after loading, not merely compare a displayed hash.
+
+### B. Separate transitions, causal addresses and evidence
+
+Keep proposal/reduce/commit for authoritative mutation. Replace “commit means allocate DAG objects”
+with “commit validates and atomically installs deterministic domain deltas and a compact commit
+descriptor.” Normal numerical code writes last-change addresses for changed properties; it does
+not allocate parents/effects arrays, hash per-transition before/after values or persist witnesses.
+
+New V10 event identity is a stable address, scoped by immutable history lineage. Use this fixed
+32-byte logical address, encoded field-by-field, not by Rust memory layout:
+
+```text
+EventAddressV1:
+    completed_tick: u64
+    stable_producer_id: u32
+    operation_schema_id: u32
+    stable_subject_id: u64
+    operation_ordinal: u32
+    substage: u16
+    reserved: u16 = 0
+```
+
+Producer registration declares its phase. The canonical causal order is
+`(tick, phase_execution_rank, producer_execution_rank, substage, operation_rank, ordinal, subject)`;
+numeric schema discriminants are not assumed to equal phase execution order. `operation_ordinal`
+is a deterministic semantic iteration ordinal, never worker scheduling order. The registry gives
+each operation its microstage rank, including demand, donor reduction, receiver reduction and
+storage settlement; within a frozen independent microstage the ordinal is the canonical face/cell
+iteration index. A local event's parents must precede it in this declared order. A genuinely
+irregular local DAG uses a separate registered operation whose ordinal is the stable Kahn order;
+this does not impose a DAG sort on the grid kernels. Overflow, duplicate addresses and future
+parents reject the tick. Do not impose an ordering that silently reverses an existing physical
+substage dependency.
+
+Subjects use domain-owned collision-free registries, not truncated hashes of coordinates. Existing
+chart-qualified carrier keys map to stable subject IDs at causal bootstrap in canonical order;
+later creation allocates from persisted checked counters without renumbering existing subjects.
+Dense grid subjects may use a validated stable region-base plus local ordinal. Field page layout,
+tile scheduling and thread count cannot change a subject. Input object creation is deterministically
+ordered before ID allocation. Schema/producer registries disambiguate typed subject namespaces.
+
+A stored `CausalRef` is either a current address or a tagged legacy-prefix reference. Namespace and
+branch are supplied by the pinned reader; cross-lineage references explicitly carry a lineage
+reference. Budget the actual Rust enum size in memory tests; do not assume the 32-byte wire address
+is the enum's resident size. Queries use `(lineage, EventAddress)` rather than a process-local ID.
+
+Branching shares the immutable prefix up to a fork tick. References at/before the fork resolve
+through that parent prefix; later references resolve in the child. A query/cache key always includes
+the lineage, executor and fork root, so identical numeric addresses in divergent branches cannot
+alias. Cross-world transfer uses an explicit source-lineage reference.
+
+Detailed `TraceNode` and typed receipt payloads are generated during audited replay. They include
+actual before/after values, ordered direct causes, decisions and limiter evidence. Fingerprints are
+calculated there, using versioned canonical typed values. Aggregate dependencies can be canonical
+range/set expressions over a tick/operator/partition, expanded on demand with pagination. A
+16-ary tree need not be simulated just to fit a sixteen-parent event limit. A query that expands only
+64 supporting nodes reports the remainder, rather than claiming a complete ancestry walk.
+
+The address exists even if the witness is not materialized. An evaluated zero/rejected operation can
+be requested by its operation/subject/time and reconstructed, but does not update a physical
+last-change field when no property changed. Distinguish *last change*, *last evaluation*, and
+*last external origin*; conflating them would break negative controls and limiter explanations.
+
+Execution may not traverse the historical evidence store. Replace the mana source-descendant
+selection with continuation-owned origin propagation through the actual transition dependencies;
+persist exactly the ancestry facts used by execution, not a transitive diagnostic graph. Preserve
+pattern counts, recurrence windows and resolution inputs as typed continuation state. Audit every
+`traces.event`, ancestor/descendant test, latest-matching lookup, trace sort/dedup and ID comparison
+at execution call sites. Explanation-only uses move downstream. Any call influencing arithmetic or
+choice must have an explicit equivalent typed continuation rule and differential test before it is
+removed. Replacing a failed history read with false/empty is prohibited.
+
+On the fast path, typed continuation origins come only from validated imported state, accepted
+input certificates or committed local transitions. Validate their temporal/namespace/rule bounds
+without fetching historical witnesses. External callers cannot inject arbitrary unchecked event
+addresses as physical causes. Ingestion verifies a historical-origin certificate outside the
+numeric tick when such an input is supported. FullAudit and replay validate the expanded dependency
+graph; a production transition does not rebuild it merely to prove an internally constructed
+reference exists. Imported-state validation and the inventory-defined origin invariants are what
+make that omission safe.
+
+### C. One numerical implementation, multiple audit taps
+
+Domain kernels accept immutable typed inputs and write numeric deltas into reusable buffers. A
+generic tap receives immutable transition inputs and results. Production uses monomorphized
+`NoAudit`; tests use `FullAudit`; a replay query uses `SelectedAudit`. Taps own only their output
+buffers. No tap can borrow a mutable world, scheduler, simulation RNG, input queue or checkpoint
+writer. Gate selection cannot affect which numerical branches are evaluated.
+
+Hydrology must stop constructing `HydrologyEventPlan`, per-event `Vec` keys/causes, receipts and
+coarse-member witness vectors in `NoAudit`. It still computes every requested/accepted amount
+needed for the real allocation, checks capacities and exact totals, and retains rejection values
+long enough for a selected tap. `FlowDecision` is stack data or a bounded face/work array, not a
+permanent history object. Before/after scalar states can be passed to a tap without copying a
+world. Coarse allocation arithmetic, including all current rounding and face suppression, stays
+identical during the exact replacement.
+
+Apply the same boundary to thermal, mana, material surfaces, bootstrap, resolution and actors. For
+small non-grid domains, an owned domain delta is acceptable initially; the constraint is no eager
+historical serialization or graph dependency in ordinary execution. Existing pure cognitive
+subsystems need changes only at provenance/persistence adapters.
+
+Conservation is checked online, before commit. Per-domain/per-partition totals and explicit boundary
+exchange totals are compact audit obligations; they are not deferred to an observer query. Audited
+replay additionally checks individual transfers and reconstructs all required typed receipts. A
+zero global residual is necessary but insufficient: per-bucket/edge feasibility, matching donor and
+receiver amounts, accepted<=requested, and checked numeric range remain enforced on the fast path.
+
+### D. Compact journal and deliberate identities
+
+New bundles use history format major 2, checkpoint format major 2, runtime recipe major 8, digest
+schema 10, and independently versioned page and evidence schemas. Reserve those values in P1 after
+checking they remain unused. Keep V8/V9 readers and their versions intact. Do not automatically bump
+unaffected binary section schemas; add new registry entries for changed payloads.
+
+Journal one logical `TickCommitV1`, split into bounded blocks if necessary:
+
+- lineage, completed tick, executor/recipe identity and predecessor commit root;
+- ordered accepted/applied input batch reference and deduplication frontier;
+- complete continuation root and per-domain physical roots;
+- compact checked conservation/flow summaries per participating partition;
+- deterministic activity/change counts and partition dependency summary;
+- trace/evidence schema registry identity required to reproduce witnesses.
+
+No per-cell transition, rejected attempt, before/after fingerprint, receipt or cause-edge row is
+required in this journal. Per-cell physical deltas live in current state and checkpoint pages, not
+in an append-only witness stream. If a future operation truly consumes an irreproducible external
+result, that result is an input and must be logged before use.
+
+Submission and acceptance of external commands have distinct meanings. A submitted command is a
+proposal; `Submitted` is not a durability acknowledgment. At the next tick's staged input-admission
+step, before Physics reads, validate proposals in explicit `(requested_tick, producer_id,
+producer_sequence)` order, reject duplicate keys and either reject invalid payloads or add accepted
+future commands to continuation-owned pending input state. The tick journal records acceptance
+decisions and applied-command references. This admission step belongs to the existing whole-tick
+proposal/commit transaction, not an out-of-phase mutation of the world. Register its V10 producer
+as stable ID 12, with no RNG, before Physics in the execution-rank table; keep existing stream IDs
+0–11 unchanged. The API returns `AcceptedDurable` only when the tick containing acceptance is forced
+durable; rejection responses state whether they are merely validation responses or durable recorded
+outcomes. On replay, feed recorded admission batches, not live arrival timing. Inputs already queued
+for a future tick survive because they are continuation pages and the acceptance tick is durable.
+No free-running input thread mutates `C_t` or reorders a batch based on wall time. The accepted tick
+assignment is itself part of the external input record. Current worlds have no runtime external
+input producer, so the empty-admission path must be exactly inert for their numerical comparison.
+
+Use BLAKE3 with distinct domains and explicit length prefixes for all new identities:
+
+```text
+PhysicalRoot_t = MerkleRoot(canonical physical-value pages)
+ContinuationRoot_t = MerkleRoot(all continuation pages + recipe reference + time)
+CommitRoot_t = H("cf/commit/v10", CommitRoot_(t-1), tick, E,
+                 canonical_input_batch_digest, ContinuationRoot_t,
+                 canonical_compact_audit_digest, trace_registry_digest)
+ExperimentRoot_t = H("cf/experiment/v10", lineage_genesis, E,
+                     PhysicalRoot_t, ContinuationRoot_t, CommitRoot_t)
+```
+
+Physical identity excludes presentation, derived witnesses, cache policy and incidental trace
+allocation; continuation identity additionally includes origins, counters and pending work. Both
+are reported to avoid confusing equal physical values with equal futures. Identical histories have
+equal commit roots regardless of fsync groups, compression, segment layout or optional evidence
+materialization. A full materialized trace has its own versioned `EvidenceArtifactRoot`, never
+substituted for the commit root. A matching root is an identity/integrity check, not proof of the
+correctness of an equation or a semantic “causal strength” score.
+
+Choose a canonical binary Merkle radix tree over page keys; branch factor 16, domain-separated leaf
+and internal hashes, children in nibble order, explicit empty-child digest. Keys are
+`(domain_schema, chart, stable_partition, page_kind, page_ordinal)`. Check in golden roots, empty
+tree rules, insertion/deletion rules and canonical byte order. Dirty-page hashing visits changed
+pages and affected tree paths; a full-tree oracle recomputes the same root. Persist commit roots
+directly; do not serialize private `blake3::Hasher` state or rescan old records to resume hashing.
+
+### E. Paged continuation checkpoints and current-state startup
+
+Bundle layout for new worlds:
+
+```text
+bundle/
+  identity                 # format, lineage, immutable recipe/executor references
+  catalog.sqlite           # commit groups, checkpoint roots, input ranges, sparse block locations
+  journal/                 # bounded immutable blocks, hash chain, bounded active tail
+  pages/<digest>           # immutable typed continuation pages
+  manifests/<digest>       # authenticated persistent page map / checkpoint roots
+  evidence-cache/          # optional bounded derived artifacts; never required to resume
+  compatibility/           # explicit legacy prefix and migration proof references, when present
+  staging/                 # unpublished owned objects
+```
+
+Persist whole immutable pages initially. Default max decoded page is 1 MiB, max decoded journal
+block is 4 MiB. A logical tick/checkpoint may reference many such objects. There is no cap on total
+world bytes expressed as one frame, hydrology section or snapshot buffer. Every decoder still has
+per-object/count/length bounds and checked arithmetic. Manifests use a persistent tree, avoiding a
+full N-entry manifest rewrite for every changed leaf. No unbounded `Vec` holding the complete world
+is permitted in the save path. Disk quota failures are typed errors, not new physical ceilings.
+
+Partition current grid data by existing spatial chunk and domain; subdivide a large payload into
+stable row-major pages. Storage partitions do not define physical adjacency. Non-spatial cognitive
+and institution objects use stable object ranges. Store immutable substrate/topology/recipe data
+once, separate from dynamic volumes/energies/continuation origins. New pages are content-addressed;
+unchanged page references are shared without rewriting. Lossless zstd level 1 may wrap each page
+after the uncompressed format is verified; the logical digest covers decoded canonical bytes.
+Store codec ID/version, encoded/decoded bounds and checksums. Different compression bytes cannot
+change simulation or commit identity. Report both compressed and decoded sizes and compression CPU.
+
+Default historical checkpoint interval is **64 completed ticks**, plus genesis, explicit Save and
+before executor upgrade/fork. It is an operational setting excluded from physical/commit identity.
+Changing it can change recovery work and storage size, not the trajectory. Do not trigger a full
+checkpoint from the number of detailed diagnostic bytes. Retain all published checkpoint manifests
+and their reachable pages; no automatic coarsening/GC of historical coverage in this plan. Fixed
+interval bounds replay distance, not total archive growth. Identical immutable pages are deduplicated
+but a fully dynamic world may still rewrite every dynamic page each interval.
+
+Save publishes a manifest for current state. Optional snapshot export is a streamed bundle package
+of manifest plus reachable page/input/executor references; a single V1 envelope is a legacy export,
+not the new world's size limit. Ordinary import of raw/untrusted pages checks constructors, page
+hashes, cross-page contracts and the complete continuation root before exposing a runtime. A page
+whose hash is valid but physical contents violate domain contracts is still rejected.
+
+Normal open:
+
+1. Acquire writer lease and recover the small catalog transaction boundary.
+2. Read format/recipe/executor compatibility and selected committed root, not all old generations.
+3. Traverse and verify the selected checkpoint's current page map and consumed pages, validate the
+   materialized continuation and cross-page topology/conservation invariants.
+4. Replay at most the tail since that checkpoint, checking **each** tick's continuation root,
+   ordered inputs and compact obligations against the committed journal.
+5. Rebuild only declared execution caches. Publish the current state and the exact durable/logical
+   frontiers. Do not load or validate old evidence indexes.
+
+Expected open complexity is `O(current_state_bytes + K * current_tick_work + log(checkpoint_count))`,
+not `O(all historical records)`. Clean save at the head makes K zero. Bounded tail replay must not
+be mislabeled constant-time startup. Page maps need random lookup/traversal by the selected root;
+reading every historical manifest to find the latest checkpoint is forbidden.
+
+Expose `CurrentStateVerified`, historical coverage and `ArchiveAuditStatus` separately. The last is
+`NotScrubbed`, `VerifiedThrough(root)` or a typed corruption result. Normal open need not detect a
+corrupt ancient page that is not consumed by current state. When a historical query consumes that
+page, verify it before use and return `IntegrityError` on failure. `archive verify --full` walks
+all reachable manifests/pages/journal objects and checks completeness and roots; it is explicitly
+linear, cancellable and separately timed. No “background verification passed” status before it
+finishes. Missing old data must never become an empty history or a successful historical claim.
+
+### F. Durability and failure semantics
+
+Retain one authoritative local writer and SQLite WAL/FULL for the **small** visibility catalog. It
+holds rows per commit group/block/checkpoint/input range, not per virtual event. Query indexes are
+derived caches outside authoritative commit. Removing SQLite entirely is unnecessary for the main
+improvement; a custom database engine would add risk without removing event amplification itself.
+
+For durable publication: write complete journal/page/manifest objects, flush and fsync new files,
+sync new directory entries, commit one SQLite transaction naming exact immutable roots/ranges with
+FULL durability, then acknowledge that durable frontier. An atomic tick spanning many blocks is
+visible only through its complete commit descriptor. A crash before the catalog commit leaves old
+state plus orphans; after it, all referenced objects must exist or open fails closed. No promotion
+of orphan files, partial ticks or unacknowledged tails. No deletion of unknown objects on open.
+
+Logical simulation publication and durable acknowledgment are distinct. The in-process whole-tick
+transaction holds unpublished typed page/delta replacements; failures before logical publication
+restore all domains, scheduler/system times, input cursors, IDs and origins. A later I/O failure
+cannot retract a durable tick: freeze further writes with a typed error and offer explicit reopen
+from the reported durable root. Do not throw an ordinary rolled-back-tick error after durable commit.
+
+Modes: `EveryTick` waits for durable acknowledgment before returning success; `GroupCommit` permits
+at most 32 completed unforced ticks and 8 MiB of queued input/commit blocks. It requests a flush at
+250 ms. A dedicated bounded writer can flush completed journal groups while a new numeric tick is
+running. Queue exhaustion blocks at a tick boundary; no unbounded “asynchronous” backlog. Timed
+flush affects storage only. If the timer/writer cannot meet a deadline, report observed durability
+lag; promise no hard 250 ms guarantee on arbitrarily stalled devices. Save/shutdown force and await
+the exact frontier. Recovery reports known complete unpublished tail records and separately reports
+unaccounted bytes; it cannot know ticks whose bytes never reached storage.
+
+A checkpoint writer may retain at most one immutable pinned state generation. If it falls behind,
+backpressure at the next required checkpoint prevents unbounded copy-on-write retention and an
+unbounded replay interval. At a required checkpoint tick (64,128,...) the catalog transaction that
+first makes that tick durable must also publish its checkpoint root; it cannot acknowledge tick 64
+while the latest published checkpoint remains tick 0. Numeric execution may continue speculatively
+within the bounded logical queue while those pages are written, but durable publication waits for
+that checkpoint. If it fails, retain the prior valid durable root and report a typed storage-blocked
+state. This makes the claimed <=63 durable tail ticks true, rather than quietly allowing two or more
+checkpoint intervals after an asynchronous checkpoint failure. Operational policy changes are
+explicit and change the advertised recovery bound.
+
+### G. Historical replay and Explanation
+
+`HistoricalReplayService` belongs to a new runtime sibling module family, not the live simulation
+lock. It pins `(lineage, target_commit_root, executor, query_schema)` and reads immutable storage
+through a separate read connection. Start with **one bounded replay worker per world** and deduplicate
+identical jobs. Additional queries queue or attach; they cannot spawn unbounded full-world clones.
+
+Request contract includes target tick/range, objective or subjective subject scope, requested
+operations/fields, max replay ticks, max decoded bytes, max witness nodes, output byte/page budget,
+CPU/wall budget and cancellation token. Defaults: 256 output records / 4 MiB page, 64 supporting
+trace references per claim, 64 replay ticks per slice, 256 MiB selected-witness workspace, and 50 ms
+cooperative work slices. A full-world continuation has its separately admitted state-memory budget;
+the 256 MiB witness limit is not a misleading limit on all replay memory.
+
+Algorithm:
+
+1. Find authenticated checkpoint at/before target. Verify required recipe/executor and input coverage.
+2. Restore a separate continuation state. Run the same kernel without audit to the first requested
+   tick, then with `SelectedAudit` on requested ticks/subjects/operations.
+3. Verify every traversed committed continuation root and compact conservation obligations. Requested
+   witnesses bind to exact checkpoint/input/commit roots and evidence schema, not a mutable “latest”.
+4. Serve a bounded typed page with stable event addresses, availability, verified coverage and a
+   continuation cursor. Cache only completed verified witness pages.
+5. For a parent older than the checkpoint, schedule another replay interval using that parent's
+   address. Preserve deduplication/visited sets and query budgets across slices/cursors.
+
+Availability states: `Ready`, `ReconstructionRequired`, `Running`, `Partial`, `Unknown`,
+`UnsupportedExecutor`, `Missing`, `IntegrityError`, `Cancelled`. Distinguish materialization status
+from claim confidence. A supported claim can use a verified complete local witness even while a
+larger ancestry traversal is partial, but its precise supporting scope must be explicit. A claim
+that requires unseen parents remains Unknown/Partial. A limiter's rejected amount, absent input,
+unavailable memory, and an actually zero transfer must remain distinguishable.
+
+The initial correct replay implementation is whole-world numeric replay with selected evidence.
+No assumption that a geometric radius contains the causes. Partition dependency summaries record
+which domain partitions were read, including long-range references and global inputs. P10 may
+enable smaller replay scopes only for certified kernels whose full read closure is computed and
+verified. An uncertified operator or unresolved dependency promotes the request to full-world
+replay; it never substitutes a stale halo or invents a boundary. Highly connected causal history may
+require many intervals and the whole world. Exact arbitrary past queries have no universal constant
+latency bound. Broad “find every event” or descendant searches may require a separately built,
+explicitly partial index; the normal tick does not eagerly build that index.
+
+Limit evidence cache to 256 MiB/world by default, with an explicit pin/quota mechanism for exported
+research artifacts. Keys include lineage, commit root, executor and query/evidence schema. Eviction
+cannot alter history availability beyond returning ReconstructionRequired again. Deleted/corrupt
+cache bytes are recomputed or rejected, never taken as authoritative support. Cursors pin roots,
+not active-file paths; append/seal cannot change an existing answer. Admission/cancellation and
+index construction release the live runtime lock before file I/O or replay.
+
+Epistemic replay restores the subjective state that existed at target time, including memory and
+accessible signals. Never answer an agent-perspective question from later beliefs or the global
+objective state. Current memory/testimony limitations stay explicit; this redesign does not
+implement the full proposed INV-041 system.
+
+### H. Data layout and exact numerical work
+
+Hydrology uses dense chunk-local arrays for surface/soil/groundwater quantities and last-change
+addresses, separate immutable substrate arrays, and contiguous edge storage. Keep a stable
+chart/chunk-to-dense-slot map at boundaries. Precompute valid same-chart face endpoints, exterior
+boundaries, head coefficients and edge adjacency against topology/substrate/metric epochs. Rebuild
+only on causal topology/terrain/parameter/representation changes. Caching generated terrain is
+allowed only with the same canonical terrain input and explicit invalidation; do not cache a trace
+anchor as if it were a terrain coefficient.
+
+Reuse arrays for pre-state, deltas, demands, donor caps, receiver caps, grants and exact totals.
+Process a canonical face list once. Donor/receiver incidence is CSR-like sorted offsets over that
+face list. Largest-remainder ties use the original canonical physical key order. Numerical kernels
+need no BTreeMap lookup or heap allocation per cell/transfer in the steady state. Sorted sparse
+maps remain reasonable for rare, dynamic non-grid relationships.
+
+Retain existing constitutive grouping and current coarse/fine numerical semantics in the first
+exact port. Cache its membership against level/topology/metric/substrate epochs. A singleton group
+executes its identical formula directly; no input tree/process witness construction occurs without
+audit. Multi-member rounding remains bit-exact. Do not group infiltration/percolation using a
+different key merely because lateral conductance is irrelevant to that operator: changing grouping
+can change integer aggregate rounding and is a separate model revision.
+
+Split hydrology `evolution.rs` along numeric substage ownership as part of this necessary port:
+`numeric/{forcing,vertical,routing,conveyance,conservation,workspace}.rs`, with a separate audit
+adapter and unchanged public facade until integration. Avoid a generic ECS rewrite or a new giant
+`runtime.rs`. Use similar narrowly owned workspaces for mana/thermal where measurements justify it.
+
+### I. Deterministic parallelism and safe active work
+
+Parallelize within frozen numerical operators before attempting concurrent cross-domain scheduler
+phases. The live runtime has one simulation owner; it borrows immutable page slices for proposals
+and installs accepted replacements at barriers. Observer/replay owns immutable generations. A
+single coarse lock for short publication is acceptable; per-cell or worker access to
+`Arc<Mutex<RuntimeState>>` is not.
+
+Fixed stages for hydrology routing:
+
+1. Partition the stable face array into deterministic ranges; calculate raw demands independently.
+2. Reduce demands per donor in canonical face-key order, computing integer proportional caps.
+3. Reduce capped demands per receiver in the same specified order.
+4. Calculate each final face flux exactly once; accumulate checked per-cell deltas into disjoint
+   cell ranges from the sorted incidence arrays.
+5. Check feasibility and conservation, then atomically publish the tick after all domains pass.
+
+No racing atomic updates of physical values, unordered float reductions, work-stealing-dependent
+RNG, or per-worker rounding. Use Rayon only for independent ranges. Parallel task boundaries are
+operational and cannot change address/rounding order. Preserve legacy RNG streams in the legacy
+executor. V10 explicitly pins stable producer IDs with golden sequences matching existing
+registration IDs 0–11 where the corresponding old systems are preserved; do not confuse event
+schema IDs 10/20/etc. with scheduler RNG IDs. Use named ChaCha12 with the historical seed packing
+and frozen sampling functions; test equivalence to locked `StdRng` before replacement. If a future
+operator needs per-entity independent randomness, register a new stream schema/engine version,
+rather than silently changing the draw sequence of existing worlds.
+
+Exact inactive-tile skipping is allowed only when a kernel proves zero output and zero execution
+state changes for an interval from declared inputs. For hydrology, the first certificate covers
+zero surface/soil/groundwater/edge storage, no due forcing, no open-boundary inflow mechanism, no
+nonzero inbound demand, and unchanged topology/parameters. Neighbor dependencies and scheduled input
+times invalidate it. Advance required clocks/compact zero obligations algebraically, preserving
+last-change references. Nonzero standing terrain/mana emission, diffusion/decay or cognitive memory
+updates are not skipped because no observer is nearby. Dense wet worlds use the dense path.
+
+No new approximate AMR or asynchronous physical timestepping is included. Current hydrology already
+has approximation through its accepted resolution policy; preserve it under the same recipe and
+measure fine/coarse separately. A future genuine coarse-state model would need new discretization,
+error indicators, integer conservative restriction/prolongation, flux reconciliation, promotion
+policy and cross-domain error budgets. Finite coarse totals cannot encode arbitrary fine history.
+That model needs its own accepted physics plan; it is not a hidden task for a cheaper executor here.
+
+### J. Legacy compatibility and long-lived executors
+
+V9 bundles keep their original canonical records, IDs, roots and decoder behavior. Open them through
+the existing legacy path. Do not silently rewrite them or reinterpret their digest as V10. V8
+migration stays supported by its current explicit matrix and proof.
+
+An explicit `upgrade-to-v10` operation verifies a V9 archive with its legacy reader, restores a
+verified completed frontier and maps continuation origins to tagged `LegacyRef`s. It publishes a
+new V10 child lineage with a proof containing source identities, typed field correspondence,
+coverage, executor compatibility and the exact fork frontier. Preserve the immutable legacy prefix;
+historical queries before the fork use that prefix. Build an authenticated sparse prefix-block
+manifest during this one-time verification so future V10 opens need not scan the old catalog.
+No copying of an unbounded legacy trace graph into live V10 state. A missing prefix yields explicit
+historical unavailability; source corruption fails the upgrade. Fresh V10 worlds have no such cost.
+
+Do not compact a V9 prefix into an input-only archive unless a separate full replay proves input
+completeness, all intermediate state/frontier correspondence and witness equivalence for its exact
+executor. This plan requires a safe upgrade path, not destructive retroactive conversion of every
+existing archive. The original 8.3 GiB archive is not deleted as an optimization.
+
+Retain executable semantics, not just decoders. A V10 recipe references a versioned executor module
+and numerical/RNG schemas. Each supported executor remains registered and golden-tested; an
+unavailable executor returns `UnsupportedExecutor`. Preserve source/dependency checksums and
+offline-rebuild instructions with release archives. A binary's presence or a Git SHA alone does not
+prove future portability. Imported bundle code is never executed automatically; select only trusted
+registered executors. Retiring an executor requires an accepted lossless migration covering all
+historical replay, not merely a converted final checkpoint. Until that exists, retain it.
+
+## Primitive vs emergent review
+
+Primitive: numeric carriers, geometry, physical and subjective continuation state, explicit inputs,
+deterministic transition rules, stable identity, conservation and causal dependencies. These remain
+authoritative. Primitive causal information can be encoded as a reproducible computation and its
+inputs; eager graph nodes are a materialization choice.
+
+Derived: full transfer receipts, before/after evidence hashes, terminal aggregation scaffolding,
+reverse indexes, narrative, analyst classifications, historical query caches and performance
+telemetry. A currently “diagnostic” field proven to affect execution moves into continuation until
+an equivalent explicit rule replaces that use. Do not discard it by naming it derived.
+
+### Alternatives and decisions
+
+| Alternative | Benefits | Limits / decision |
+| --- | --- | --- |
+| Prepared-statement tuning, batched SQL, compression of V9 events | Low-risk incremental savings; useful baseline controls | Leaves O(all transitions/causes) storage and eager construction; not the target architecture |
+| Full canonical DAG in a better KV/LSM/columnar store | Better locality than normalized SQL; direct historical lookups | Changes constant factors, not event/evidence volume; cache format only if measured query load needs it |
+| Store physical deltas for every changed cell each tick | Cheap random-time reconstruction and simple replay | O(N*T) writes in a fully active field; optional derived query accelerator, not mandatory authority |
+| Seed plus replay from genesis | Minimum storage | Incomplete without inputs/versioned engine; unbounded query/recovery latency; rejected as sole archive |
+| Checkpoints plus inputs plus verified commitments | Removes eager witness volume, bounds local temporal replay | Chosen; pays checkpoint writes and query computation, must retain executor semantics |
+| Eager high-level events with sparse low-level logging | Appealing small archive | “Significant” semantic selection can lose unforeseen causes; rejected unless everything omitted is exactly replayable |
+| Purely reversible simulation | Potentially cheap backward stepping | Dissipation, clipping, deletion, cognitive forgetting and integer rounding need lost information; not a general replacement |
+| Approximate AMR / temporal subcycling | Can reduce physical work below full fine-grid cost | Requires new physical/error contracts; later work, no unverified approximation in this replacement |
+| GPU first | May accelerate dense stencils | Current graph/SQL/open costs remain; accelerator trait is only a name/availability stub; defer until CPU profile/crossover |
+| Distributed/multi-writer world | More resources | Deterministic coupling/recovery become harder while local amplification persists; defer |
+
+These choices preserve future access to low-level causes without making “interestingness” an
+authoritative semantic filter. The cost moves to checkpoint creation and actual inspection; it does
+not disappear and must be reported there.
+
+## Non-goals
+
+- Implementing anything during this research task, accepting the proposal automatically, or running
+  a long/heavy benchmark without the required operator authorization.
+- Changing hydrology/thermal/mana equations, canonical integer rounding, current coarse-face
+  selection, tick duration, bootstrap recipe values or agent sensory access to meet a timing gate.
+- Permanently reducing the active region, disabling forcing/thermal/mana, dropping rejection
+  evidence, weakening durability, or answering incomplete queries as supported.
+- Producing instant arbitrary whole-history graph traversal, retaining unlimited query caches,
+  asserting flat disk use for indefinitely dynamic worlds, or inventing ecosystem/civilization load.
+- A generic ECS rewrite, new database engine, network/cloud archive, automatic history pruning,
+  GPU backend, approximate new physics model, UI redesign or optional LLM work.
+
+## Implementation stages
+
+### Execution rules and dependency map
+
+Each row is an independently reviewable wave. Dependencies are mandatory. Follow repository
+test-first requirements. Every green implementation wave needs an explicit-path local checkpoint
+commit; record its hash, actual checks and evidence in Progress before beginning the next wave.
+Inspect staged and unstaged diffs and preserve unrelated work. No checkpoint of a RED state.
+If a required architectural equivalence cannot be proved, stop that dependent wave with the exact
+counterexample in this plan; do not ask an executor to improvise different semantics.
+
+Suggested new file names below define ownership/seams; existing private helper names may vary.
+They are not claims that those files already exist. No broad source-tree rewrites are authorized.
+The coordinating executor owns integration and Git state. Separate agents are optional only under
+the execution task's explicit delegation authorization.
+
+| Wave | Depends on | Deliverable | Exit gate |
+| --- | --- | --- | --- |
+| P0 | Research baseline | Profile and faithful correctness oracles | Attributed costs and reproducible failing performance scenario |
+| P1 | P0 | Accepted contracts, inventory, format/address goldens | No unresolved execution-state or versioning decisions |
+| P2 | P1 | Pure kernel/audit boundary, continuation origins | Identical numeric continuation with/without audit; no history reads |
+| P3 | P2 | Paged state, roots and bounded object codecs | Full/incremental roots and streaming roundtrips exact |
+| P4 | P3 | Input/commit store, durability, checkpoint lifecycle | Fault matrix and bounded startup pass |
+| P5 | P2, P4 | Lazy historical replay and verified witnesses | Eager/lazy historical equality and corruption controls |
+| P6 | P4, P5 | Versioned API/observer/CLI and legacy upgrade | Real user flows preserve functionality |
+| P7 | P2, P3 | Dense exact hydrology/field workspaces | Numeric oracle exact; no per-transfer allocations |
+| P8 | P7, P4 | Deterministic parallel proposals/reductions | Thread/order stress exact, full-flow improvement |
+| P9 | P8, P6 | Exact inactive certificates and larger topology recipes | Sparse exactness and genuinely active million-cell run |
+| P10 | P5, P9 | Certified scoped replay, bounded cache/index work | Closure correctness and inspection interference gates |
+| P11 | P0–P10 | Representative performance/correctness campaign | All final gates, documentation and actual evidence |
+
+P5, P7 and later waves do not authorize parallel agents; the execution request did not request delegation.
+P6 can expose experimental V10 functionality after its own gate, but the production default changes
+only in P11. Do not force users onto a format without historical Explanation and compatibility.
+
+### P0 — Establish attributed baselines and semantic oracles
+
+**Own:** `crates/causafera-runtime/src/benchmark*.rs`, a new runtime-only
+`examples/simulation_cost.rs`, bounded instrumentation in the existing numeric/history modules,
+direct tests, and `docs/performance/evidence/performance-redesign/`. Reuse the exact production wet
+configuration in the observer hydrology harness without building a desktop shell as a requirement.
+Do not optimize while measuring.
+
+1. Freeze HEAD, source status, lockfile, toolchain, release options, CPU affinity, filesystem and
+   storage path. Copy recipe parameters from the existing harness into a shared canonical workload
+   builder, with a test that the old/new builder encodes identical validated configuration.
+2. Capture 1/3/12-tick wet and dry/vertical controls in fresh subprocesses. Use hard 45-second
+   process budgets for legacy short shards; preserve completed samples and report timeouts. The
+   archived 100-tick report is evidence already, not a compulsory 20-minute rerun.
+3. Add exclusive/nested phase timers, allocation counters/bytes, live/peak memory, history lookups,
+   frame encodes/decodes, SQL statement/row counts, hashes/bytes, journal bytes, checkpoint count,
+   clone/copy bytes, fsync and catalog latency. Thread CPU plus wall time must cover worker threads;
+   `/proc/thread-self/schedstat` alone cannot measure a future parallel engine's CPU.
+4. Split a tick into numeric substages, proposal/witness/DAG creation, causal validation/order,
+   evidence encoding/hash, store append/indexing, sync, checkpoint, boundary validation and summary.
+   Split open into catalog recovery, segment verification, checkpoints, index validation/rebuild,
+   digest reconstruction, current import, replay and cache construction. Count repeated full scans.
+5. Use `perf record -g`/`perf stat` when installed and permitted, or bounded `samply`/allocator
+   instrumentation without privileged changes. Missing profiling tools must be recorded; do not
+   install packages through a blocking sudo prompt. Structural counters and timers are mandatory
+   even when sampling is unavailable. Measure instrumentation overhead against untimed controls.
+6. Capture per-tick typed numerical projections and continuation fields from the legacy executor.
+   Include source anchors as a separately mapped projection. Pin small golden inputs/outputs for
+   every substage, a wet 12-tick cross-domain world, and populated contact/mana/thermal scenarios.
+7. Record an Amdahl-style attribution from measured exclusive times, including I/O/wait and
+   unclassified time. A stage with >10% unexplained wall time cannot pass profiling closure. Do not
+   infer “solver cheap” by subtracting timings collected from different workloads.
+
+**Tests/acceptance:** timers do not change bytes/roots/RNG; counter totals reconcile with emitted
+records; old fixture/golden tests unchanged; repeated short workload reports raw samples and actual
+budget failures. `simulation_cost baseline --case wet9 --ticks 3 --repetitions 3 --budget-seconds 45`
+is the required new harness shape. It emits explicit success/timeout/error statuses, never a partial
+sample labeled complete. Checkpoint the harness and the faithful failing performance receipt.
+
+### P1 — Accept contracts and freeze the continuation specification
+
+**Own:** new `RFC-PERSIST-003`, `ADR-007`, scoped updates to TRACE/PERSIST/HYDRO/EXPLAIN documents,
+invariant clarifications, `runtime/src/continuation_inventory.rs`, core address/registry types,
+codec goldens and this plan/backlog. No runtime behavior switch yet.
+
+1. Accept the conflict table above, status and supersession scopes. Re-scope TODO-PERF-004 to exact
+   capabilities rather than old record identity; keep old V9 identity tests under legacy support.
+2. Inventory every runtime/system/scheduler/domain field and all execution-time history readers.
+   For each persist/derive rule name its owner, binary schema, root contribution, reader, invalidation
+   rule and direct test. Include fields absent from old physical digests and current RNG/time state.
+3. Specify the 32-byte addresses, collision-free subject registries, legacy references, branch rules,
+   phase/producer rank tables, operation ordering, CausalSet range encoding and overflow handling.
+4. Freeze typed numerical and continuation projections for V9→V10 comparisons. Explicitly list the
+   only allowed differences: evidence storage, event address representation, derived aggregation
+   nodes, roots/format versions and telemetry. No numeric field, subjective state, schedule, forcing,
+   rounding, residence, face selection, RNG result or causal carrier can be excluded by convenience.
+5. Freeze page-key bytes, Merkle rules, commit/input ordering, executor compatibility, multi-block
+   atomic publication, durability acknowledgment, audit-status and query/error semantics. Add
+   current/legacy version matrix and unsupported-major controls before production codecs.
+6. Freeze RNG vectors and historical sampling algorithms; map observed scheduler registrations to
+   explicit stable IDs. Assert `Phase::ALL`'s seven execution phases; do not follow stale “eight-phase”
+   prose in the maturity matrix. Record, rather than normalize away, all discovered discrepancies.
+
+**Tests/acceptance:** each continuation field has a resume-influence or exact derivation test;
+unclassified additions fail; address uniqueness/order, branch/legacy resolution and canonical-codec
+goldens pass; hash cache policy changes do not move roots. An unresolved field reader blocks P2.
+
+### P2 — Decouple numeric execution and provenance materialization
+
+**Own:** core transition/audit types; domain hydrology, thermal, mana adapters; runtime domain
+orchestration, pattern origins, resolution/actor/bootstrap provenance adapters and direct tests.
+Retain the legacy engine in explicit modules; do not edit V9 golden outputs.
+
+1. Introduce typed immutable transition inputs, reusable numeric workspace, provisional continuation
+   replacements and `NoAudit`/`FullAudit`/`SelectedAudit` taps.
+2. Port hydrology without changing the nine substages, group arithmetic or face selection. Build
+   detailed witnesses only through audit. Online feasibility and conservation always execute.
+3. Port thermal, mana, material gates, bootstrap, resolution and actor adapters. Replace execution
+   graph traversals with inventory-defined origin/continuation rules, maintaining actual carrier
+   dependencies. Stable event addresses replace global trace allocation for new worlds.
+4. Add `advance_tick() -> TickCommitSummary` as a cheap headless operation. Keep `tick()` as a
+   compatibility convenience that also requests a read model; `run_ticks()` advances cheaply and
+   builds only the requested final model. Cache read models by immutable continuation root. Do not
+   omit commit/root work from the benchmarked production call.
+5. Change whole-tick staging to ownership-moving page/delta replacements with exact rollback.
+   Validate each new transition once. Revalidate immutable schema/topology at construction/change;
+   import remains a full consumed-state trust boundary. No repeated retained-receipt validation or
+   hydrology-section encoding during ordinary ticks.
+
+**Tests/acceptance:** V10 NoAudit and FullAudit continuation roots equal at every tick; V10 typed
+numeric projection equals V9 at each substage for P0 oracles, including non-singleton homogeneous
+groups and limiter/overflow failures. An injected history-reader panic proves no ordinary V10
+transition consults cold/evidence history. All actual future-influencing origins survive save-state
+extraction. Audit tap failure cancels a diagnostic job and cannot partially mutate live state.
+NoAudit allocation counters show no per-cell/transfer event/evidence allocations. This stage may
+still use initial nonoptimal numeric containers; it must already eliminate graph construction.
+
+### P3 — Paged continuation state and incremental roots
+
+**Own:** persistence page/manifest/root codecs, runtime continuation serialization inventory and
+snapshot adapters, geography/domain page layouts and focused tests.
+
+1. Implement bounded page codecs and persistent authenticated page map. Separate immutable physical
+   parameters from dynamic state and origin pages. Enforce checked lengths before allocation.
+2. Implement physical, continuation, commit and experiment V10 roots plus independent full-rescan
+   oracles. Hash each changed page once per committed tick; publish cached roots for polling.
+3. Stream checkpoint page writing/reading, deduplicate unchanged pages and bound buffers by workers
+   and page cap. Add lossless zstd wrapper after byte-identical uncompressed roundtrip tests pass.
+4. Remove whole-world envelope/frame caps from V10 and keep them enforced for legacy formats.
+   Explicitly test a multi-page state larger than the legacy 256 MiB envelope with a bounded
+   synthetic codec fixture, plus a real larger production world in P9.
+
+**Tests/acceptance:** canonical bytes independent of insertion order, memory layout, buffer size,
+thread count and compression; incremental roots equal full-tree roots after replacements,
+deletions, object creation and no-op ticks; continuation roundtrip followed by advancing is exact.
+Malformed count/offset/overlap/duplicate-key/unknown-schema/trailing/truncated/decompression-bomb
+controls return typed errors. Peak serialization scratch <=16 MiB with one writer, excluding
+already admitted current state and immutable pinned generation. No full-world copy to serialize.
+
+### P4 — Compact durable store and bounded recovery
+
+**Own:** new persistence journal/catalog/writer/recovery modules, runtime bundle/checkpoint
+coordinator, CLI experimental bundle commands and storage fault tests.
+
+1. Implement compact accepted-input journal and per-tick commit descriptors, including empty input
+   batches, future accepted inputs, validation/deduplication outcomes and external input ordering.
+   Current recipe forcing remains recipe/continuation data; deterministic internal domain messages
+   are not reclassified as external inputs to hide computation.
+2. Implement bounded multi-block atomic ticks, directory/file fsync order, small catalog publication,
+   acknowledged frontiers, one bounded writer queue, EveryTick and GroupCommit modes.
+3. Add genesis/64-tick/Save checkpoints, pinned state/backpressure, selected-root open and bounded
+   tail recovery. Replace “reconstruct hash by reading old history” with persisted commit roots.
+4. Implement normal current-state verification and explicit full archive scrub. Derived indexes are
+   neither startup prerequisites nor trusted for proving absence of events.
+5. Provide structured counters for bytes/objects read at open and bytes/rows written per tick. Add
+   failpoints before/after write, flush, fsync, rename, directory sync, catalog commit, acknowledgment,
+   checkpoint publication and queue handoff. Distinguish durable commit from response delivery.
+
+**Tests/acceptance:** subprocess crash matrix for both modes; prefix or complete next publication,
+never a mixture; no tick success beyond durable root in EveryTick; blocked writer/queue backpressure
+bounded; no ghost applied inputs or duplicate future input application. Slow-I/O timer tests expose
+real lag rather than claiming 250 ms. Old unreachable corruption does not fail current-only open but
+does fail a query/scrub that reaches it; current-page/journal-tail corruption fails before state
+installation. Strict scrub is linear and cancellable. Clean head checkpoint open reads zero earlier
+journal payload blocks. Tail open replays <=63 ticks under the default cadence.
+
+### P5 — Reconstruct verified historical witnesses
+
+**Own:** `runtime/src/historical_replay/`, history-reader adapters, domain evidence taps and
+Explanation interfaces/tests. Persistence exposes only bounded immutable reads here.
+
+1. Implement root-pinned whole-world replay using supported executor and complete accepted/applied
+   inputs. Stream selected witnesses without storing a complete eager graph in the replay worker.
+2. Add address lookup, parents, paginated children/ranges, typed hydrology/thermal/material evidence,
+   conservation and negative-evaluation queries. Broad child search reports indexed coverage or
+   performs budgeted replay; it cannot claim no children from an incomplete derived index.
+3. Bind witness artifacts to committed roots and verify each replayed tick. Add cache, stable cursors,
+   job deduplication, work budgets, cancellation and typed reconstruction/availability statuses.
+4. Compare every emitted witness to FullAudit for small exhaustive worlds and selected larger
+   scenarios. Cover rejected/unaccepted amounts, zero demand, absent forcing, earlier changed
+   properties, long ancestry chains, branch prefixes and subjective-time queries.
+
+**Tests/acceptance:** eager/lazy canonical witness bytes and typed claims equal for complete queries;
+different query order/budget/cache state does not change the answer's facts or roots. Corrupt a
+required old page/input/manifest, remove executor, alter audit/schema version and request unsupported
+coverage: no supported claim. Cancellation changes no live roots/frontiers. Test a query crossing
+many checkpoint intervals, not only the latest 64 ticks. Long traversals page with truthful coverage.
+
+### P6 — Integrate observer/API/CLI and safe legacy continuation
+
+**Own:** core/Explanation public reference types, observer API/wire/proto and generated bindings,
+runtime integration, CLI, narrow frontend compatibility and migration tests. No UI redesign.
+
+1. Add explicit V10 history/continuation roots, scoped event references and asynchronous query job
+   results. Version affected read models and Explanation artifacts. Existing u64 `TraceId` fields
+   cannot silently carry truncated V10 addresses. Add a new negotiated protocol capability and
+   parallel fields/messages; legacy clients get supported legacy views or a clear unsupported
+   capability error, never fake numeric IDs.
+2. Provide experimental `create --history-format v10`, `save`, `open`, `resume`, `history query`,
+   `archive verify --full`, `upgrade-to-v10` and migration-proof inspection flows. Command names
+   must be documented with real `--help` tests once implemented.
+3. Implement explicit legacy-prefix verification/upgrade with immutable source preservation,
+   typed continuation mapping and authenticated prefix lookup manifest. Test V8→V9→V10 boundaries
+   separately; do not infer unavailable legacy receipt coverage.
+4. Adapt summary/raster provenance requests to new references; hot polling never requests deep
+   replay automatically. Locales and presentation remain downstream. An old client cannot block
+   a new headless session from executing.
+
+**Tests/acceptance:** actual CLI fresh-save-resume and old-bundle upgrade flows; API negotiation and
+observer source tests; 5-locale state/root equality; supported/partial/unknown rendering accurate;
+legacy files untouched; source mutation/missing prefix/bad proof/unsupported executor rejected.
+Replay/Explanation jobs proceed without the runtime lock. End-to-end contact→pattern→mana→material→
+perception→subjective scene→action still has reconstructable causal and subjective evidence.
+
+### P7 — Port hot numeric loops to dense exact workspaces
+
+**Own:** hydrology numeric modules, geography field layout, cached topology/substrate and domain
+workspaces; measured hot mana/thermal field paths; direct differential tests.
+
+1. Build dense aligned quantity/origin arrays, stable slot maps and canonical face/edge incidence.
+   Cache terrain/coefficient/group membership using inventory-defined dependency epochs.
+2. Port forcing, vertical, donor/receiver routing and conveyance to reusable buffers. Bypass
+   singleton allocation scaffolding but preserve exact integer formulas and coarse face selection.
+3. Keep small reference implementation under test/legacy configuration. Compare each substage and
+   final typed state, not just conservation or a digest generated by the same code.
+4. Remove redundant whole-state clones and section serialization. Reuse output pages via double
+   buffers/owned replacements while retaining rollback. Baseline allocator counts before/after.
+
+**Tests/acceptance:** all V10 reference numeric/witness outputs unchanged; valid invalidation after
+terrain/topology/boundary/metric/resolution changes; seam versus interior equality; no per-cell heap
+allocation in steady NoAudit hydrology. Report retired allocation and byte-copy counts, not an
+unsupported throughput conclusion. All current fine/coarse physical tests remain meaningful.
+
+### P8 — Deterministic parallel field execution
+
+**Own:** scheduler explicit registration/borrowing adapters, domain parallel workspaces and
+deterministic reduction tests. No cross-phase speculative concurrency.
+
+1. Move runtime ownership to a single simulation executor, borrowing disjoint/immutable domain pages
+   into Rayon tasks. Keep small publication/read-model critical sections and immutable observer pins.
+2. Parallelize independent demand/evolution calculations, then canonical donor and receiver
+   reductions and disjoint delta application as specified above. Use checked wide sums.
+3. Freeze RNG generator/sampling versions and stable producer IDs. Existing producers must produce
+   the same stream outputs as P1 vectors regardless of registration container or thread count.
+4. Run stress under 1/2/4/8/16/32 worker configurations, different deterministic tile partition sizes,
+   reversed input enumeration and deliberately perturbed worker scheduling.
+
+**Tests/acceptance:** continuation/physical/commit roots and audited witness bytes exactly equal;
+same failures/rollback at overflow and rejected batches. Report wall/total CPU and allocation
+traffic, NUMA/affinity when used. Parallel execution must improve representative end-to-end W1M by
+at least 2x over the exact single-worker path on 16 physical cores; otherwise disable it by default
+and leave this performance gate unresolved. No speedup requirement for tiny worlds.
+
+### P9 — Exact active work and production scale envelope
+
+**Own:** explicit topology recipe/config validation, causal bootstrap layout, domain activity
+certificates and wake-up dependencies, workload builders and tests.
+
+1. Add validated chart-rectangle active-region recipes in a new `runtime/src/active_region_recipe.rs`.
+   Keep old Line/Area recipes exact. For scale workloads use a 32x32 chunk rectangle (1,048,576
+   hydrology cells), a 16x16 rectangle (262,144), and smaller canonical rectangles. Resolve every
+   chunk through normal causal bootstrap and explicit chart metric/boundaries.
+2. Stream bootstrap and origin/subject registry pages; remove legacy radius/envelope assumptions
+   from V10 without introducing a different terrain or hydro grid. Prove collision-free IDs across
+   negative coordinates, seams and later region additions.
+3. Implement the initial zero-state certificate and conservative neighbor/input wake-ups. Future
+   certificates require an explicit proof and tests; no approximate threshold-based skipping here.
+4. Exercise all-active wet, zero/dry, sparse forcing front and homogeneous/heterogeneous substrate
+   workloads. Expose active/visited cells, faces, groups, wake-ups and actual nonzero transfers.
+
+**Tests/acceptance:** dense and certificate paths equal per tick including roots, origins, inputs
+and clocks; a forcing/neighbor/boundary/terrain change wakes the required work before consumption.
+Million-cell wet activity cannot be replaced by dormant cells. Cross-chunk flux/topology and current
+resolution rules remain exact. The new geometry recipe is a configuration capability, not an
+observer-selected activation radius or a physical wall.
+
+### P10 — Certified replay scopes and controlled inspection overhead
+
+**Own:** domain dependency summaries/certificates, replay planner/cache/index worker and
+interference/coverage tests. Do not alter live numerical behavior.
+
+1. First certify hydrology and thermal fixed-radius substages with complete cross-chunk dependency
+   closure across ticks, including donor/receiver competition, conveyance endpoints, forcing,
+   resolution, origin references and any touched nonlocal domain inputs.
+2. Persist compact per-partition dependency summaries in commit blocks. Their correctness is
+   checked against FullAudit read sets. An overflow/nonlocal uncertified path marks the partition
+   global; the planner falls back to full-world replay.
+3. Reuse verified replay checkpoints/cache pages between queued jobs within the admitted budget.
+   Build optional reverse/history-search indexes asynchronously as derived, authenticated artifacts
+   with an explicit covered root/range. Do not write their per-event rows during normal ticks.
+4. Compare scoped/full replay state at boundaries and selected witness bytes; include long-range
+   dependency controls that defeat a naïve spatial-radius implementation.
+
+**Tests/acceptance:** dependency under-approximation is detected by the read-set oracle and cannot
+produce a supported claim; cache eviction/restart/incremental append stable; replay worker memory
+admission and cancellation effective; W9 inspection interference gates below pass. Whole-world
+fallback is an accepted correct result, but claiming scoped speedup requires real closure evidence.
+
+### P11 — Final campaign, production default and close-out
+
+**Own:** performance harness/report comparison, representative flow tests, documentation, backlog
+and plan status. No new physics or unexplained architectural choices in this wave.
+
+1. Run the correctness matrix and statistically repeated workload matrix below, with exact roots,
+   actual input/activity/conservation checks and raw samples attached to source commit hashes.
+2. Run long histories only after shorter performance gates permit them and operator limits allow
+   the campaign. An interrupted/unrun campaign remains open; no revised-scope closure as a
+   performance success. Split into <=60-second supervised shards where possible.
+3. Publish the decomposition of tick/open/replay/save, all bytes including checkpoints and indexes,
+   memory, device/CPU behavior, limits and confidence intervals. Store evidence under canonical
+   `docs/performance/evidence/performance-redesign/`, not only temporary console artifacts.
+4. Make V10 the new-world default only after all preservation and W9 gates pass. Preserve explicit
+   legacy create/open for compatibility tests; deprecate it honestly in documentation.
+5. Update actual status sources, close only proved TODO scope, move this plan to completed only
+   when every required gate passes, and checkpoint the verified final documentation.
+
+**Acceptance:** all final gates below, no unresolved correctness discrepancy or missing architectural
+contract, runnable CLI/observer flows and full required validation. A measured million-cell limit
+is reported as that workload's result, not as ecosystem/civilization capacity.
+
+## Verification
+
+### Independent correctness oracles
+
+Use four different comparisons; none substitutes for the others:
+
+1. **Legacy numerical oracle:** checked typed values at every relevant substage, not V9/V10 hash
+   equality. This detects a refactor changing arithmetic while conserving totals.
+2. **Continuation oracle:** fresh execution versus arbitrary save/open/resume points, including
+   next-tick advancement and pending inputs/counters. Full serialization/root scan versus
+   incremental root maintenance catches missing dirty pages and omitted future-influencing fields.
+3. **Witness oracle:** same exact kernel with FullAudit versus selected/lazy replay, comparing
+   canonical witness bytes, direct causes, typed values, rejected operations and claim support.
+4. **Physical controls:** closed-form local cases and conservation/feasibility/negative controls
+   independent of either implementation's digest. Existing physical tests stay in force.
+
+### Required matrix
+
+| Surface | Mandatory cases and assertion |
+| --- | --- |
+| Hydrology | All nine substages; one/multiple forcing inputs; largest-remainder ties; overflow/underflow; full donor and receiver; wholly rejected transfer; zero demand; open/closed/exterior boundaries; seam and conveyance competition; heterogeneous substrate; homogeneous non-singleton coarse groups; exact residual zero each committed tick |
+| Thermal/material | Six-face transfer, seams, finite reservoir exhaustion, retained heat exchange, bounds and exact conservation; proof of per-transfer/aggregate agreement |
+| Mana/pattern/resolution | Standing terrain, recurrence history, local gates/hysteresis, source propagation, exact existing resolution levels and face policy; no graph-lookup dependency; fine/coarse compared under their own recipes, not asserted equal |
+| Actors/cognition | Production-bootstrap promoted actors; contact/perception/subjective-scene/action loop; failed actions; delayed effects; subjective memory/belief state and cause mapping; no Ground Truth identity leak |
+| Replay/resume | Tick 0,1,2,3,7,8,9,31,32,33,63,64,65,99,100 and seeded random frontiers; no-input and accepted future inputs; both durability modes; no-op save idempotence; arbitrary cache eviction; replay across executor/version boundaries only with registered support |
+| Order/parallel | Reverse input enumeration, canonical partition permutation, 1–32 workers, changed scheduling, page/tile buffer sizes; equal continuation/physical/commit roots and witness bytes |
+| Observer | Headless/idle/normal/heavy, all five locales, query order, cancellation, disconnect/reconnect and older capability negotiation; identical authoritative results |
+| History | Early evicted intervals, parent older than nearest checkpoint, many-interval ancestry, branch/common-prefix isolation, incomplete reverse index, zero/rejection queries, repeated cache hit versus cold reconstruction; honest scope/availability |
+| Corruption | Every referenced current object kind, historical-only page/input, wrong lineage, recipe/executor/schema mismatch, missing prefix, truncated tail, invalid lengths, malformed compressed payload, recomputed checksum over physically invalid values; typed refusal, no fabricated support |
+| Publication | Failure/crash at each write/sync/catalog/ack boundary; rollback all domains and identities before commit; postcommit I/O errors report committed frontier; writer/checkpoint queue starvation/backpressure; no mixed generations |
+| Activity | Dense versus exact skipping; dry world wake-up by forcing, neighbor flux, boundary/metric/terrain change; nonlocal dependency forces global replay |
+
+Exhaust small integer allocation states and small tile topologies; use seeded property tests for
+larger combinations. Retain minimized counterexamples as fixtures. Fuzz bounded decoders and
+cross-object constructors with deterministic failure receipts. A hash/root-only assertion is not
+enough where typed physical outcomes or causal witnesses can be compared directly.
+
+### Commands and evidence discipline
+
+During implementation, run focused targets for the touched wave, then the affected crate suites.
+Final required commands are the current contribution workflow:
+
+```sh
+cargo metadata --format-version 1 --no-deps
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+cargo run -p xtask -- ci
+pnpm lint
+pnpm typecheck
+pnpm build
+node tools/audit/check-entry-points.mjs
+node tools/audit/run-source-tests.mjs
+git diff --check
+```
+
+Add focused V10 targets named for continuation, audit equivalence, page roots, journal recovery,
+historical reconstruction, legacy upgrade, deterministic parallelism, exact activation and scale
+workloads. Keep existing bundle/Explanation/import/hydrology/thermal tests on the formats they test.
+Add protocol generation/compatibility and frontend tests when P6 changes those surfaces. Run the
+dependency advisory check prescribed by CONTRIBUTING when introducing dependencies. The original research task ran
+no build/runtime tests; execution checks are recorded separately below and the commands above
+are not passes merely because they appear here.
+
+An evidence record includes exact source SHA and dirty diff digest, command, workload/recipe and
+input fingerprints, executor ID, toolchain/lockfile/profile, hardware/storage/affinity, timeout,
+return status, full raw samples, correctness results and paths/checksums of durable reports. A
+missing or expired artifact is not recoverable by restating a plan's historical pass claim.
+
+## Benchmark plan
+
+### Workload definitions
+
+| ID | Production workload | Purpose |
+| --- | --- | --- |
+| W0 | Original `RuntimeConfig::new(20260731)`, hydrology disabled, no actors | Fixed overhead, no-domain regression control |
+| W1 | Original one-chunk vertical wet hydro, explicit forcing, current other systems | Arithmetic/vertical allocation and trace tax |
+| W9 | Exact nine-chunk conductive wet recipe from the archived report, 100 ticks, no actors | Critical acceptance; same world, all existing physics enabled |
+| WH | W9 plus homogeneous substrate recipe and explicit fine/coarse runs | Group-membership/rounding and current resolution crossover; separate trajectories |
+| WA | Eight promoted actors, one sensor each, bootstrap 512, contact/mana/material/thermal loop within validated cue budget | Cross-domain continuation and real cognitive work |
+| W81 | 81 chunks / 82,944 hydro cells with conductive wet state | Existing maximum-layout intermediate scale |
+| W256 | 16x16 chunks / 262,144 hydro cells, production bootstrap | Paged state and nontrivial scaling |
+| W1M | 32x32 chunks / 1,048,576 hydro cells, conductive wet physical state | Fully active field CPU/memory/I/O scalability |
+| WS | Same layouts, exactly dry regions and sparse explicit forcing fronts | Certified sparse work and wake-up scaling |
+| WL | W9 at 100,1,000,10,000 ticks with intermediate continuation checkpoints | History age, storage slope and historical query cost |
+
+For W1M report actual nonzero transfer counts, evaluated groups/faces, storage changes and other
+domain activity. No populated-million-agent claim follows from an empty-resident field workload.
+WA does not claim mature ecology/social behavior. Tick-to-simulated-time conversion uses the
+declared domain timestep; do not invent “simulated days” from a raw tick counter.
+
+### Measurement protocol
+
+1. Compile once; exclude build. Fresh subprocess per workload/sample for isolated peak RSS and
+   allocator state. Measure bootstrap separately. Production durability and periodic checkpointing
+   stay enabled for acceptance; diagnostic NoAudit/no-store/FullAudit breakdowns are separate rows.
+2. At least 3 independent fresh worlds and 20 measured 64-tick windows for cheap final workloads;
+   warm up code/data explicitly and retain pre-warmup history age. For W9 also measure the exact
+   tick-1→100 interval including cold-start ticks; do not compare a warmed steady window to 531.94 s.
+3. Rotate/interleave case order on the same quiet machine. Report mean, median, sample stddev,
+   p95/p99, min/max, per-tick raw samples and bootstrap confidence intervals clustered by process.
+   Do not treat autocorrelated ticks as independent runs. Fewer expensive samples are diagnostic,
+   labeled explicitly; a p99 from three samples is not a tail-latency claim.
+4. Record complete wall and all-thread CPU, peak/steady RSS, bytes allocated/copied, decoded-page
+   working set, sync/queue latency, SQL rows/statements, open/scrub reads, all durable file bytes,
+   logical/uncompressed bytes, device writes where available and root/activity/conservation checks.
+5. Measure EveryTick and GroupCommit separately on real `/data` storage. `/tmp` is tmpfs on this
+   machine and must not stand in for durable disk. Do not change mount options or drop global caches.
+6. For startup: clean Save at head versus unsaved durable tail; warm repeated open versus cold-process
+   and best-effort uncached file reads. A fresh process does not imply cold filesystem cache. Report
+   actual cache methodology. Benchmark `archive verify --full` separately.
+7. Query workloads: current lookup; historical tick near/far from checkpoint; 10/100-hop ancestry;
+   rejected transfer; forcing/thermal/mana cross-domain ancestry; target early in WL; repeated query
+   after evidence eviction; global descendant search. Include cold replay and cached page costs,
+   cancellation and worker memory admission.
+8. Observer controls: headless; idle; normal summary + one visible chunk raster per tick; heavy
+   inspection with one replay worker and up to 32 bounded query pages/tick. Include wire encoding;
+   browser paint is a separately labeled UI measure, not part of headless acceptance.
+9. Startup-age test uses real WL and fixed selected-checkpoint copies with different older archives.
+   For identical current state and zero tail, assert bytes read and rows visited do not grow with
+   old history. A synthetic header-only history is an additional structural test, not the main proof.
+10. Regression comparison uses the same executor/recipe and exact source baselines. Require root
+    equality within each semantics version, mapped typed-state equality across V9/V10, and rejection
+    of any faster run with wrong residual, input coverage, activity or witness availability.
+
+### Engineering acceptance budgets
+
+Reference: local/reference-class Ryzen 9 7950X3D, 64 GB RAM, release Rust, real local NVMe filesystem,
+strict numerical execution. Use at most 16 physical cores for the primary parallel row and report
+affinity. Include all production journaling, hashing, periodic checkpoints and final reads described
+above. These are chosen usability/scaling gates, not numbers inferred from old timings.
+
+| Gate | Requirement |
+| --- | --- |
+| W9 full 100 ticks | <=3.0 s median; per-tick p95 <=30 ms; no wrong numeric/witness result |
+| W9 final Save | p95 <=0.5 s |
+| W9 clean saved-head open | p95 <=1.0 s, zero older journal payload reads |
+| W9 archive after 100 ticks | <=64 MiB all world files including genesis, checkpoints, catalog, journal and default evidence cache; shared executor package reported separately |
+| W9 after 1,000 ticks | <=128 MiB world archive; exact continuation and historical coverage; no hidden deleted checkpoint data |
+| W9 compact journal | <=64 KiB/tick, excluding actual external input payloads and checkpoint pages; zero eager witness rows/bytes in production |
+| No-observer hot history | Zero mandatory detailed event/evidence storage; bounded execution origins and state are included in current-state memory, not called “free history” |
+| Same-current-state startup versus old age | p95 ratio <=1.25 from 100 to 10,000 prior ticks and invariant old-history read counters; record confidence interval and filesystem noise |
+| W1M fully active 16-core | Per-tick p95 <=1.0 s over >=64 ticks; exact roots/residuals; primary single-worker p95 <=4.0 s |
+| W1M working memory | Peak <=4 GiB for live simulation excluding an explicitly separate admitted replay clone; steady continuation+numeric workspace <=1 KiB/hydro cell plus measured non-hydro-domain state |
+| Growth shape W81→W256→W1M | No history-age loop; normalized single-worker time per active cell+face <=2x W81, with actual activity and edge counts reported |
+| Parallel gain | W1M end-to-end median <=0.5x exact single-worker median on 16 physical cores |
+| W9 normal observer | <=5% median throughput overhead; identical authoritative roots |
+| W9 heavy inspection | <=20% median throughput overhead, bounded queue/cache/memory and cancellation; roots unchanged |
+| Cached historical page | p95 <=50 ms for defined bounded page |
+| Cold W9 one-interval historical query | p95 <=3 s complete first requested local witness page, including <=64 replay ticks; older multi-interval ancestry reports progress/Partial honestly |
+| Query acceptance/cancellation | Job acknowledgment <=50 ms; cancellation observed within <=100 ms of a safe slice boundary on W9; no live runtime-lock stall |
+| W0/WA | No >10% end-to-end regression against same-hardware P0 control unless measured added correctness work is explicitly accepted; all continuation/Explanation guarantees retained |
+
+Do not add a universal W1M historical-query latency target: whole-world replay of 64 one-second
+ticks can cost roughly a minute, which is a budget calculation, not a measurement. P10 must report
+actual scoped/full fallback and work counts. Optional workload-specific smaller checkpoint intervals
+may improve that tradeoff with their **measured** extra storage; they cannot change canonical
+trajectory/commit identity. Report settings and both costs.
+
+Regression CI has deterministic structural budgets (no history scans/NoAudit witness emission,
+bounded allocations, correct roots) on every PR. Timing budgets run on controlled reference hardware
+with stored raw artifacts; noisy shared runners report diagnostics rather than falsely passing a
+reference threshold. Flag >10% median regression with a clustered 95% interval excluding no change,
+and hard-fail the explicit usability budgets on reference runs. Do not accept “no significant
+regression” as proof of an absolute gate when sample size is inadequate.
+
+### Storage and replay cost model
+
+Let `N` be current active physical state size, `A` actual numeric work/tick, `J` compact obligations,
+`U` external input bytes, `T` elapsed ticks, `K` checkpoint interval, `D_k` changed checkpoint pages,
+and `Q` materialized query evidence. Approximate complexity, not measured constants:
+
+```text
+tick:       O(A + changed_page_hash_bytes + J + U), independent of prior T
+live RAM:   O(N + numeric_workspace + bounded publication/checkpoint queues)
+archive:    O(genesis + T*(J+U) + sum_k D_k + explicitly pinned Q)
+head open:  O(selected_checkpoint_state + bounded_tail_replay + log checkpoint_count)
+query:      O(required_replay_work + requested_witnesses + dependency_closure)
+full scrub: O(all reachable archive bytes)
+```
+
+For fully dynamic N, checkpoint storage is still `O(N*T/K)` and hashing may remain O(N) per tick.
+Lossless compression/deduplication is workload-dependent, not a constant-size guarantee. A page
+root per partition/tick is intentionally O(partitions*T); it is compact verification metadata,
+not zero information. If future workloads are input-heavy, journal volume follows those actual
+inputs. Keep these terms visible in benchmark reports and planning for long world histories.
+
+## Determinism impact
+
+V9 semantics and identities stay V9. V10 changes identities deliberately while preserving mapped
+numeric and subjective execution under the same accepted physical recipe. Query selection, cache
+hits, compression, checkpoint interval, fsync groups, observer locale and thread scheduling cannot
+change V10 physical/continuation/commit roots. Explicit RNG algorithms/seed packing/distributions
+and stable execution ordering replace incidental library/registration dependence.
+
+Cross-platform equality is claimed only for tested executor compatibility targets. Integer
+hydrology/thermal/mana port must remain bit-exact. Floating cognitive/perceptual operations keep
+fixed evaluation order and canonical bit serialization; do not enable fast-math/reassociation or
+change NaN/zero semantics without a new numerical schema and tests. Unknown required kernels,
+rules, inputs, parameters or pages fail closed. Trace renderer changes do not become physics.
+
+## Memory impact
+
+Remove mandatory hot historical DAG overlays, retained detailed receipt windows, full-frame read
+caches from new-world execution, repeated snapshot bytes and per-event object graphs. Replace them
+with current origin addresses, contiguous numeric buffers, dirty-page hashes, one bounded writer,
+one bounded pinned checkpoint generation and admitted replay state. Addresses may be larger than
+old u64 trace IDs; measure the actual increase. Dense immutable substrate and shared pages reduce
+other duplication. Never equate a 4 MiB causal cache cap with a cap on total working memory.
+
+Replay may need a second world's current state. Admit it against an explicit memory budget before
+starting; queue/fail with a typed resource result rather than swapping uncontrollably. OS RSS,
+copy-on-write pages, cache/index files and allocator high-water marks are reported separately.
+
+## Observer impact
+
+Current summary/raster polling reads cached bounded views over immutable committed roots. A history
+request may start an asynchronous reconstruction job with progress and availability. Event
+references and identity fields need deliberate protocol/read-model versioning, capability
+negotiation and generated bindings. Old views do not fabricate u64 IDs. No observer action changes
+activation, physics or the main checkpoint policy. Pinning/exporting evidence is an operational
+storage action, not a cause in the world.
+
+## Explanation impact
+
+Historical claims gain exact replay witnesses rather than requiring every receipt to have been
+stored during simulation. Preserve typed values, rejected/unmet demand, comparison context,
+confidence, causal and subjective-time boundaries. Claims identify their verified execution and
+coverage frontier. Unsupported executors, missing legacy evidence and exhausted query budgets
+remain distinct. Cryptographic agreement alone cannot upgrade a claim; actual typed supporting
+witnesses must have been reconstructed and verified. Optional LLM surface realization stays gated.
+
+## Persistence impact
+
+V10 is an explicit incompatible archive generation with new commit identities and versioned
+continuation pages. Multi-object atomicity replaces one-tick/one-frame limits. Current-only open and
+full historical scrub have distinct advertised guarantees. Supported historical executors, complete
+inputs and reachable checkpoint pages are required archival assets. SQLite remains a small
+transactional root catalog, not the event database. Legacy prefixes are retained under proofs;
+neither routine open nor migration deletes unrelated or original files.
+
+## Cross-domain effects
+
+All integrated systems share the same continuation/commit boundary. Their true cross-domain inputs
+and origin propagation are explicit; numerical parallelism starts inside operators and preserves
+phase order. Scoped replay follows those dependencies, including nonlocal ones. Future climate,
+ecology, language or institutions must register continuation pages, input/read sets, kernel and audit
+schemas, conservation where applicable and old-executor support before joining production replay.
+This framework supports those domains without fabricating their implementation or maturity today.
+
+## Risks
+
+| Risk | Required mitigation / fail condition |
+| --- | --- |
+| Hidden future-influencing history or omitted state | Complete field/use inventory, panic-on-history-read test, arbitrary-frontier advancement comparison; no removal until typed replacement is proved |
+| Audit tap drifts from numerical semantics | Same operator execution, immutable tap inputs, FullAudit/SelectedAudit equivalence and independent physical oracles |
+| Conserved totals hide wrong routing/rounding | Substage typed-state comparisons, limiter/competition/tie cases, per-cell feasibility and exact original face policy |
+| New addresses change execution ordering | Stable subject registry, explicit rank/ordinal rules, no hash collision identities; mapped legacy tests and thread/order stress |
+| Checkpoint corruption is accepted because hashes match | Typed constructor/cross-page validation in addition to hashes; physically invalid rehashed controls |
+| “Fast open” silently promises an audited whole archive | Separate current validity/coverage/scrub status; corrupt old/current cases and UI/API semantics tested |
+| Engine updates make lazy history unrecoverable | Immutable execution recipes, retained registered executor semantics and old-world tests; reject unsupported engines, never replay with latest rules |
+| Query workload duplicates simulation memory/CPU without limit | One admitted replay worker, bounded evidence workspace/cache, job deduplication, cancellation and live throughput interference gates |
+| Full-world replay expensive at large scale | Bounded interval, explicit asynchronous budgets, certified dependency closure and measured checkpoint tradeoffs; no universal query latency promise |
+| Checkpoint storage still grows too fast | Separate immutable/dynamic pages, dedup/compression, measured bytes per checkpoint; report O(N*T/K), no silent historical thinning |
+| Timed writer or checkpoint falls behind | Bounded queues/backpressure, explicit durable/logical frontiers, failure tests; no hidden asynchronous debt |
+| Parallel speedup absent | Profile bandwidth/reduction costs and require full-flow crossover; do not count CPU occupancy as success |
+| Legacy upgrade loses prior causal coverage | Preserve source/prefix, explicit proof and tagged references; no “complete” claim for missing legacy typed evidence |
+| Scope expands into a new physical model | Preserve accepted numeric recipes; AMR/GPU/distributed work requires separate evidence/decision, not a workaround for missed gates |
+
+## Documentation changes
+
+During this research task: create this proposal and add its Draft Plans index entry only.
+
+During accepted implementation:
+
+- P1 updates invariant wording and the explicitly superseded RFC/ADR scopes, recording the
+  reconstruction contract rather than pretending eager storage was always optional.
+- P2/P7 update actual execution/hydrology/provenance descriptions as behavior changes.
+- P3/P4 document page/journal schemas, durability, checkpoint/open/scrub distinctions and upgrade
+  matrices with executable examples.
+- P5/P6 document Explanation coverage, scoped references, async query API, protocol negotiation,
+  legacy prefixes and supported executor lifecycle.
+- P11 updates benchmarks, performance architecture, CHANGELOG, roadmap, maturity matrix and plan
+  status **only to the measured result**. Historical Foundation and completed-plan evidence remains
+  historical, with links to superseding current contracts rather than rewritten measurements.
+
+Known stale sources recorded, not treated as authoritative implementation facts: the maturity
+matrix still describes an eight-phase runtime and open thermal receipt growth after schema 9; it
+also records earlier hydrology digest/bootstrap scope. Current `Phase::ALL`, digest inventory and
+code prevail. P1/P11 must reconcile those exact entries without inventing new domain maturity.
+
+## TODO changes
+
+No TODO status is changed by this draft. On acceptance, attach this plan to TODO-PERF-004 and replace
+its old “every canonical record/digest unchanged” acceptance wording with the explicit V9/V10
+preservation contract. Do not leave contradictory acceptance criteria in the backlog.
+
+Use plan wave IDs for subordinate work rather than inventing a dozen new backlog items. Carry
+TODO-PERF-003's reference/regression evidence into P11 without closing unmeasured workloads.
+Address TODO-HYDRO-003's modularity in the necessary kernel split and TODO-HYDRO-004's reproducible
+fine/coarse benchmark configuration only to the actual implemented scope. Neither is automatically
+closed by deleting provenance nodes. GPU TODOs remain deferred. New physical-resolution research is
+a future proposal, not a claimed completion of hydrology depth.
+
+## Decision log
+
+- **2026-10-24 D1:** Replace mandatory detailed-event persistence with complete continuation,
+  input/commit journaling and verified on-demand materialization. Event compression or a faster
+  event database alone cannot remove the measured representation amplification.
+- **D2:** Preserve goals and typed physical behavior; version event identities, evidence and history
+  digest deliberately. The direct task authorizes proposing these architectural changes; existing
+  accepted contracts are unchanged until P1 acceptance.
+- **D3:** Retain online physical feasibility/conservation. Deferring diagnostic witnesses does not
+  defer checking whether water/energy was created or a capacity was violated.
+- **D4:** Use stable event addresses and typed continuation origins; forbid execution-time historical
+  graph queries. An event-address scheme independent of trace materialization is a prerequisite,
+  not an optional later optimization.
+- **D5:** Use paged content-addressed continuation and a small SQLite/FULL visibility catalog.
+  Preserve transactional durability while removing per-event SQL rows and monolithic world caps.
+- **D6:** Default to 64-tick historical checkpoints; store all reachable history. Separate fixed
+  replay distance from storage growth and optional workload-specific operational settings.
+- **D7:** Separate verified current-state startup from complete archive scrub. This explicitly
+  changes the eager ancient-corruption detection guarantee rather than silently weakening it.
+- **D8:** Whole-world replay is the initial correctness reference; scope reduction requires proven
+  dependency closure. Long-range/global effects override a geometric neighborhood shortcut.
+- **D9:** Keep physical equations and current resolution trajectories exact during this program.
+  Dense layout, audit separation and exact parallelism precede any new approximate physical model.
+- **D10:** Preserve V9 history through an explicit legacy prefix and proofs. Fresh V10 results do
+  not authorize deleting the original 8.3 GiB bundle or pretending its IDs/digests are V10.
+- **D11:** Retain historical executor semantics and explicit RNG/distribution versions. Seeds and
+  schema decoders alone cannot guarantee future replay.
+- **D12:** Performance budgets are normative proposed usability gates, not forecasts. Component CPU
+  shares, numeric-kernel cost and attainable speedups remain to be measured in P0/P11.
+- **D13:** No implementation, long rerun, source instrumentation, dependency installation, Git
+  checkpoint or PR was performed in the planning task. Only read-only source/archive inspection,
+  external primary-source research and documentation authoring were authorized here.
+
+- **2026-11-15 D14:** Execute in dependency order under the maintainer's new instruction. Keep
+  legacy arithmetic, identities and persistence contracts unchanged during P0. Diagnostic timers
+  are opt-in, thread-local and downstream only; process CPU/heap/RSS are measured by the harness.
+  Counted allocator controls retain the allocator wrapper and therefore measure timer overhead,
+  not the allocator wrapper's overhead. Missing measurements remain explicit P0 work.
+
+## Progress
+
+- [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
+- [x] Read source/test contracts for scheduler/RNG, tick transactions, hydrology numeric/coarse/DAG
+  construction, domain evidence, history store/readers, checkpoint/open/resume, digest inventory,
+  bootstrap and cross-domain runtime adapters; inspect benchmark harness methodology and evidence.
+- [x] Verify original 100-tick report checksum and recipe; inspect retained bundle without opening
+  it for writing; measure exact file sizes/table counts and bounded frame-kind distributions.
+- [x] Identify structural causes and missing measurements separately; compare alternative storage,
+  replay, execution and physical-resolution designs.
+- [x] Write this self-contained proposed architecture, conflict resolution, execution waves,
+  correctness oracles, failure semantics, benchmark workloads and acceptance budgets.
+- [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
+- [ ] P0: attributed baseline and semantic oracles. In progress; no profiling-closure claim.
+- [ ] P1–P11: not started; mandatory dependency gates retained.
+
+### Execution record (2026-11-15)
+
+- Initial HEAD `e0a35b9`; dirty input consisted only of `PLANS.md` and this untracked proposal.
+  Both belong to the requested plan and are preserved/activated in the first checkpoint.
+- Faithful pre-change failure: `cargo run --offline -p causafera-runtime --example simulation_cost -- --help`
+  exited 101: no example target named `simulation_cost`.
+- P0 is split into green checkpoints without weakening its exit gate: P0a establishes shared
+  workloads, opt-in diagnostic spans/counters, bounded subprocess reporting and direct equivalence
+  tests; P0b completes instrumentation, substage/continuation goldens and the attributed campaign.
+  P1 is blocked until **all** P0 acceptance criteria pass. A harness checkpoint is not P0 closure.
+- P0a allowlist: this plan, `PLANS.md`, `crates/causafera-core/src/{lib,cost_profile,scheduler}.rs`,
+  `crates/causafera-domains/src/hydrology/evolution.rs`,
+  `crates/causafera-persistence/src/{history_format,history_store,history_store_reader}.rs`,
+  `crates/causafera-runtime/src/{benchmark_workloads,lib,runtime,tick_transaction,hydrology,hydrology_events,history_transaction,bundle}.rs`,
+  `crates/causafera-runtime/examples/simulation_cost.rs` and `examples/simulation_cost/{allocator,runner}.rs`,
+  `crates/causafera-runtime/tests/{benchmark_workloads,cost_profile_equivalence}.rs`,
+  `crates/causafera-persistence/tests/history_store.rs`, `docs/development/todo-backlog.md`,
+  `apps/observer/src-tauri/examples/hydrology_bench.rs`, and canonical P0 evidence/report files.
+- P0a focused validation is green; implementation checkpoint is being created with the explicit
+  allowlist above. Its hash will be recorded immediately after creation, before another wave.
+- Actual final checks (all offline Rust commands):
+  - `cargo fmt --all -- --check`: pass.
+  - `cargo clippy --offline -p causafera-core -p causafera-domains -p causafera-persistence -p causafera-runtime --all-targets --all-features -- -D warnings`: pass.
+  - `timeout 60s cargo test --offline -p causafera-core -p causafera-domains -p causafera-persistence --all-features`:
+    pass, 383 tests including doctest; one existing manual 10,000-node latency probe ignored.
+  - `cargo test --offline -p causafera-runtime --lib benchmark_workloads`: pass, one test.
+  - `cargo test --offline -p causafera-runtime --test benchmark_workloads --test cost_profile_equivalence --example simulation_cost`:
+    pass, six tests. Exact typed hydrology/snapshot bytes match through three wet ticks including
+    forcing and a fourth future-execution comparison; actual observer benchmark compiles headlessly.
+  - `timeout 60s cargo test --offline -p causafera-runtime --test hydrology_legacy_compatibility`:
+    pass, seven tests, unchanged scheduler/RNG/digest/section goldens and continuation.
+  - `timeout 60s cargo test --offline -p causafera-runtime --test bundle_lifecycle -- --skip a_thousand_tick_bundle_resumes_to_the_uninterrupted_run`:
+    pass, 13 tests, one deliberately filtered long case. Initial combined runtime invocation hit
+    its 60-second timeout during the thousand-tick case; it was not reported as a pass.
+  - `cargo build --offline --release -p causafera-runtime --example simulation_cost`: pass.
+  - Two `simulation_cost baseline --case wet9 --ticks 3 --repetitions 1 --budget-seconds 45`
+    processes, one with `--profile false`: both completed with exit 0. Raw typed projections,
+    anchors and digests match at all three ticks; each saved-head reopen matches exactly with zero
+    replayed/lost ticks. Full commands, raw reports, artifact checksums and measurement limits are in
+    [P0a evidence](../docs/performance/evidence/performance-redesign/README.md).
+  - `node tools/audit/check-entry-points.mjs`: pass (32 entry points, 22 audit tests).
+  - `node tools/audit/run-source-tests.mjs`: **84 passed, six failed**. Five Task-4 tests require
+    unavailable `omo`; the frozen Cargo receipt rejects the installed executable digest. Direct
+    rerun of the LSP child-environment test confirms `omo is not available on PATH`. Audit tools
+    and their dependency/trust rules were not modified. These environment-dependent audit failures
+    remain open for final validation; they are not passes or P0 instrumentation regressions.
+  - `git diff --check` and local Markdown target checks: pass before staging; rerun at checkpoint.
+- Current P0 gate remains open: one diagnostic pair is not the 1/3/12-tick repeated wet/dry/vertical
+  campaign; `hydrology.commit` retains >10% unclassified tick time in the measured third tick.
+  Pure numeric/substage and populated full-continuation goldens, clone/all-hash/all-SQL attribution
+  and allocator-wrapper overhead remain unproved. P1–P11 are not authorized to bypass this gate.
+- Full workspace/frontend/xtask suites were not run for this measurement-only checkpoint; final
+  platform acceptance and production-default changes remain P11 work.
+
+### Research validation record
+
+- Read-only archive counts completed for frames, checkpoints, generations and five large tables;
+  subsequent all-schema grouping interrupted at its 15-second budget. No complete grouping result
+  or runtime profile is claimed. An initial sample lookup incorrectly assumed generation==tick;
+  rerunning by ordered frame ordinal produced the verified framing/count results above.
+- Bounded frame inspection parsed tick 1/10/100 length delimiters and schema/kind fields; it did
+  not verify frame BLAKE3 or rerun physical simulation. The original report's integrity/replay
+  statements remain historical evidence, not a new archive scrub.
+- Environment discovery confirmed Ryzen 9 7950X3D, 32 logical CPUs, Rust 1.97.1, Btrfs on `/data`,
+  and tmpfs on `/tmp`. Existing sampling profilers `perf`, `hyperfine` and `samply` were unavailable;
+  no install, build or privileged environment change was attempted. No CPU attribution was invented.
+- Final documentation checks passed: a read-only Python check verified all 24 required PLANS.md
+  headings in order, P0–P11 sections, paired code fences, research arithmetic, 30 local links in this
+  proposal and 25 in PLANS.md. `git diff --check` passed.
+- `node tools/audit/validate-capability-audit.mjs links --paths PLANS.md` passed. The initial
+  combined invocation including this proposal failed with `invalid path: unsafe path segments`:
+  the repository checker rejects ordinary parent-relative Markdown links such as `../PLANS.md`
+  before resolving them. The separate Python check resolves those standard relative links, proves
+  each target remains inside the repository and verifies that it is a file. The checker was not
+  modified and its failed invocation is not reported as a pass.
+- Runtime/frontend suites and performance reruns were not run or claimed for this documentation-only
+  proposal. No measured speedup, timing breakdown, new format or implemented improvement is claimed.
+
+### Appendix: reproduce the bounded archival inspection
+
+The source bundle is a local retained diagnostic artifact, not a repository fixture. If absent,
+use the checked report/checksum and label new archive inspection unavailable; do not fabricate it.
+Do not run the 100-tick reproduction automatically just to recreate this artifact.
+
+```sh
+sha256sum .omo/evidence/causal-history-storage/task-11-hydrology-100.ndjson
+```
+
+Run the following from the repository root only against a quiescent bundle with an empty WAL.
+It limits SQL work to 15 seconds and opens immutable/read-only; file totals require only metadata:
+
+```python
+import pathlib, sqlite3, time
+
+root = pathlib.Path("target/causafera-hydrology-history-1000-1587034-0")
+wal = root / "catalog.sqlite-wal"
+assert not wal.exists() or wal.stat().st_size == 0
+db = sqlite3.connect(f"file:{root}/catalog.sqlite?mode=ro&immutable=1", uri=True)
+started = time.monotonic()
+db.set_progress_handler(lambda: int(time.monotonic() - started > 15), 10_000)
+print("catalog_bytes", (root / "catalog.sqlite").stat().st_size)
+for directory in ("segments", "checkpoints", "snapshots"):
+    files = [p for p in (root / directory).iterdir() if p.is_file()]
+    print(directory, len(files), sum(p.stat().st_size for p in files))
+for table in ("frames", "checkpoints", "generations", "events", "evidence",
+              "cause_edges", "effect_edges", "evidence_anchors"):
+    try:
+        print(table, db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+    except sqlite3.OperationalError as error:
+        print("inspection incomplete", table, str(error))
+        break
+db.close()
+```
+
+For frame samples, read `frames JOIN segments ORDER BY frame_ordinal`, select rows at indices
+1,10,100, then read exactly each catalog `start_offset..end_offset`. Format V1 is `CFHF`, 168-byte
+header, u64 record count, then u64-length-delimited records. Record prefix is tag/u16 major/u16 minor;
+causal kind is at record byte 45, causal time at byte 29, evidence schema at byte 13. Validate tags,
+count, bounds and final offset before reporting. Interpret kinds 42/43/44 using the current numeric
+registry in `runtime/src/hydrology_events.rs`. This is a narrow reproducible counting procedure;
+use the real registered decoder for any claim of integrity, schema validity or replay correctness.

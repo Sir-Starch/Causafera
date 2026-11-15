@@ -350,6 +350,8 @@ impl Runtime {
     }
 
     pub fn tick(&mut self) -> Result<RuntimeSnapshot, RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("runtime.tick");
+
         if self.scheduler.current_time().raw() >= MAX_RUNTIME_TICKS {
             return Err(RuntimeError::TickLimitExceeded);
         }
@@ -3096,6 +3098,8 @@ impl RuntimeState {
     }
 
     pub(crate) fn snapshot(&mut self, time: SimulationTime) -> RuntimeSnapshot {
+        let _cost = causafera_core::cost_profile::span("runtime.summary");
+
         let mana_total = self.mana.total_intensity();
         let mana_maximum = self.mana.maximum_intensity();
         let (resolution_relevance, resolution_level) = self

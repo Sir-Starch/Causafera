@@ -996,6 +996,8 @@ impl RuntimeHistoryCoordinator {
         &mut self,
         frame: &PreparedHistoryFrame,
     ) -> Result<HistoryPublishReceipt, RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("history.publish");
+
         if self.replay.is_some() {
             return self.publish_replayed(frame);
         }

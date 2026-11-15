@@ -710,6 +710,8 @@ impl HistoryStore {
         registry: Arc<EvidenceDecoderRegistry>,
         hooks: Arc<dyn HistoryStoreHooks>,
     ) -> Result<Self, PersistenceError> {
+        let _cost = causafera_core::cost_profile::span("store.open");
+
         let lease = acquire_writer(root)?;
         let mut catalog = SqliteHistoryCatalog::open(root)?;
         let namespace = catalog.namespace()?;
@@ -1138,6 +1140,8 @@ impl HistoryStore {
     }
 
     pub fn flush_durable(&mut self) -> Result<(), PersistenceError> {
+        let _cost = causafera_core::cost_profile::span("store.flush_durable");
+
         if self.pending.is_empty() {
             return Ok(());
         }
@@ -1154,10 +1158,12 @@ impl HistoryStore {
             self.hooks.observe(HistoryStoreObservation::FrameFlush);
             self.fail(FailurePoint::AfterFrameFlushBeforeSync)?;
             let sync_started = Instant::now();
+            let sync_cost = causafera_core::cost_profile::span("store.segment_sync");
             let sync_result = self
                 .active_file
                 .sync_all()
                 .map_err(|error| io_error("sync active segment", &self.active_path(), error));
+            drop(sync_cost);
             self.durable_sync_count = self.durable_sync_count.saturating_add(1);
             self.durable_sync_elapsed_wall_time = self
                 .durable_sync_elapsed_wall_time
@@ -1167,6 +1173,7 @@ impl HistoryStore {
             sync_directory(&self.root.join("segments"), self.hooks.as_ref())?;
             self.fail(FailurePoint::AfterSegmentSyncBeforeCatalogCommit)?;
             let commit_started = Instant::now();
+            let catalog_cost = causafera_core::cost_profile::span("store.catalog_publication");
             let commit_result = self.catalog.publish(
                 self.durable_generation,
                 self.logical_generation,
@@ -1175,6 +1182,7 @@ impl HistoryStore {
                 &self.registry,
                 self.hooks.as_ref(),
             );
+            drop(catalog_cost);
             self.catalog_commit_count = self.catalog_commit_count.saturating_add(1);
             self.catalog_commit_elapsed_wall_time = self
                 .catalog_commit_elapsed_wall_time
@@ -2540,6 +2548,8 @@ impl SqliteHistoryCatalog {
         registry: &EvidenceDecoderRegistry,
         mut callback: impl FnMut(&HistoryRecord) -> Result<(), PersistenceError>,
     ) -> Result<(), PersistenceError> {
+        let _cost = causafera_core::cost_profile::span("open.scan_records");
+
         self.for_each_decoded_frame(generation, registry, |_, records| {
             for record in records {
                 callback(record)?;
@@ -2554,6 +2564,8 @@ impl SqliteHistoryCatalog {
         durable_generation: u64,
         registry: &EvidenceDecoderRegistry,
     ) -> Result<(), PersistenceError> {
+        let _cost = causafera_core::cost_profile::span("open.verify_checkpoints");
+
         let stale_links: i64 = self
             .connection
             .query_row(
@@ -2591,6 +2603,8 @@ impl SqliteHistoryCatalog {
     }
 
     fn verify_sealed_segments(&self, namespace: [u8; 32]) -> Result<(), PersistenceError> {
+        let _cost = causafera_core::cost_profile::span("open.verify_segments");
+
         let mut statement = self
             .connection
             .prepare(
@@ -2928,6 +2942,8 @@ impl SqliteHistoryCatalog {
         registry: &EvidenceDecoderRegistry,
         hooks: &dyn HistoryStoreHooks,
     ) -> Result<(), PersistenceError> {
+        let _cost = causafera_core::cost_profile::span("open.index_validation_or_rebuild");
+
         let expected = self.expected_index_counts(self.durable_generation()?, registry)?;
         let actual = (
             count(&self.connection, "events")?,
@@ -3036,6 +3052,7 @@ impl SqliteHistoryCatalog {
         registry: &EvidenceDecoderRegistry,
         mut callback: impl FnMut(u64, &[HistoryRecord]) -> Result<(), PersistenceError>,
     ) -> Result<(), PersistenceError> {
+        causafera_core::cost_profile::count("store.full_frame_scans", 1);
         self.full_scan_count.fetch_add(1, Ordering::Relaxed);
         let mut statement = self
             .connection
@@ -3354,6 +3371,8 @@ fn insert_indexes(
     frame_ordinal: u64,
     records: &[HistoryRecord],
 ) -> Result<(), PersistenceError> {
+    let _cost = causafera_core::cost_profile::span("store.insert_indexes");
+
     // One parse per statement per frame; a hydrology tick inserts tens of
     // thousands of rows and `Transaction::execute` would parse the SQL for each.
     let mut insert_event = tx
@@ -3381,6 +3400,7 @@ fn insert_indexes(
             "INSERT INTO evidence_anchors(generation,schema_id,anchor_trace,frame_ordinal,record_ordinal) VALUES (?1,?2,?3,?4,?5)",
         )
         .map_err(|error| sqlite_error("prepare evidence anchor index", error))?;
+    let mut rows = 0_u64;
     for (record_ordinal, record) in records.iter().enumerate() {
         match record {
             HistoryRecord::Causal(event) => {
@@ -3394,6 +3414,7 @@ fn insert_indexes(
                         key(event.time().raw())
                     ])
                     .map_err(|error| sqlite_error("insert event index", error))?;
+                rows += 1;
                 for (ordinal, parent) in event.causes().iter().enumerate() {
                     insert_cause
                         .execute(params![
@@ -3403,6 +3424,7 @@ fn insert_indexes(
                             to_i64(u64::try_from(ordinal)?)?
                         ])
                         .map_err(|error| sqlite_error("insert cause edge", error))?;
+                    rows += 1;
                 }
                 for (ordinal, effect) in event.effects().iter().enumerate() {
                     let target = effect.target();
@@ -3416,6 +3438,7 @@ fn insert_indexes(
                             key(target.property().raw())
                         ])
                         .map_err(|error| sqlite_error("insert effect edge", error))?;
+                    rows += 1;
                 }
             }
             HistoryRecord::Evidence(evidence) => {
@@ -3429,6 +3452,7 @@ fn insert_indexes(
                         evidence.payload_digest().bytes().as_slice()
                     ])
                     .map_err(|error| sqlite_error("insert evidence index", error))?;
+                rows += 1;
                 for anchor in evidence.causal_anchors() {
                     insert_evidence_anchor
                         .execute(params![
@@ -3439,10 +3463,12 @@ fn insert_indexes(
                             to_i64(u64::try_from(record_ordinal)?)?
                         ])
                         .map_err(|error| sqlite_error("insert evidence anchor index", error))?;
+                    rows += 1;
                 }
             }
         }
     }
+    causafera_core::cost_profile::count("store.record_index_rows", rows);
     Ok(())
 }
 
@@ -3897,6 +3923,7 @@ fn remove_checkpoint_file(
 }
 
 fn sync_directory(path: &Path, hooks: &dyn HistoryStoreHooks) -> Result<(), PersistenceError> {
+    let _cost = causafera_core::cost_profile::span("store.directory_sync");
     File::open(path)
         .and_then(|directory| directory.sync_all())
         .map_err(|error| io_error("sync bundle directory", path, error))?;
@@ -3938,6 +3965,7 @@ pub(crate) fn read_exact_range(
     range: Range<u64>,
     max_bytes: u64,
 ) -> Result<Vec<u8>, PersistenceError> {
+    let _cost = causafera_core::cost_profile::span("store.read_frame_range");
     let length = validate_frame_range(range.clone(), max_bytes)?;
     let max_size = usize::try_from(max_bytes)?;
 
@@ -3972,6 +4000,7 @@ pub(crate) fn read_exact_range(
     file.seek(SeekFrom::Start(range.start))
         .and_then(|_| file.read_exact(&mut bytes))
         .map_err(|error| io_error("read frame range", path, error))?;
+    causafera_core::cost_profile::count("store.frame_range_bytes", length);
     Ok(bytes)
 }
 

@@ -234,6 +234,8 @@ impl HydrologyEvolutionModel {
         state: &HydrologyFieldSet,
         request: HydrologyEvolutionRequest<'_>,
     ) -> Result<HydrologyEvolutionProposal, HydrologyError> {
+        let _cost = causafera_core::cost_profile::span("legacy.hydrology.propose");
+
         let batch_sequence = state
             .batch_sequence()
             .checked_add(1)
@@ -404,6 +406,15 @@ impl HydrologyEvolutionModel {
 
         let terminal_leaves = collect_terminal_leaves(&work, &edges, &batch.events);
 
+        causafera_core::cost_profile::count("hydrology.proposal_events", batch.events.len() as u64);
+        causafera_core::cost_profile::count(
+            "hydrology.transfer_receipts",
+            batch.receipts.len() as u64,
+        );
+        causafera_core::cost_profile::count(
+            "hydrology.coarse_processes",
+            coarse_processes.len() as u64,
+        );
         Ok(HydrologyEvolutionProposal::new(HydrologyProposalParts {
             tick: request.tick,
             batch_sequence,
@@ -491,6 +502,8 @@ fn substage_forcing(
     coarse: &mut Vec<HydrologyCoarseProcess>,
     applied: &mut Vec<(u64, u64)>,
 ) -> Result<BTreeMap<HydrologyCellKey, SettlementWork>, HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.substage_forcing");
+
     // Validate every record and every target before changing anything. A
     // partially applied schedule is not a weaker outcome, it is an
     // unreproducible one: the same inputs would land differently depending on
@@ -871,6 +884,8 @@ fn substage_infiltration(
     state: &HydrologyFieldSet,
     plan: &HydrologyResolutionPlan,
 ) -> Result<(), HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.substage_infiltration");
+
     for (chunk, field) in state.fields() {
         if plan.level(*chunk) > 0 {
             continue;
@@ -952,6 +967,8 @@ fn substage_percolation(
     state: &HydrologyFieldSet,
     plan: &HydrologyResolutionPlan,
 ) -> Result<(), HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.substage_percolation");
+
     for (chunk, field) in state.fields() {
         if plan.level(*chunk) > 0 {
             continue;
@@ -1057,6 +1074,8 @@ fn coarse_vertical_pass(
     coarse: &mut Vec<HydrologyCoarseProcess>,
     spec: &CoarseVertical,
 ) -> Result<(), HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.coarse_vertical_pass");
+
     for ((block, constitutive), members) in plan.groups() {
         let mut weights = Vec::with_capacity(members.len());
         let mut ceilings = Vec::with_capacity(members.len());
@@ -1195,6 +1214,8 @@ fn substage_evapotranspiration(
     settlements: &mut BTreeMap<HydrologyCellKey, SettlementWork>,
     plan: &HydrologyResolutionPlan,
 ) -> Result<(), HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.substage_evapotranspiration");
+
     for (cell, settlement) in settlements.iter_mut() {
         if plan.is_coarse(*cell) {
             continue;
@@ -1328,6 +1349,8 @@ fn coarse_evapotranspiration(
     settlements: &mut BTreeMap<HydrologyCellKey, SettlementWork>,
     coarse: &mut Vec<HydrologyCoarseProcess>,
 ) -> Result<(), HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.coarse_evapotranspiration");
+
     // Rebuild the per-record demand queue from the settlements, which already
     // carry every allocated fine ET demand in canonical record order.
     let mut queue: BTreeMap<
@@ -2151,6 +2174,8 @@ fn route(
     plan: &HydrologyResolutionPlan,
     channel: &RoutingChannel,
 ) -> Result<(), HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.route");
+
     let mut heads: BTreeMap<HydrologyCellKey, i128> = BTreeMap::new();
     let mut frozen: BTreeMap<HydrologyCellKey, WaterVolume> = BTreeMap::new();
     for (chunk, field) in state.fields() {
@@ -2733,6 +2758,8 @@ fn substage_conveyance(
     state: &HydrologyFieldSet,
     request: &HydrologyEvolutionRequest<'_>,
 ) -> Result<(), HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.substage_conveyance");
+
     let frozen: BTreeMap<HydrologyEdgeKey, WaterVolume> = edges
         .iter()
         .map(|(key, edge)| (*key, edge.storage))
@@ -3058,6 +3085,8 @@ fn substage_conveyance(
 /// and 6 already removed this water, and its own before/after pair is carried
 /// here so the ledger's `sinks` term has per-face evidence.
 fn substage_boundary_export(batch: &mut Batch) -> Result<(), HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.substage_boundary_export");
+
     for export in std::mem::take(&mut batch.pending_exports) {
         batch
             .receipts
@@ -3131,6 +3160,8 @@ fn build_after_state(
     metrics: &HydrologyGridMetrics,
     batch_sequence: u64,
 ) -> Result<HydrologyFieldSet, HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.build_after_state");
+
     let mut fields = Vec::with_capacity(state.fields().len());
     for (chunk, field) in state.fields() {
         let entries = &work[chunk];
@@ -3180,6 +3211,8 @@ fn build_conservation(
     conveyance_before: &HydrologyConveyanceGraph,
     conveyance_after: &HydrologyConveyanceGraph,
 ) -> Result<HydrologyConservationReceipt, HydrologyError> {
+    let _cost = causafera_core::cost_profile::span("legacy.hydrology.build_conservation");
+
     // Totals are summed from the two field sets and the two conveyance graphs,
     // not from the running deltas the solver accumulated. A ledger built from the
     // solver's own bookkeeping would agree with the solver by construction and

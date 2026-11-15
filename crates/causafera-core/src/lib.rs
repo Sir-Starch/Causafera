@@ -1,4 +1,5 @@
 pub mod causal_history;
+pub mod cost_profile;
 pub mod deterministic;
 pub mod phases;
 pub mod provenance;

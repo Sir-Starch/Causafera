@@ -161,6 +161,8 @@ impl HydrologyRuntimeSystem {
     }
 
     fn execute(&mut self) -> Result<(), RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("hydrology.execute");
+
         let mut state = self.state.lock().map_err(|_| RuntimeError::StatePoisoned)?;
         if state.failure.is_some() || !state.hydrology.enabled {
             self.next_time = self.next_time.tick();
@@ -225,6 +227,8 @@ impl HydrologyRuntimeSystem {
         proposal: &HydrologyEvolutionProposal,
         representations: &[(HydrologyRepresentationChange, HydrologyEventPlan)],
     ) -> Result<(), RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("hydrology.commit");
+
         let origins: Vec<TraceId> = state
             .hydrology
             .forcing
@@ -378,6 +382,8 @@ fn hydrology_tick_evidence(
     conservation_trace: TraceId,
     forcing: &[HydrologyForcingRecord],
 ) -> Result<Vec<DomainEvidenceRecord>, RuntimeError> {
+    let _cost = causafera_core::cost_profile::span("hydrology.evidence");
+
     let mut records = Vec::new();
     for (scheduled_tick, forcing_id) in proposal.applied_forcing() {
         let source = forcing

@@ -183,6 +183,8 @@ impl RuntimeState {
     /// than returned: the tick is already durable history, and a missed
     /// checkpoint only lengthens the next replay.
     pub(crate) fn checkpoint_if_due(&mut self) {
+        let _cost = causafera_core::cost_profile::span("checkpoint.if_due");
+
         if !self.history.checkpoint_due() {
             return;
         }
@@ -237,6 +239,8 @@ impl Runtime {
     ///
     /// Saving twice with no tick between publishes nothing new the second time.
     pub fn save_bundle(&mut self) -> Result<BundleSave, RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("bundle.save");
+
         let mut state = self.lock_state()?;
         if let Some(error) = state.failure.clone() {
             return Err(error);
@@ -283,6 +287,8 @@ impl Runtime {
         root: &Path,
         cadence: CheckpointCadence,
     ) -> Result<(Self, BundleRecovery), RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("bundle.open");
+
         let registry = runtime_history_decoder_registry()?;
         let store = HistoryStore::open_with_registry(root, registry)?;
         if let Some(reference) = store.migration_proof_reference()? {

@@ -1497,7 +1497,7 @@ threshold chosen before any series exists measures nothing.
 threshold
 
 ## TODO-PERF-004: Wet Hydrology Tick and Bundle Reopen Throughput
-**Status:** Pending
+**Status:** In Progress
 **Phase:** Detailed Development — Performance / Persistence
 **Priority:** High
 **Dependencies:** causal-history-storage plan; TODO-HYDRO-002 structural closure
@@ -1510,6 +1510,8 @@ threshold
 **Observer Implications:** A reopened world remains inspectable at historical frontiers
 **Explanation Implications:** Historical evidence and insufficiency boundaries remain unchanged
 **Out of Scope:** A speculative numeric speed target; an unattended multi-hour benchmark
+
+**Execution note (2026-11-15):** The [performance redesign plan](../../plans/deterministic-simulation-performance-redesign.md) is active at P0. The [P0a evidence](../performance/evidence/performance-redesign/README.md) establishes a bounded headless harness and initial diagnostic pair, not profiling closure or a throughput improvement. P1 must explicitly settle the proposed replacement contracts and re-scope the legacy-record criterion above before V10 implementation.
 
 ## TODO-PERSIST-001: Snapshot Format
 **Status:** Completed

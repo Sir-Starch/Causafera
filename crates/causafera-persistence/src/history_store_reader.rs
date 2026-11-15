@@ -634,6 +634,8 @@ impl HistoryReader for HistoryStoreReader {
     }
 
     fn event(&self, trace_id: TraceId) -> Result<Option<OwnedCausalRecord>, HistoryError> {
+        let _cost = causafera_core::cost_profile::span("reader.event");
+
         if let Some(record) = self.overlay_event(trace_id) {
             return Ok(Some(record));
         }
@@ -846,6 +848,8 @@ impl HistoryReader for HistoryStoreReader {
         canonical_key: &[u8],
         query: HistoryQuery,
     ) -> Result<HistoryPage<DomainEvidenceRecord>, HistoryError> {
+        let _cost = causafera_core::cost_profile::span("reader.evidence");
+
         let mut values = Vec::new();
         let mut has_more = false;
         self.with_connection(|connection, source| {
@@ -1283,6 +1287,8 @@ pub(crate) fn validate_catalog_indexes(
     namespace: [u8; 32],
     generation: u64,
 ) -> Result<(), PersistenceError> {
+    let _cost = causafera_core::cost_profile::span("reader.validate_catalog_indexes");
+
     let mut statement = connection
         .prepare(
             "SELECT f.generation,f.frame_ordinal,f.segment_sequence,f.start_offset,
@@ -1443,6 +1449,8 @@ fn indexed_frame(
     source: &ReaderSource,
     frame_ordinal: u64,
 ) -> Result<Option<Arc<DecodedHistoryFrame>>, PersistenceError> {
+    let _cost = causafera_core::cost_profile::span("reader.indexed_frame");
+
     let cached = source
         .frame_cache
         .lock()
