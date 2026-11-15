@@ -1591,8 +1591,9 @@ a future proposal, not a claimed completion of hydrology depth.
 - The operator was asked before the remaining long P0 matrix: wet9/dry9/vertical1 at 1/3/12 ticks,
   three repetitions, plus wet9 timer-disabled controls (36 supervised children, <=45 seconds each,
   <=27 minutes of child budgets plus setup; owned bundles retained under `target/`). This question
-  follows the supplied AGENTS.md requirement to ask before long/heavy operations. No authorization
-  has yet been received for that campaign, and it has not started. P0b attribution and semantic
+  follows the supplied AGENTS.md requirement to ask before long/heavy operations. The maintainer subsequently selected “Run the full bounded matrix”; the complete bounded
+  campaign is authorized. The 1,000/10,000-tick and million-cell campaigns remain gated by
+  their later prerequisites and operator limits. P0b attribution and semantic
   oracles also remain unfinished; approval of the matrix does not itself complete P0.
 - Full workspace/frontend/xtask suites were not run for this measurement-only checkpoint; final
   platform acceptance and production-default changes remain P11 work.
