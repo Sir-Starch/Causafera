@@ -9,7 +9,9 @@ additional exact legacy-equivalence checks, including the timed-out probe.
 [P0b2a](p0b2a-substage-oracles/README.md) pins explicit numerical values for all nine hydrology
 substages and records the legacy coarse-forcing rejection as TODO-HYDRO-005.
 [P0b2b](p0b2b-continuation-oracles/README.md) adds twelve-tick wet/populated typed continuation
-goldens and real save/open/future equivalence. **P0 is not complete** and these samples do not satisfy
+goldens and real save/open/future equivalence.
+[P0b3](p0b3-allocator-controls/README.md) adds a true System-allocator control and nine short,
+exact probes with explicit unavailable metrics. **P0 is not complete** and these samples do not satisfy
 its statistical, attribution or semantic-oracle exit gate. No V10 contract/default is implemented.
 
 ## Reproduction
@@ -70,8 +72,8 @@ Inclusive and exclusive times are separate in every stage report. Do not sum inc
 parent timings. The `legacy.hydrology.*` timers include receipt/event work still entangled with
 arithmetic; they are **not** an arithmetic-only solver profile. `hydrology.commit` still has
 0.801 s exclusive/unclassified time in tick 3 (>10% of that tick), so profiling closure is not
-claimed. Fine DAG/clone/hash/SQL-query attribution, complete numeric substages and populated
-continuation oracles remain P0 work. Counts named `store.record_index_rows` cover the five record
+claimed. Those were P0a observations: later DAG attribution and numerical/continuation oracles are linked
+above. Missing clone/hash/SQL coverage and profiling closure remain P0 work. Counts named `store.record_index_rows` cover the five record
 index tables only; catalog generations/frames/segments and SELECT statements are not included.
 `history.frame_hash_bytes` covers frame integrity hashes, not every hash in the engine.
 

@@ -1,5 +1,5 @@
 {
-  "README.md": "1e99354728bfbd7b369893bb1f1933b1b7a9848b4d3ec89e988af29ccfdff6ee",
+  "README.md": "ec91aafda47c6180ee76170cc19f4552fe57ed5d2e95847bba558f703311572f",
   "p0-matrix-20261115/README.md": "9849c7311706f66816a0dd629b46448132e1e0f38dd9599f60465757a6d169f7",
   "p0-matrix-20261115/matrix.ndjson": "f7eed735abeb74b84cea6f9798257fd26410524112e36cfb170f576925efde29",
   "p0-matrix-20261115/raw-SHA256SUMS.json": "4898792f30ecad828234bdcc15b7e71463182da2838e49e82fce4087ac0cbc05",
@@ -47,5 +47,17 @@
   "p0b2b-continuation-oracles/summary.json": "dae8084911c7660441c87ba1f40204765dd03859e81dace83c173aca077b1aba",
   "p0b2b-continuation-oracles/wet1-missing-fixtures.log.gz": "47300dd5cd294ef50a2f3d408b66fcb4314feadebd82cbd19dffcd09b307add7",
   "p0b2b-continuation-oracles/wet1.log.gz": "b6cf69aa91e801d68e99cc4d3b79d86d182110504e80394d40c3314b750d4925",
+  "p0b3-allocator-controls/README.md": "20bbd70da4168d585d9d78b90a9f07c603c32b4d039e3a65fd8bd110f2854a11",
+  "p0b3-allocator-controls/binaries.json": "d6056164e7b6ee3df292cb3af05aa7c95c1da5f89c2cfa5409a5884ca1c1f573",
+  "p0b3-allocator-controls/build.log.gz": "a67a2723d7902eb85f286bf0cb053b3a01428414527635fd0bf3e35ecab58391",
+  "p0b3-allocator-controls/clippy.log.gz": "e909bbab818bc1787dceab4aa073c83fbc9835953f8afcedc0c5c02b394bbfb4",
+  "p0b3-allocator-controls/entry-points.log.gz": "4dc4ed3f2f213d5b720e496fe23afe7a1dba75acacaeda07aed6de3fe3975a93",
+  "p0b3-allocator-controls/harness.log.gz": "05f3737b2cd400403a73f2cf338382089607559833046234dcef8993af33a213",
+  "p0b3-allocator-controls/pre-checkpoint.log.gz": "c2d0e908eec81e06eae722807c8a7a4651ea3de484e3cb6360aef4b5b7c9cd7c",
+  "p0b3-allocator-controls/raw-SHA256SUMS.json": "216b9913099d6d6ed425d9dd8e528274c76c8cbc8b2e884d379072fa3d8b96b0",
+  "p0b3-allocator-controls/raw-reports.tar.gz": "b98d16be837ab298af1aac092d5c58eee7d70a99144bde526e45ccffea6369de",
+  "p0b3-allocator-controls/source-native.rs.gz": "2ad8d6d8fbd933abe642a244171a3032aa44353853803619026f3a699b6b9c45",
+  "p0b3-allocator-controls/summary.json": "849a137c4b340e95a5262d7614c050619002e2957f357f67d47feb61f8594363",
+  "p0b3-allocator-controls/verify_overhead.py": "1f8894cc9fda20c328b2e6c35e8a267f745e02b73acf4e6a4ef9e6cdbd2e7041",
   "release_binary_sha256": "a76eb6a6a36aba30633e13948a738fdb7e0256bba9f090fa7381be1b3e1a5ad5"
 }

@@ -62,6 +62,7 @@ impl Options {
 
 fn workload(case: &str) -> Result<RuntimeConfig> {
     let mut config = match case {
+        "wet1" => hydrology_benchmark_config(0, ActiveChunkShape::Line, true, true),
         "wet9" => hydrology_benchmark_config(1, ActiveChunkShape::Area, true, true),
         "vertical1" => hydrology_benchmark_config(0, ActiveChunkShape::Line, false, true),
         "dry9" => hydrology_benchmark_config(1, ActiveChunkShape::Area, true, false),
@@ -85,7 +86,7 @@ fn workload(case: &str) -> Result<RuntimeConfig> {
 pub fn run(args: Vec<String>) -> Result<()> {
     if args.is_empty() || args[0] == "--help" {
         println!(
-            "simulation_cost baseline --case wet9|dry9|vertical1|disabled --ticks 1|3|12 --repetitions 1..20 --budget-seconds 1..45 [--profile true|false] [--output NEW_DIRECTORY]"
+            "simulation_cost[_native] baseline --case wet1|wet9|dry9|vertical1|disabled --ticks 1|3|12 --repetitions 1..20 --budget-seconds 1..45 [--profile true|false] [--output NEW_DIRECTORY]"
         );
         return Ok(());
     }
@@ -117,7 +118,7 @@ fn baseline(options: &Options) -> Result<()> {
     // Never append samples to an existing campaign or overwrite somebody's report.
     fs::create_dir(&options.output)?;
     let metadata = json!({
-        "event": "metadata", "report_schema": 1, "command": std::env::args().collect::<Vec<_>>(), "source_sha": output("git", &["rev-parse", "HEAD"]),
+        "event": "metadata", "report_schema": 2, "command": std::env::args().collect::<Vec<_>>(), "source_sha": output("git", &["rev-parse", "HEAD"]),
         "status": output("git", &["status", "--short"]),
         "rustc": output("rustc", &["--version", "--verbose"]),
         "lockfile_blake3": blake3::hash(&fs::read("Cargo.lock")?).to_hex().to_string(),
@@ -126,7 +127,7 @@ fn baseline(options: &Options) -> Result<()> {
         "affinity": fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|line| line.starts_with("Cpus_allowed_list:")).map(str::to_owned)),
         "profile": if cfg!(debug_assertions) {"debug"} else {"release"},
         "rustflags": std::env::var("RUSTFLAGS").ok(),
-        "allocator": "System + atomic logical-byte counters (also present in --profile false controls)",
+        "allocator": allocator::description(),
         "timers": "calling thread only; process CPU includes all threads; CPU frequency/cache state uncontrolled",
         "case": options.case, "ticks": options.ticks, "budget_seconds": options.budget,
         "instrumented": options.profile,
@@ -274,12 +275,14 @@ fn measured<T>(label: &str, profile: bool, action: impl FnOnce() -> Result<T>) -
     let elapsed_ns = started.elapsed().as_nanos();
     let cpu_after = cpu_ticks();
     let after = allocator::sample();
+    let allocation_delta = after.zip(before);
     let counters = capture.map(Capture::finish).transpose()?;
     emit(
         json!({"event":"stage", "stage":label, "status":if result.is_ok(){"success"}else{"error"},
         "elapsed_ns":elapsed_ns, "process_cpu_ticks":cpu_after.zip(cpu_before).map(|(a,b)|a.saturating_sub(b)),
-        "allocations": after[0]-before[0], "allocated_bytes":after[1]-before[1],
-        "live_heap_bytes":after[2], "process_peak_heap_bytes":after[3], "memory":memory(), "costs":counters,
+        "allocations": allocation_delta.map(|(after,before)|after[0]-before[0]),
+        "allocated_bytes":allocation_delta.map(|(after,before)|after[1]-before[1]),
+        "live_heap_bytes":after.map(|sample|sample[2]), "process_peak_heap_bytes":after.map(|sample|sample[3]), "memory":memory(), "costs":counters,
         "error":result.as_ref().err().map(ToString::to_string)}),
     )?;
     result
@@ -289,7 +292,8 @@ fn worker(options: &Options) -> Result<()> {
     let config = workload(&options.case)?;
     emit(
         json!({"event":"worker", "recipe_blake3":hex(&runtime_recipe_fingerprint(&config)),
-        "cpu_ticks_per_second":output("getconf", &["CLK_TCK"]), "case":options.case}),
+        "cpu_ticks_per_second":output("getconf", &["CLK_TCK"]), "case":options.case,
+        "allocator":allocator::description()}),
     )?;
     let mut runtime = measured("bootstrap", options.profile, || {
         Ok(Runtime::create_bundle(
@@ -413,6 +417,10 @@ mod tests {
     }
     #[test]
     fn wet_recipe_is_exact_and_dry_control_is_really_dry() {
+        assert_eq!(
+            workload("wet1").unwrap(),
+            hydrology_benchmark_config(0, ActiveChunkShape::Line, true, true)
+        );
         assert_eq!(
             workload("wet9").unwrap(),
             hydrology_benchmark_config(1, ActiveChunkShape::Area, true, true)

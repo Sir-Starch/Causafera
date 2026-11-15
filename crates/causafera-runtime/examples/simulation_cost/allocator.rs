@@ -51,11 +51,15 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 
-pub fn sample() -> [u64; 4] {
-    [
+pub fn description() -> &'static str {
+    "System + atomic logical-byte counters (also present in --profile false controls)"
+}
+
+pub fn sample() -> Option<[u64; 4]> {
+    Some([
         CALLS.load(Relaxed),
         BYTES.load(Relaxed),
         LIVE.load(Relaxed),
         PEAK.load(Relaxed),
-    ]
+    ])
 }

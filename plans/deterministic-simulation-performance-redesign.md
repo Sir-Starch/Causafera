@@ -1519,6 +1519,15 @@ a future proposal, not a claimed completion of hydrology depth.
   Counted allocator controls retain the allocator wrapper and therefore measure timer overhead,
   not the allocator wrapper's overhead. Missing measurements remain explicit P0 work.
 
+- **2026-11-15 D15:** Capture substage and persisted-continuation oracles downstream of the unchanged
+  legacy implementation. Preserve its newly exposed heterogeneous coarse-forcing rejection as a
+  negative oracle/TODO-HYDRO-005, not accepted V10 semantics; P1 must resolve that distinction.
+  Bounded oracle envelopes require matching history and do not settle P1's exhaustive inventory.
+- **2026-11-15 D16:** Add a true System-allocator control alongside counted controls. Diagnostic
+  report schema 2 explicitly permits unavailable allocation metrics as null and records allocator
+  identity; no authoritative schema changes. Three short interleaved samples per mode establish
+  reproducible measurements, not a statistically justified overhead percentage or P0 closure.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1801,3 +1810,18 @@ use the real registered decoder for any claim of integrity, schema validity or r
   modes with three short interleaved repetitions, each child capped at six seconds (54 seconds
   total child budget). This small diagnostic probe is not a repeat of the approved 36-run matrix
   or a statistical closure claim; it resolves the previously unmeasured allocator-wrapper control.
+
+- P0b3: native System control added; shared runner accepts exact canonical wet1 and emits schema-2
+  diagnostics with unavailable allocation metrics null. Initial missing-target failure exited 101.
+  Eight shared harness test executions, focused runtime all-target/all-feature Clippy, two release
+  builds and entry-point audit (32 entries / 22 tests) passed. No production runtime code changed.
+- Nine interleaved wet1/one-tick children (three repetitions each native/off, counted/off, counted/on)
+  completed under six-second caps, all with exact numerical/anchor/digest and save/open equality;
+  all match P0b2b's independent tick-one projection. Source fingerprint was identical across all
+  nine, with no concurrent builds/tests/edits. Native counters were null, counted counters present;
+  active exclusive timings reconcile exactly. Median tick seconds 0.671063 / 0.654575 / 0.659242;
+  these noisy short samples do not justify an overhead percentage. Disabled hooks remain present
+  in both binaries, and the one-chunk sample does not replace the nine-chunk matrix.
+  [Raw evidence, verifier, source/binary identities and file inventory](../docs/performance/evidence/performance-redesign/p0b3-allocator-controls/README.md).
+  All 73 archived report-file hashes and the independent-golden verifier passed. Missing
+  clone/copy/all-hash/all-SQL measurement coverage and profiling closure still gate P1.

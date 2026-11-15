@@ -1,0 +1,158 @@
+{
+  "complete": 9,
+  "timeouts": 0,
+  "source_blake3": "9d1a5b9130dd27cc9661aa8fab2fb850ee8702b10cecd436f4ea780772fa0241",
+  "recipe_blake3": "0463439c2dd8cfe6bc7983a07b14e5047b356fe3cf61566b0ed35c837ddf3721",
+  "stages": {
+    "native": {
+      "bootstrap": {
+        "samples_ns": [
+          67493529,
+          72417245,
+          72557584
+        ],
+        "median_ns": 72417245
+      },
+      "tick": {
+        "samples_ns": [
+          671062580,
+          689112865,
+          628126566
+        ],
+        "median_ns": 671062580
+      },
+      "save": {
+        "samples_ns": [
+          181310352,
+          182280095,
+          170706989
+        ],
+        "median_ns": 181310352
+      },
+      "shutdown": {
+        "samples_ns": [
+          4277093,
+          4591335,
+          3779112
+        ],
+        "median_ns": 4277093
+      },
+      "open": {
+        "samples_ns": [
+          686822569,
+          694767293,
+          667758379
+        ],
+        "median_ns": 686822569
+      },
+      "production_stage_sum": {
+        "samples_ns": [
+          1610966123,
+          1643168833,
+          1542928630
+        ],
+        "median_ns": 1610966123
+      }
+    },
+    "counted-off": {
+      "bootstrap": {
+        "samples_ns": [
+          74458761,
+          76904188,
+          66654087
+        ],
+        "median_ns": 74458761
+      },
+      "tick": {
+        "samples_ns": [
+          654574899,
+          681321922,
+          651579839
+        ],
+        "median_ns": 654574899
+      },
+      "save": {
+        "samples_ns": [
+          177937801,
+          183860530,
+          169094214
+        ],
+        "median_ns": 177937801
+      },
+      "shutdown": {
+        "samples_ns": [
+          4567594,
+          3731142,
+          3717972
+        ],
+        "median_ns": 3731142
+      },
+      "open": {
+        "samples_ns": [
+          711085073,
+          706132338,
+          673413747
+        ],
+        "median_ns": 706132338
+      },
+      "production_stage_sum": {
+        "samples_ns": [
+          1622624128,
+          1651950120,
+          1564459859
+        ],
+        "median_ns": 1622624128
+      }
+    },
+    "counted-on": {
+      "bootstrap": {
+        "samples_ns": [
+          75986466,
+          72163364,
+          70347488
+        ],
+        "median_ns": 72163364
+      },
+      "tick": {
+        "samples_ns": [
+          684873902,
+          659242233,
+          648621640
+        ],
+        "median_ns": 659242233
+      },
+      "save": {
+        "samples_ns": [
+          188624534,
+          195376596,
+          169416075
+        ],
+        "median_ns": 188624534
+      },
+      "shutdown": {
+        "samples_ns": [
+          4036752,
+          3861322,
+          3636962
+        ],
+        "median_ns": 3861322
+      },
+      "open": {
+        "samples_ns": [
+          710923293,
+          691844894,
+          696590789
+        ],
+        "median_ns": 696590789
+      },
+      "production_stage_sum": {
+        "samples_ns": [
+          1664444947,
+          1622488409,
+          1588612954
+        ],
+        "median_ns": 1622488409
+      }
+    }
+  }
+}
