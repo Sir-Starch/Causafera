@@ -1788,3 +1788,16 @@ use the real registered decoder for any claim of integrity, schema validity or r
   Remaining P0 gates are missing measurement coverage, instrumentation overhead and attribution
   closure; P1–P11 remain unstarted. Full workspace/frontend checks and prior audit environment
   failures are not claimed resolved.
+
+- P0b2b checkpoint: `5c987ae17f71f41584a3ce1a1b9578eb5380db24`
+  (`test: checkpoint P0b2b wet and populated continuation goldens`). Status and staged/unstaged
+  diffs inspected; 48 explicit paths staged; evidence/fixture hashes, new README links, staged
+  whitespace and a direct wet twelve-tick test rerun passed before committing. Tree clean after.
+- Next green wave P0b3 owns `crates/causafera-runtime/examples/simulation_cost_native.rs`, shared
+  `examples/simulation_cost/{allocator,runner}.rs`, direct harness tests, this plan and canonical
+  performance evidence README/checksums. Add a true System-allocator control with unavailable
+  allocation metrics explicitly null; keep the counted binary for allocation measurements.
+  Compare the same small wet1 workload in native/timer-off, counted/timer-off and counted/timer-on
+  modes with three short interleaved repetitions, each child capped at six seconds (54 seconds
+  total child budget). This small diagnostic probe is not a repeat of the approved 36-run matrix
+  or a statistical closure claim; it resolves the previously unmeasured allocator-wrapper control.
