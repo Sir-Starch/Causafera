@@ -1825,3 +1825,16 @@ use the real registered decoder for any claim of integrity, schema validity or r
   [Raw evidence, verifier, source/binary identities and file inventory](../docs/performance/evidence/performance-redesign/p0b3-allocator-controls/README.md).
   All 73 archived report-file hashes and the independent-golden verifier passed. Missing
   clone/copy/all-hash/all-SQL measurement coverage and profiling closure still gate P1.
+
+- P0b3 checkpoint: `27fe2c14053abffccd7bf0e0b31782610091cddb`
+  (`perf: checkpoint P0b3 native allocator and timer controls`). Status and staged/unstaged diffs
+  inspected; 18 explicit paths staged; shared harness tests rerun (eight passing executions),
+  staged whitespace, all evidence hashes, new README links and the independent-golden report
+  verifier passed before committing. Working tree clean after checkpoint.
+- Current exit-gate assessment: numeric substage goldens, twelve-tick wet/populated persisted
+  continuation oracles, real save/open/future equivalence and native allocator controls now exist.
+  P0 remains open for missing clone/copy/all-hash/all-SQL attribution, overhead representativeness
+  and closure of any >10% unexplained stage. Existing audit-source-suite environment failures
+  remain recorded, with no bypass or claimed repair; full workspace/frontend checks remain unrun.
+  No P1 contract, continuation inventory or V10 implementation has started, and no whole-plan
+  completion or statistical performance claim is made.
