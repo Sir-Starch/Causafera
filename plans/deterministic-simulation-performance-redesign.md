@@ -1553,8 +1553,10 @@ a future proposal, not a claimed completion of hydrology depth.
   `crates/causafera-runtime/tests/{benchmark_workloads,cost_profile_equivalence}.rs`,
   `crates/causafera-persistence/tests/history_store.rs`, `docs/development/todo-backlog.md`,
   `apps/observer/src-tauri/examples/hydrology_bench.rs`, and canonical P0 evidence/report files.
-- P0a focused validation is green; implementation checkpoint is being created with the explicit
-  allowlist above. Its hash will be recorded immediately after creation, before another wave.
+- P0a checkpoint: `58e4378` (`perf: checkpoint P0a profiling harness and wet-world evidence`).
+  Staged/unstaged diffs and status inspected; 44 explicit files staged; staged whitespace check
+  passed. Immediately before committing, core diagnostic tests (2) and runtime workload/harness
+  tests (5) were rerun and passed. No implementation wave has begun after this checkpoint.
 - Actual final checks (all offline Rust commands):
   - `cargo fmt --all -- --check`: pass.
   - `cargo clippy --offline -p causafera-core -p causafera-domains -p causafera-persistence -p causafera-runtime --all-targets --all-features -- -D warnings`: pass.
@@ -1586,6 +1588,12 @@ a future proposal, not a claimed completion of hydrology depth.
   campaign; `hydrology.commit` retains >10% unclassified tick time in the measured third tick.
   Pure numeric/substage and populated full-continuation goldens, clone/all-hash/all-SQL attribution
   and allocator-wrapper overhead remain unproved. P1–P11 are not authorized to bypass this gate.
+- The operator was asked before the remaining long P0 matrix: wet9/dry9/vertical1 at 1/3/12 ticks,
+  three repetitions, plus wet9 timer-disabled controls (36 supervised children, <=45 seconds each,
+  <=27 minutes of child budgets plus setup; owned bundles retained under `target/`). This question
+  follows the supplied AGENTS.md requirement to ask before long/heavy operations. No authorization
+  has yet been received for that campaign, and it has not started. P0b attribution and semantic
+  oracles also remain unfinished; approval of the matrix does not itself complete P0.
 - Full workspace/frontend/xtask suites were not run for this measurement-only checkpoint; final
   platform acceptance and production-default changes remain P11 work.
 
