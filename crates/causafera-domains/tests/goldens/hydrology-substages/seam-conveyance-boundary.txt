@@ -1,0 +1,47 @@
+legacy-hydrology-numeric-v1
+stage 1 cells 2048 edges 1 sources 0 0 et 0 exports 0 pending []
+cell 1 0 0 0 31 2000000 100 800000 0
+cell 1 1 0 0 0 900000 200 300000 0
+cell 1 1 0 0 1 500000 0 100000 0
+edge 1 0 0 0 31 -> 1 1 0 0 0 40 30
+stage 2 cells 2048 edges 1 sources 0 0 et 0 exports 0 pending []
+cell 1 0 0 0 31 1999987 113 800000 0
+cell 1 1 0 0 0 899987 213 300000 0
+cell 1 1 0 0 1 499987 13 100000 0
+edge 1 0 0 0 31 -> 1 1 0 0 0 40 30
+stage 3 cells 2048 edges 1 sources 0 0 et 0 exports 0 pending []
+cell 1 0 0 0 31 1999987 85 800028 0
+cell 1 1 0 0 0 899987 160 300053 0
+cell 1 1 0 0 1 499987 10 100003 0
+edge 1 0 0 0 31 -> 1 1 0 0 0 40 30
+stage 4 cells 2048 edges 1 sources 0 0 et 0 exports 0 pending []
+cell 1 0 0 0 31 1999987 85 800028 0
+cell 1 1 0 0 0 899987 160 300053 0
+cell 1 1 0 0 1 499987 10 100003 0
+edge 1 0 0 0 31 -> 1 1 0 0 0 40 30
+stage 5 cells 2048 edges 1 sources 0 0 et 0 exports 100000 pending [100000]
+cell 1 0 0 0 31 1999957 85 800028 0
+cell 1 1 0 0 0 799987 160 300053 0
+cell 1 1 0 0 1 499987 10 100003 0
+edge 1 0 0 0 31 -> 1 1 0 0 0 70 0
+stage 6 cells 2048 edges 1 sources 0 0 et 0 exports 200100 pending [100000, 100100]
+cell 1 0 0 0 31 1999957 85 740028 0
+cell 1 1 0 0 0 799987 160 239953 0
+cell 1 1 0 0 1 499987 10 120003 0
+edge 1 0 0 0 31 -> 1 1 0 0 0 70 0
+stage 7 cells 2048 edges 1 sources 0 0 et 0 exports 200100 pending [100000, 100100]
+cell 1 0 0 0 31 1999957 85 740028 0
+cell 1 1 0 0 0 800004 160 239953 0
+cell 1 1 0 0 1 499987 10 120003 0
+edge 1 0 0 0 31 -> 1 1 0 0 0 53 0
+stage 8 cells 2048 edges 1 sources 0 0 et 0 exports 200100 pending []
+cell 1 0 0 0 31 1999957 85 740028 0
+cell 1 1 0 0 0 800004 160 239953 0
+cell 1 1 0 0 1 499987 10 120003 0
+edge 1 0 0 0 31 -> 1 1 0 0 0 53 0
+stage 9 cells 2048 edges 1 sources 0 0 et 0 exports 200100 pending []
+cell 1 0 0 0 31 1999957 85 740028 0
+cell 1 1 0 0 0 800004 160 239953 0
+cell 1 1 0 0 1 499987 10 120003 0
+edge 1 0 0 0 31 -> 1 1 0 0 0 53 0
+inert-coarse-groups 0

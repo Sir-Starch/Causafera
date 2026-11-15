@@ -1,0 +1,97 @@
+legacy-hydrology-numeric-v1
+stage 1 cells 1024 edges 0 sources 14 10 et 0 exports 0 pending []
+cell 1 0 0 0 66 28 8 4 0
+cell 1 0 0 0 67 26 8 4 0
+cell 1 0 0 0 98 26 8 4 0
+cell 1 0 0 0 99 24 8 4 0
+stage 2 cells 1024 edges 0 sources 14 10 et 0 exports 0 pending []
+cell 1 0 0 0 66 21 15 4 0
+cell 1 0 0 0 67 19 15 4 0
+cell 1 0 0 0 98 19 15 4 0
+cell 1 0 0 0 99 17 15 4 0
+stage 3 cells 1024 edges 0 sources 14 10 et 0 exports 0 pending []
+cell 1 0 0 0 66 21 12 7 0
+cell 1 0 0 0 67 19 12 7 0
+cell 1 0 0 0 98 19 12 7 0
+cell 1 0 0 0 99 17 12 7 0
+stage 4 cells 1024 edges 0 sources 14 10 et 18 exports 0 pending []
+cell 1 0 0 0 66 15 12 7 0
+cell 1 0 0 0 67 15 12 7 0
+cell 1 0 0 0 98 15 12 7 0
+cell 1 0 0 0 99 13 12 7 0
+stage 5 cells 1024 edges 0 sources 14 10 et 18 exports 0 pending []
+cell 1 0 0 0 66 15 12 7 0
+cell 1 0 0 0 67 15 12 7 0
+cell 1 0 0 0 98 15 12 7 0
+cell 1 0 0 0 99 13 12 7 0
+stage 6 cells 1024 edges 0 sources 14 10 et 18 exports 0 pending []
+cell 1 0 0 0 66 15 12 7 0
+cell 1 0 0 0 67 15 12 7 0
+cell 1 0 0 0 98 15 12 7 0
+cell 1 0 0 0 99 13 12 7 0
+stage 7 cells 1024 edges 0 sources 14 10 et 18 exports 0 pending []
+cell 1 0 0 0 66 15 12 7 0
+cell 1 0 0 0 67 15 12 7 0
+cell 1 0 0 0 98 15 12 7 0
+cell 1 0 0 0 99 13 12 7 0
+stage 8 cells 1024 edges 0 sources 14 10 et 18 exports 0 pending []
+cell 1 0 0 0 66 15 12 7 0
+cell 1 0 0 0 67 15 12 7 0
+cell 1 0 0 0 98 15 12 7 0
+cell 1 0 0 0 99 13 12 7 0
+stage 9 cells 1024 edges 0 sources 14 10 et 18 exports 0 pending []
+cell 1 0 0 0 66 15 12 7 0
+cell 1 0 0 0 67 15 12 7 0
+cell 1 0 0 0 98 15 12 7 0
+cell 1 0 0 0 99 13 12 7 0
+coarse 1 1 Some((1, 1)) 7 3920 7
+member 1 0 0 0 66 2 980 2
+member 1 0 0 0 67 2 980 2
+member 1 0 0 0 98 2 980 2
+member 1 0 0 0 99 1 980 1
+coarse 1 2 Some((1, 1)) 5 3913 5
+member 1 0 0 0 66 2 978 2
+member 1 0 0 0 67 1 978 1
+member 1 0 0 0 98 1 978 1
+member 1 0 0 0 99 1 979 1
+coarse 1 1 Some((1, 2)) 7 3908 7
+member 1 0 0 0 66 2 976 2
+member 1 0 0 0 67 2 977 2
+member 1 0 0 0 98 2 977 2
+member 1 0 0 0 99 1 978 1
+coarse 1 2 Some((1, 2)) 5 3901 5
+member 1 0 0 0 66 2 974 2
+member 1 0 0 0 67 1 975 1
+member 1 0 0 0 98 1 975 1
+member 1 0 0 0 99 1 977 1
+coarse 2 3 None 28 28 28
+member 1 0 0 0 66 7 7 7
+member 1 0 0 0 67 7 7 7
+member 1 0 0 0 98 7 7 7
+member 1 0 0 0 99 7 7 7
+coarse 3 4 None 15 12 12
+member 1 0 0 0 66 3 3 3
+member 1 0 0 0 67 3 3 3
+member 1 0 0 0 98 3 3 3
+member 1 0 0 0 99 3 3 3
+coarse 4 5 Some((1, 1)) 9 76 9
+member 1 0 0 0 66 3 21 3
+member 1 0 0 0 67 2 19 2
+member 1 0 0 0 98 2 19 2
+member 1 0 0 0 99 2 17 2
+coarse 4 6 Some((1, 1)) 0 48 0
+member 1 0 0 0 66 0 12 0
+member 1 0 0 0 67 0 12 0
+member 1 0 0 0 98 0 12 0
+member 1 0 0 0 99 0 12 0
+coarse 4 5 Some((1, 2)) 9 67 9
+member 1 0 0 0 66 3 18 3
+member 1 0 0 0 67 2 17 2
+member 1 0 0 0 98 2 17 2
+member 1 0 0 0 99 2 15 2
+coarse 4 6 Some((1, 2)) 0 48 0
+member 1 0 0 0 66 0 12 0
+member 1 0 0 0 67 0 12 0
+member 1 0 0 0 98 0 12 0
+member 1 0 0 0 99 0 12 0
+inert-coarse-groups 646

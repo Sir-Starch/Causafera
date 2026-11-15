@@ -15,6 +15,7 @@
 
 mod evolution;
 mod parameters;
+mod projection;
 mod proposal;
 mod receipts;
 mod records;
@@ -22,6 +23,9 @@ mod resolution;
 
 pub use evolution::{HydrologyEvolutionModel, allocate_largest_remainder, groundwater_head_mm};
 pub use parameters::{HYDROLOGY_AGGREGATION_ARITY, HydrologyEvolutionLimits, process, substage};
+pub use projection::{
+    HydrologyCellProjection, HydrologyEdgeProjection, HydrologySubstageProjection,
+};
 pub use proposal::{
     HydrologyCoarseMember, HydrologyCoarseProcess, HydrologyEventEffect, HydrologyEventKind,
     HydrologyEventPlan, HydrologyEvolutionProposal, HydrologyEvolutionRequest, HydrologyProperty,

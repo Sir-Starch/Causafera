@@ -13,8 +13,9 @@ use causafera_types::{
 };
 
 use super::{
-    HydrologyBlockKey, HydrologyCoarseMember, HydrologyCoarseProcess, HydrologyConstitutiveKey,
-    HydrologyResolutionPlan, allocate_capped, clamp_to_allocatable,
+    HydrologyBlockKey, HydrologyCellProjection, HydrologyCoarseMember, HydrologyCoarseProcess,
+    HydrologyConstitutiveKey, HydrologyEdgeProjection, HydrologyResolutionPlan,
+    HydrologySubstageProjection, allocate_capped, clamp_to_allocatable,
 };
 use super::{
     HydrologyBucket, HydrologyCellChange, HydrologyConservationParts, HydrologyConservationReceipt,
@@ -155,8 +156,8 @@ struct Batch {
     boundary_exports: WaterAccumulator,
     /// Exports accepted in substages 5 and 6, waiting for substage 8 to
     /// materialize their sink receipts. Substage 8 computes no new demand — the
-    /// water has already left — so holding them here keeps the ledger's `sinks`
-    /// term and its evidence in the substage the plan puts them in.
+    /// water has already left and entered the sink accumulator. Only the receipt
+    /// materialization waits for substage 8.
     pending_exports: Vec<PendingExport>,
 }
 
@@ -234,6 +235,27 @@ impl HydrologyEvolutionModel {
         state: &HydrologyFieldSet,
         request: HydrologyEvolutionRequest<'_>,
     ) -> Result<HydrologyEvolutionProposal, HydrologyError> {
+        Self::propose_inner(state, request, None)
+    }
+
+    /// Observe completed numerical substages of the same legacy proposal implementation.
+    ///
+    /// The callback receives owned, non-authoritative copies and cannot modify working state.
+    /// Extraction allocates only through this diagnostic entry point; do not use it for timings.
+    /// Failed proposals may have emitted a prefix, which is not a committed tick.
+    pub fn propose_observed(
+        state: &HydrologyFieldSet,
+        request: HydrologyEvolutionRequest<'_>,
+        mut observer: impl FnMut(HydrologySubstageProjection),
+    ) -> Result<HydrologyEvolutionProposal, HydrologyError> {
+        Self::propose_inner(state, request, Some(&mut observer))
+    }
+
+    fn propose_inner(
+        state: &HydrologyFieldSet,
+        request: HydrologyEvolutionRequest<'_>,
+        mut observer: Option<&mut dyn FnMut(HydrologySubstageProjection)>,
+    ) -> Result<HydrologyEvolutionProposal, HydrologyError> {
         let _cost = causafera_core::cost_profile::span("legacy.hydrology.propose");
 
         let batch_sequence = state
@@ -303,6 +325,7 @@ impl HydrologyEvolutionModel {
             &mut coarse_processes,
             &mut applied_forcing,
         )?;
+        observe(&mut observer, substage::FORCING, &work, &edges, &batch);
         substage_infiltration(&mut batch, &mut work, state, &plan)?;
         coarse_vertical_pass(
             &mut batch,
@@ -312,6 +335,7 @@ impl HydrologyEvolutionModel {
             &mut coarse_processes,
             &COARSE_INFILTRATION,
         )?;
+        observe(&mut observer, substage::INFILTRATION, &work, &edges, &batch);
         substage_percolation(&mut batch, &mut work, state, &plan)?;
         coarse_vertical_pass(
             &mut batch,
@@ -321,6 +345,7 @@ impl HydrologyEvolutionModel {
             &mut coarse_processes,
             &COARSE_PERCOLATION,
         )?;
+        observe(&mut observer, substage::PERCOLATION, &work, &edges, &batch);
         substage_evapotranspiration(&mut batch, &mut work, &mut settlements, &plan)?;
         coarse_evapotranspiration(
             &mut batch,
@@ -330,6 +355,13 @@ impl HydrologyEvolutionModel {
             &mut coarse_processes,
         )?;
         let settlements = finalise_settlements(&mut batch, &mut work, settlements)?;
+        observe(
+            &mut observer,
+            substage::EVAPOTRANSPIRATION,
+            &work,
+            &edges,
+            &batch,
+        );
         route(
             &mut batch,
             &mut work,
@@ -339,6 +371,13 @@ impl HydrologyEvolutionModel {
             &plan,
             &SURFACE_CHANNEL,
         )?;
+        observe(
+            &mut observer,
+            substage::SURFACE_ROUTING,
+            &work,
+            &edges,
+            &batch,
+        );
         route(
             &mut batch,
             &mut work,
@@ -348,8 +387,29 @@ impl HydrologyEvolutionModel {
             &plan,
             &GROUNDWATER_CHANNEL,
         )?;
+        observe(
+            &mut observer,
+            substage::GROUNDWATER_ROUTING,
+            &work,
+            &edges,
+            &batch,
+        );
         substage_conveyance(&mut batch, &mut work, &mut edges, state, &request)?;
+        observe(
+            &mut observer,
+            substage::CONVEYANCE_ROUTING,
+            &work,
+            &edges,
+            &batch,
+        );
         substage_boundary_export(&mut batch)?;
+        observe(
+            &mut observer,
+            substage::BOUNDARY_EXPORT,
+            &work,
+            &edges,
+            &batch,
+        );
 
         if batch.receipts.len() > request.limits.max_transfers_per_tick {
             return Err(HydrologyError::TransferLimitExceeded {
@@ -403,6 +463,7 @@ impl HydrologyEvolutionModel {
             &after_conveyance,
         )?;
         conservation.require_balanced()?;
+        observe(&mut observer, substage::CONSERVATION, &work, &edges, &batch);
 
         let terminal_leaves = collect_terminal_leaves(&work, &edges, &batch.events);
 
@@ -431,6 +492,52 @@ impl HydrologyEvolutionModel {
             coarse_processes,
         }))
     }
+}
+
+fn observe(
+    observer: &mut Option<&mut dyn FnMut(HydrologySubstageProjection)>,
+    substage: u8,
+    work: &BTreeMap<ChartChunkCoord, Vec<CellWork>>,
+    edges: &BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    batch: &Batch,
+) {
+    let Some(observer) = observer.as_mut() else {
+        return;
+    };
+    observer(HydrologySubstageProjection {
+        substage,
+        cells: work
+            .iter()
+            .flat_map(|(chunk, cells)| {
+                cells
+                    .iter()
+                    .enumerate()
+                    .map(|(ordinal, cell)| HydrologyCellProjection {
+                        key: HydrologyCellKey::new(*chunk, ordinal as u16)
+                            .expect("terrain lattice ordinal"),
+                        storage: cell.storage,
+                        forcing_et_demand: cell.et_demand,
+                    })
+            })
+            .collect(),
+        edges: edges
+            .iter()
+            .map(|(key, edge)| HydrologyEdgeProjection {
+                key: *key,
+                storage: edge.storage,
+                inlet_remaining: edge.inlet_remaining,
+            })
+            .collect(),
+        accepted_precipitation: batch.accepted_precipitation.get(),
+        accepted_external_inflow: batch.accepted_external_inflow.get(),
+        accepted_evapotranspiration: batch.accepted_evapotranspiration.get(),
+        boundary_exports: batch.boundary_exports.get(),
+        pending_exports: batch
+            .pending_exports
+            .iter()
+            .map(|export| export.accepted)
+            .collect(),
+    });
 }
 
 fn build_work(state: &HydrologyFieldSet) -> BTreeMap<ChartChunkCoord, Vec<CellWork>> {

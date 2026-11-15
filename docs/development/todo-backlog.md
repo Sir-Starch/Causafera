@@ -1106,6 +1106,18 @@ The prior decision of extent 6 is void, along with its stated 98.1% convergence 
 **Out of Scope:** Changing how the engine chooses a level in a production session
 **Evidence:** `plans/hydrology.md` Decision log and Outcome; `docs/performance/benchmarks.md`
 
+## TODO-HYDRO-005: Heterogeneous Coarse Forcing Can Reject a Valid Input
+**Status:** Pending
+**Phase:** Detailed Development — Geography / Hydrology
+**Priority:** Medium
+**Dependencies:** TODO-HYDRO-001
+**Goal:** Resolve the legacy coarse allocation/receipt mismatch without hiding a water source or sink
+**Acceptance Criteria:** The four-cell, two-forcing input in `hydrology_substage_oracles::legacy_heterogeneous_coarse_forcing_rejection_is_a_negative_oracle` produces a valid conservative proposal; exact per-record demand, granted volumes, donor/receiver limits and receipt interpretation are reconciled under an explicitly accepted contract. Today both normal and observed legacy paths reject it with `AcceptedExceedsRequested`. That negative oracle records existing behavior, not desired numerical semantics.
+**Determinism Requirements:** Canonical allocation, input-order independence, exactly zero residual and causal ancestry remain verified
+**Observer / Explanation Implications:** A rejected proposal must not appear as a completed tick
+**Out of Scope:** Changing the solver during the performance plan's P0 measurement wave
+**Evidence:** [P0 semantic-oracle work](../../plans/deterministic-simulation-performance-redesign.md#p0b2-semantic-oracle-execution); direct production-domain proposal test in `crates/causafera-domains/tests/hydrology_substage_oracles.rs`
+
 ## TODO-OBS-004: Project the Hydrology Grid Metric
 **Status:** Pending
 **Phase:** Detailed Development — Observer Surface

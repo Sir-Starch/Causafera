@@ -1719,3 +1719,37 @@ use the real registered decoder for any claim of integrity, schema validity or r
   P0b2 still owes numeric-substage and populated
   continuation goldens, complete missing measurement coverage and overhead/attribution closure.
   P1–P11 remain unstarted; the overall plan is not complete.
+
+### P0b2 semantic-oracle execution
+
+- Continue with a bounded green wave, P0b2a: read-only numerical projections of the existing
+  nine hydrology substages and explicit-value goldens. The production `propose` entry point,
+  arithmetic, receipts and commit path stay unchanged; the diagnostic entry point observes the
+  same implementation. Projection extraction is optional and is not included in performance
+  measurements. This is oracle capture, not the P2 numeric/audit separation.
+- P0b2a allowlist: this plan; `crates/causafera-domains/src/hydrology/{mod,evolution,projection}.rs`;
+  `crates/causafera-domains/tests/hydrology_substage_oracles.rs` and its golden files;
+  canonical performance evidence README/checksum files and P0b2a evidence.
+  The discovered legacy rejection also authorizes the directly related TODO-HYDRO-005 entry
+  in `docs/development/todo-backlog.md`; its correction is outside this measurement wave.
+- Populated runtime continuation goldens and the remaining measurement/overhead closure are
+  subsequent P0 work. P1 remains gated on the complete P0 acceptance criteria.
+
+- P0b2a: initial API test was RED (missing projection type/entry point). Added an optional owned
+  diagnostic projection after each of the nine existing substages; production `propose` uses the
+  same implementation with no observer. Three explicit-value goldens and seven direct tests pass.
+  Every stage conserves water, final cell/edge projections match proposal values, same-input full
+  proposals are unchanged, copies cannot feed back, numeric forcing order is independent, and
+  rejection emits only a prefix. An independent vertical calculation checks rounding and volumes.
+- Material finding: the constructed heterogeneous four-cell/two-forcing legacy request rejects
+  with `AcceptedExceedsRequested` even without diagnostics. TODO-HYDRO-005 and a negative oracle
+  retain the limitation; no numerical correction is authorized during P0 measurement. P1 must
+  explicitly account for it rather than treating rejection as desired V10 semantics. A stale
+  comment about boundary-export accounting was corrected: routing updates the sink accumulator;
+  substage eight finalizes receipts. Source behavior, rather than the stale comment, was followed.
+- Actual P0b2a checks: domain suite 202 passing tests; direct seven-test target rerun after final
+  assertions; existing runtime profiling-equivalence/legacy targets eight passing tests; focused
+  domain/runtime all-target/all-feature Clippy `-D warnings`, format and whitespace checks passed.
+  [Evidence and complete file inventory](../docs/performance/evidence/performance-redesign/p0b2a-substage-oracles/README.md).
+  No new performance campaign or full workspace/frontend validation is claimed. Prior audit
+  environment failures persist. Populated continuation and measurement closure remain outstanding.
