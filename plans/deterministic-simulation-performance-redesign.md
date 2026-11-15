@@ -1713,6 +1713,9 @@ use the real registered decoder for any claim of integrity, schema validity or r
   open. These counters cover their named path, not all SQL/CPU/device activity.
 - [P0b1 evidence](../docs/performance/evidence/performance-redesign/p0b1-attribution/README.md)
   retains every probe and focused test log with checksums and source/binary identities. P0b1
-  checkpoint hash is recorded after committing. P0b2 still owes numeric-substage and populated
+  checkpoint: `8bb8328` (`perf: checkpoint P0b1 DAG and evidence validation attribution`).
+  Status and staged/unstaged diffs were inspected; 15 explicit paths were staged; both direct
+  core DAG/counter tests and the staged whitespace check passed immediately before committing.
+  P0b2 still owes numeric-substage and populated
   continuation goldens, complete missing measurement coverage and overhead/attribution closure.
   P1–P11 remain unstarted; the overall plan is not complete.
