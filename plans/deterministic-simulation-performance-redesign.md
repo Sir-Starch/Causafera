@@ -1753,3 +1753,12 @@ use the real registered decoder for any claim of integrity, schema validity or r
   [Evidence and complete file inventory](../docs/performance/evidence/performance-redesign/p0b2a-substage-oracles/README.md).
   No new performance campaign or full workspace/frontend validation is claimed. Prior audit
   environment failures persist. Populated continuation and measurement closure remain outstanding.
+
+- P0b2a checkpoint: `73e07c155cafc45d0c9d5e17d8cf191d9fc4160f`
+  (`test: checkpoint P0b2a legacy hydrology substage oracles`). Status and staged/unstaged diffs
+  inspected; 16 explicit paths staged; staged whitespace and direct seven-test target passed
+  immediately before committing. Working tree clean after checkpoint.
+- Next green wave P0b2b owns only runtime semantic-oracle tests/support and their golden artifacts,
+  this plan and canonical performance evidence README/checksums. It will capture a small wet
+  12-tick production world and populated contact/mana/thermal continuation, with save/open and
+  future-step checks. This is correctness evidence, not a replacement for timed-out wet9/12 runs.
