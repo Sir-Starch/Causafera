@@ -15,6 +15,14 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P1 contracts (proposed)
+
+- PERSIST/CORE: added definitions, with goldens, for V10 event addresses, causal ordering, cause sets,
+  subjects, lineage, page keys and roots, and froze the V9 random-stream vectors. No V9 behaviour,
+  format or digest changes, and nothing emits the new identities.
+- Documents: [RFC-PERSIST-003](docs/rfc/RFC-PERSIST-003.md) and [ADR-007](docs/adr/ADR-007.md),
+  Proposed.
+
 ### Phase 0: Project Foundation
 
 #### Documentation

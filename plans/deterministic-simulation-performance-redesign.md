@@ -1536,6 +1536,20 @@ a future proposal, not a claimed completion of hydrology depth.
   span, not interception of every `memcpy`. Unexplained time is the exclusive time of the container
   spans divided by stage wall time, and applies to every stage, including bootstrap and teardown.
 
+- **2026-12-28 D19:** Hydrology's V10 operation identifiers are its V9 process kinds, in three
+  microstages per substage; event kinds cannot order it (recorded edges run cell change to edge
+  transfer and edge transfer to edge transfer within one substage). Producers that commit one event
+  at a time (genesis, actor action, lifecycle) give all operations one rank and order by ordinal.
+- **2026-12-28 D20:** The mana anchor's ancestry walk is replaced, in specification, by an anchor
+  epoch carried on continuation causal references. Perception assigns acquisition identifiers in
+  trace order, so V10 ordinals must preserve V9 proposal-key order where identities can meet.
+- **2026-12-28 D21:** The page tree is a path-compressed radix-16 tree over big-endian keys with
+  length-framed preimages; the from-scratch computation is the definition.
+- **2026-12-28 D22:** V10 preserves V9's rejection of the heterogeneous coarse-forcing input
+  (resolves the question D15 left to P1). The numerics remain TODO-HYDRO-005.
+- **2026-12-28 D23:** RFC-PERSIST-003 and ADR-007 are filed as Proposed. Invariants and accepted
+  RFCs are not edited until the maintainer accepts them.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1550,7 +1564,9 @@ a future proposal, not a claimed completion of hydrology depth.
   correctness oracles, failure semantics, benchmark workloads and acceptance budgets.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
-- [ ] P1–P11: not started; mandatory dependency gates retained.
+- [ ] P1: contracts drafted and their frozen parts implemented; see "P1 execution" below. Not
+  complete: the contracts await maintainer acceptance and three acceptance items are open.
+- [ ] P2–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
 
@@ -1872,3 +1888,42 @@ use the real registered decoder for any claim of integrity, schema validity or r
 - Attributed for later waves (measurements, not forecasts): `reader.evidence` lookups lead ticks 1
   and 3, `store.insert_indexes` leads the checkpointing tick and save, and
   `reader.validate_indexed_frame` is 83% of a three-tick open. P1 is the next wave.
+
+### P1 execution (2026-12-28)
+
+Branch `perf/p1-continuation-contracts`, on top of the P0 branch. No execution behaviour changed; the
+only production-source edits are new definitions and a `cfg(test)` batch capture in `hydrology.rs`.
+
+| Wave | Commit | Content |
+| --- | --- | --- |
+| P1a | `daefc23` | Seed layout, ChaCha12 and sampling vectors; phase order |
+| P1b | `d52ca03` | Address, reference, cause set, subject, lineage and ordering types with goldens |
+| P1c | `8496e39` | Producer and operation ranks checked against recorded V9 edges |
+| P1d | `0ac44eb` | Field classes, history-read inventory, erasure, scratch and resume checks |
+| P1e | `1929379` | Page key, page tree, commit and experiment root definitions with goldens |
+
+Contracts: [RFC-PERSIST-003](../docs/rfc/RFC-PERSIST-003.md) and [ADR-007](../docs/adr/ADR-007.md),
+both Proposed.
+
+Findings: no production system draws from its random stream; `aggregate_actor_pool` is persisted and
+digested but never written; six continuation fields are absent from the V9 physical digest;
+`representation_change` is committed in the Physics hydrology batch although `parameters.rs` says
+`Phase::Resolution`; the `Scheduler` doc comment lists six of seven phases; the maturity matrix still
+says eight.
+
+Open before P1 is accepted:
+
+1. maintainer acceptance, then the invariant and RFC supersession edits and the TODO-PERF-004
+   acceptance wording;
+2. a resume-influence or exact-derivation test per Continuation field (current evidence is erasure,
+   scratch-emptiness and resume equivalence, which do not show each field is necessary);
+3. unsupported-major controls and cache-policy root invariance, which need the decoders and
+   incremental roots of P3/P4. Either P1's gate is amended to move them there, or P1 stays open.
+
+The three history reads are resolved as specification only; P2 implements them.
+
+Checks at `1929379` plus these documents, in release: the runtime crate's lib, test and example
+targets 513 passed, 2 ignored, `a_thousand_tick` skipped; the rest of the workspace 713 passed, 4
+ignored; workspace clippy with `-D warnings`, `cargo fmt --check`, `git diff --check` and the
+entry-point audit passed. Not run: the thousand-tick case, the debug-profile suite,
+`cargo run -p xtask -- ci`, the source-test audit and pnpm checks.

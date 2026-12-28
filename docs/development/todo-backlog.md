@@ -1112,6 +1112,7 @@ The prior decision of extent 6 is void, along with its stated 98.1% convergence 
 **Priority:** Medium
 **Dependencies:** TODO-HYDRO-001
 **Goal:** Resolve the legacy coarse allocation/receipt mismatch without hiding a water source or sink
+**Note (2026-12-28):** Proposed RFC-PERSIST-003 keeps this rejection in V10; fixing it is a numerical model revision, not part of the representation change.
 **Acceptance Criteria:** The four-cell, two-forcing input in `hydrology_substage_oracles::legacy_heterogeneous_coarse_forcing_rejection_is_a_negative_oracle` produces a valid conservative proposal; exact per-record demand, granted volumes, donor/receiver limits and receipt interpretation are reconciled under an explicitly accepted contract. Today both normal and observed legacy paths reject it with `AcceptedExceedsRequested`. That negative oracle records existing behavior, not desired numerical semantics.
 **Determinism Requirements:** Canonical allocation, input-order independence, exactly zero residual and causal ancestry remain verified
 **Observer / Explanation Implications:** A rejected proposal must not appear as a completed tick
