@@ -7,12 +7,14 @@
 
 mod address;
 mod codec;
+mod handles;
 mod lineage;
 mod order;
 mod set;
 mod subjects;
 
 pub use address::*;
+pub use handles::*;
 pub use lineage::*;
 pub use order::*;
 pub use set::*;
@@ -65,4 +67,10 @@ pub enum CausalAddressError {
     DuplicateLineage,
     #[error("a fork cannot precede its parent's own fork")]
     ForkBeforeParent,
+    #[error("causal handle {0} is not held")]
+    UnknownHandle(u64),
+    #[error("an event that already has a child cannot become the anchor")]
+    AnchorHasDescendants,
+    #[error("causal handles are exhausted")]
+    HandlesExhausted,
 }

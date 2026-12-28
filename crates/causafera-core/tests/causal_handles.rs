@@ -1,0 +1,166 @@
+//! The handle table must answer the mana anchor question exactly as a walk over
+//! the whole causal history would, while keeping no parents at all.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use causafera_core::causal_address::{CausalAddressError, CausalHandleTable, EventAddressV1};
+use causafera_types::TraceId;
+
+fn address(ordinal: u32) -> EventAddressV1 {
+    EventAddressV1 {
+        completed_tick: 1,
+        stable_producer_id: 1,
+        operation_schema_id: 1,
+        stable_subject_id: 1,
+        operation_ordinal: ordinal,
+        substage: 0,
+    }
+}
+
+/// The reference answer: what V9 reads out of its retained history.
+fn walks_to(parents: &BTreeMap<TraceId, Vec<TraceId>>, from: TraceId, anchor: TraceId) -> bool {
+    let mut pending = vec![from];
+    let mut visited = BTreeSet::new();
+    while let Some(candidate) = pending.pop() {
+        if candidate == anchor {
+            return true;
+        }
+        if visited.insert(candidate) {
+            pending.extend(parents[&candidate].iter().copied());
+        }
+    }
+    false
+}
+
+struct Draws(u64);
+
+impl Draws {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % bound as u64) as usize
+    }
+}
+
+#[test]
+fn a_handle_resolves_to_its_address_and_follows_commit_order() {
+    let mut table = CausalHandleTable::new();
+    let first = table.commit(address(0), &[]).unwrap();
+    let second = table.commit(address(1), &[first]).unwrap();
+    assert_eq!(first, TraceId::new(1));
+    assert_eq!(second, TraceId::new(2));
+    assert_eq!(table.address(first), Some(address(0)));
+    assert_eq!(table.address(second), Some(address(1)));
+    assert_eq!(table.address(TraceId::new(3)), None);
+    assert_eq!(table.anchor(), None);
+    assert!(!table.descends_from_anchor(second));
+}
+
+#[test]
+fn anchor_descent_equals_the_walk_over_the_whole_history() {
+    let mut descended = 0;
+    let mut unrelated = 0;
+    let mut moves = 0;
+    for seed in 1..=200u64 {
+        let mut draws = Draws(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut table = CausalHandleTable::new();
+        let mut parents = BTreeMap::new();
+        let mut handles = Vec::new();
+        for ordinal in 0..120u32 {
+            let mut causes = Vec::new();
+            if !handles.is_empty() {
+                for _ in 0..draws.below(3) {
+                    // Mostly recent parents, so that chains through the anchor form.
+                    let window = handles.len().min(8);
+                    causes.push(handles[handles.len() - 1 - draws.below(window)]);
+                }
+            }
+            let handle = table.commit(address(ordinal), &causes).unwrap();
+            parents.insert(handle, causes);
+            handles.push(handle);
+            if draws.below(10) == 0 {
+                table.move_anchor(handle).unwrap();
+                moves += 1;
+            }
+            if let Some(anchor) = table.anchor() {
+                for &candidate in &handles {
+                    let expected = walks_to(&parents, candidate, anchor);
+                    assert_eq!(
+                        table.descends_from_anchor(candidate),
+                        expected,
+                        "seed {seed}, candidate {candidate:?}, anchor {anchor:?}"
+                    );
+                    if expected {
+                        descended += 1;
+                    } else {
+                        unrelated += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(moves > 100 && descended > 10_000 && unrelated > 10_000);
+}
+
+#[test]
+fn an_anchor_that_already_has_a_child_is_refused() {
+    // The child would not be marked, and the table has no parents to find it by.
+    let mut table = CausalHandleTable::new();
+    let first = table.commit(address(0), &[]).unwrap();
+    let second = table.commit(address(1), &[first]).unwrap();
+    assert_eq!(
+        table.move_anchor(first),
+        Err(CausalAddressError::AnchorHasDescendants)
+    );
+    assert_eq!(
+        table.move_anchor(TraceId::new(9)),
+        Err(CausalAddressError::UnknownHandle(9))
+    );
+    assert_eq!(table.anchor(), None);
+    table.move_anchor(second).unwrap();
+    assert_eq!(table.anchor(), Some(second));
+}
+
+#[test]
+fn an_unknown_parent_is_refused_and_changes_nothing() {
+    let mut table = CausalHandleTable::new();
+    let first = table.commit(address(0), &[]).unwrap();
+    assert_eq!(
+        table.commit(address(1), &[first, TraceId::new(7)]),
+        Err(CausalAddressError::UnknownHandle(7))
+    );
+    assert_eq!(table.len(), 1);
+    // The refused event left no child behind, and did not use up a handle.
+    table.move_anchor(first).unwrap();
+    assert_eq!(table.commit(address(1), &[first]), Ok(TraceId::new(2)));
+}
+
+#[test]
+fn retaining_the_live_handles_bounds_the_table() {
+    let mut table = CausalHandleTable::new();
+    let root = table.commit(address(0), &[]).unwrap();
+    table.move_anchor(root).unwrap();
+    let mut last = root;
+    for ordinal in 1..1000 {
+        last = table.commit(address(ordinal), &[last]).unwrap();
+    }
+    assert_eq!(
+        table.retain([last, TraceId::new(5000)]),
+        Err(CausalAddressError::UnknownHandle(5000))
+    );
+    assert_eq!(table.len(), 1000);
+
+    table.retain([last]).unwrap();
+    // The anchor is state of the table itself and survives unlisted.
+    assert_eq!(table.len(), 2);
+    assert_eq!(table.address(root), Some(address(0)));
+    assert!(table.descends_from_anchor(last));
+    let next = table.commit(address(1000), &[last]).unwrap();
+    assert_eq!(next, TraceId::new(1001));
+    assert!(table.descends_from_anchor(next));
+    assert_eq!(
+        table.commit(address(1001), &[TraceId::new(2)]),
+        Err(CausalAddressError::UnknownHandle(2))
+    );
+}

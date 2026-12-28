@@ -1561,6 +1561,10 @@ a future proposal, not a claimed completion of hydrology depth.
 - **2026-12-28 D27:** The numeric tick does not enforce the per-event cause and effect limits, which
   bound how V9 writes an event and not what water does. A tick V9 refuses only for an event's width
   would run. The transfer limit and every numeric refusal are kept.
+- **2026-12-28 D28:** The maintainer chooses how V10 holds causal references in memory: `TraceId`
+  stays as a run-local handle, and continuation state owns a table from handle to event address and
+  mana anchor epoch, with unused entries collected. Handles are issued in commit order and never
+  persisted or hashed. Rejected: carrying the 32-byte address in every domain type.
 
 ## Progress
 
@@ -1577,7 +1581,8 @@ a future proposal, not a claimed completion of hydrology depth.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
-- [ ] P2: P2a and P2b complete (see their execution records); P2c–P2e not started.
+- [ ] P2: P2a (`74e819e`), P2b (`3a41976`) and P2c1 complete (see their execution records); the rest
+  of P2c, P2d and P2e not started.
 - [ ] P3–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -1985,3 +1990,18 @@ no allocations. The runtime does not call it until P2d. Not measured: thermal ke
 Checks, in release: runtime 515 passed, 2 ignored, `a_thousand_tick` skipped; the rest of the
 workspace 724 passed, 4 ignored, V9 goldens unchanged; clippy with `-D warnings` and
 `cargo fmt --check` passed. Not run: the same checks listed as not run under P2a.
+
+### P2c1 execution (2026-12-28)
+
+`CausalHandleTable` in `causafera-core` implements D28 and the anchor epoch rule of RFC-PERSIST-003:
+it issues handles, resolves them to addresses, answers anchor descent without holding any parent and
+drops unlisted entries. Its answers match a walk over the whole history for every event after every
+commit on 200 random 120-event DAGs. It refuses an unknown parent, and refuses as anchor an event
+that already has a child, which is the precondition the epoch rule rests on. Nothing consults it yet.
+
+Open before the runtime can use it: feed it from every producer and compare with
+`trace_descends_from` (including whether `experiment.rs` moves the anchor to an event already cited);
+roll it back with a refused tick; list the live handles of every continuation field; encode it (P3).
+
+Checks: `causafera-core` 88 passed; clippy on that crate with `-D warnings`; `cargo fmt --check`.
+Not run: other crates, which this wave does not change.
