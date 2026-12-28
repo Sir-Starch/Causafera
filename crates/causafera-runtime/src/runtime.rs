@@ -1551,6 +1551,7 @@ impl RuntimeState {
         config: &RuntimeConfig,
         target: &crate::history_transaction::HistoryTarget,
     ) -> Result<Self, RuntimeError> {
+        let world_cost = causafera_core::cost_profile::span("bootstrap.world_state");
         let mut traces = if let Some(budget) = config.hot_budget {
             CausalTraceStore::with_hot_budget(budget)
         } else {
@@ -1637,11 +1638,15 @@ impl RuntimeState {
             .collect();
         let resolution_policy = Self::default_resolution_policy()?;
         let history_registry = crate::history_transaction::runtime_history_decoder_registry()?;
+        drop(world_cost);
+        let history_cost = causafera_core::cost_profile::span("bootstrap.history");
         let (history, traces) = crate::history_transaction::RuntimeHistoryCoordinator::bootstrap(
             &traces,
             config.deterministic.world_seed,
             Arc::clone(&history_registry),
         )?;
+        drop(history_cost);
+        let world_cost = causafera_core::cost_profile::span("bootstrap.world_state");
         let mut state = Self {
             config: config.clone(),
             traces,
@@ -1706,12 +1711,16 @@ impl RuntimeState {
             physical_scan_count: 0,
             failure: None,
         };
+        drop(world_cost);
+        let stages_cost = causafera_core::cost_profile::span("bootstrap.stages");
         let recipe = RuntimeBootstrapRecipe::from_runtime_config(config)
             .map_err(|error| bootstrap_construction_error(error, "invalid bootstrap plan"))?;
         let bootstrap = recipe
             .execute(&mut state)
             .map_err(|error| bootstrap_construction_error(error, "invalid bootstrap state"))?;
         state.bootstrap = bootstrap;
+        drop(stages_cost);
+        let commit_cost = causafera_core::cost_profile::span("bootstrap.history_commit");
         let (history, traces) =
             crate::history_transaction::RuntimeHistoryCoordinator::bootstrap_in(
                 &state.traces,
@@ -1725,6 +1734,8 @@ impl RuntimeState {
         // The bounds on cells, edges, boundaries, overrides and forcing members are
         // each satisfiable while their composition is not, so the composed size is
         // the only thing that actually answers the question.
+        drop(commit_cost);
+        let _cost = causafera_core::cost_profile::span("bootstrap.exportable_check");
         crate::tick_transaction::require_exportable(&state)?;
         Ok(state)
     }

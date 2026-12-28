@@ -337,6 +337,7 @@ fn worker(options: &Options) -> Result<()> {
     let expected = runtime.snapshot()?;
     measured("save", options.profile, || Ok(runtime.save_bundle()?))?;
     measured("shutdown", options.profile, || {
+        let _cost = span("shutdown.drop");
         drop(runtime);
         Ok(())
     })?;

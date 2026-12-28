@@ -72,6 +72,18 @@ fn profiling_a_durable_session_counts_storage_work_without_changing_it() {
         );
     }
     assert!(report.timings["clone.history.frame_records"].calls > 0);
+    // Construction and save are split into named phases, so neither hides time.
+    for phase in [
+        "bootstrap.world_state",
+        "bootstrap.history",
+        "bootstrap.stages",
+        "bootstrap.history_commit",
+        "bootstrap.exportable_check",
+        "save.physical_digest",
+        "save.encode_snapshot",
+    ] {
+        assert!(report.timings.contains_key(phase), "{phase}");
+    }
     drop(resumed);
     std::fs::remove_dir_all(&root).unwrap();
 }

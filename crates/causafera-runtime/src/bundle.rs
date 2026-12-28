@@ -163,13 +163,17 @@ impl RuntimeState {
     ) -> Result<(Vec<u8>, BoundedSnapshotMetadata, SimulationTime), RuntimeError> {
         let data = self.export_snapshot();
         let anchor = self.history.reader().anchor()?;
+        let physical_digest = {
+            let _cost = causafera_core::cost_profile::span("save.physical_digest");
+            self.physical_state_digest(data.recipe.completed_time)
+                .bytes()
+        };
         let metadata = BoundedSnapshotMetadata {
             runtime_recipe_fingerprint: runtime_recipe_fingerprint(&self.config),
-            physical_digest: self
-                .physical_state_digest(data.recipe.completed_time)
-                .bytes(),
+            physical_digest,
             anchor,
         };
+        let _cost = causafera_core::cost_profile::span("save.encode_snapshot");
         let bytes = assemble_bounded_envelope(&data, &metadata)?.encode()?;
         Ok((bytes, metadata, data.recipe.completed_time))
     }
