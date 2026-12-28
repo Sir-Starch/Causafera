@@ -1525,6 +1525,9 @@ threshold
 
 **Execution note (2026-11-15):** The [performance redesign plan](../../plans/deterministic-simulation-performance-redesign.md) is active at P0. The [P0a evidence](../performance/evidence/performance-redesign/README.md) establishes a bounded headless harness and initial diagnostic pair, not profiling closure or a throughput improvement. P1 must explicitly settle the proposed replacement contracts and re-scope the legacy-record criterion above before V10 implementation.
 
+**Execution note (2026-12-28):** P0 of the performance redesign is complete; no throughput change
+is claimed. See the [attribution evidence](../performance/evidence/performance-redesign/p0b4-attribution-closure/README.md).
+
 ## TODO-PERSIST-001: Snapshot Format
 **Status:** Completed
 **Phase:** 0

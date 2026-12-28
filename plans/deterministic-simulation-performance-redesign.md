@@ -1528,6 +1528,14 @@ a future proposal, not a claimed completion of hydrology depth.
   identity; no authoritative schema changes. Three short interleaved samples per mode establish
   reproducible measurements, not a statistically justified overhead percentage or P0 closure.
 
+- **2026-12-28 D17:** Count SQL statements and returned rows with SQLite's `trace_v2` hook on both
+  catalog connections (rusqlite `trace` feature, no new dependency), and digests at each production
+  site with a source-scan test for completeness. The hook is registered in every build; the disabled
+  hooks together appear to cost about 1-3% on wet9. Gating them behind a build feature is left open.
+- **2026-12-28 D18:** Clone/copy attribution means named deliberate deep copies plus heap bytes per
+  span, not interception of every `memcpy`. Unexplained time is the exclusive time of the container
+  spans divided by stage wall time, and applies to every stage, including bootstrap and teardown.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1541,7 +1549,7 @@ a future proposal, not a claimed completion of hydrology depth.
 - [x] Write this self-contained proposed architecture, conflict resolution, execution waves,
   correctness oracles, failure semantics, benchmark workloads and acceptance budgets.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
-- [ ] P0: attributed baseline and semantic oracles. In progress; no profiling-closure claim.
+- [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [ ] P1–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -1838,3 +1846,29 @@ use the real registered decoder for any claim of integrity, schema validity or r
   remain recorded, with no bypass or claimed repair; full workspace/frontend checks remain unrun.
   No P1 contract, continuation inventory or V10 implementation has started, and no whole-plan
   completion or statistical performance claim is made.
+
+### P0b4 attribution closure (2026-12-28)
+
+- Scope: the three gates left open after P0b3 (clone/copy/all-hash/all-SQL attribution, overhead on
+  a representative workload, no stage with more than 10% unexplained time). Work ran on branch
+  `perf/p0b4-attribution-closure`; no equation, identity, digest, persistence or protocol changed.
+- Checkpoints: `c03c5ed` (SQL, digest, deep-copy and heap attribution), `2655857` (checkpoint count),
+  `1384644` (bootstrap, save and teardown phases), `4b9dc12` (publication spans), `32ba51d` (open
+  import and replay phases), `73177e4` (cache-construction span moved to the open path; in `32ba51d`
+  it fired only during bootstrap and a whole-session test did not catch it).
+- Gate result at `4b9dc12`, 16 of 16 children completed: worst unexplained share bootstrap 0.29%,
+  tick 4.90%, save 3.86%, open 2.96%, shutdown 0.01%. Two earlier passes failed the gate on short
+  stages and are retained. wet9 one-tick medians before the hooks vs fully instrumented:
+  tick 5.838/5.983 s, save 1.752/1.822 s, open 6.122/6.423 s; three samples, not a statistical
+  overhead estimate. Typed projections equal across all modes and equal to the P0b1 archive.
+- Checks: at `73177e4`, runtime release suite 502 passed (2 ignored, thousand-tick case filtered);
+  remaining workspace crates in release 692 passed (4 ignored); workspace all-target/all-feature
+  Clippy `-D warnings`, formatting, whitespace and entry-point audit passed. A debug run of the
+  remaining crates was interrupted by its 500-second limit and is not counted. Audit source suite:
+  84 passed, six pre-existing environment failures. `xtask ci` and frontend checks were not run.
+- Limits: `open.replay` is named but unsampled (saved-head reopen replays zero ticks); `perf` and
+  `samply` are not installed; SQLite internal I/O and WAL `fsync` stay inside `store.*` spans.
+  [Evidence](../docs/performance/evidence/performance-redesign/p0b4-attribution-closure/README.md).
+- Attributed for later waves (measurements, not forecasts): `reader.evidence` lookups lead ticks 1
+  and 3, `store.insert_indexes` leads the checkpointing tick and save, and
+  `reader.validate_indexed_frame` is 83% of a three-tick open. P1 is the next wave.
