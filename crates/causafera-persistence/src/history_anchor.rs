@@ -151,5 +151,6 @@ fn history_anchor_digest(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(HISTORY_ANCHOR_DOMAIN);
     hasher.update(bytes);
+    causafera_core::cost_profile::hashed(hasher.count());
     *hasher.finalize().as_bytes()
 }

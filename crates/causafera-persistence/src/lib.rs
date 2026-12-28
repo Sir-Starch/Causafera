@@ -11,6 +11,7 @@ mod history_store_reader;
 mod history_tail;
 pub mod snapshot;
 
+mod sql_cost;
 #[cfg(test)]
 mod tests;
 

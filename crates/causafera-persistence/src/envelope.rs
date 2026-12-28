@@ -424,5 +424,6 @@ impl SnapshotEnvelope {
 fn compute_integrity(bytes: &[u8]) -> IntegrityDigest {
     let mut hasher = Hasher::new();
     hasher.update(bytes);
+    causafera_core::cost_profile::hashed(hasher.count());
     hasher.finalize().into()
 }

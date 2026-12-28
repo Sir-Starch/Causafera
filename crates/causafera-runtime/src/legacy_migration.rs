@@ -88,6 +88,7 @@ fn archived_record(
     anchors.push(trace);
     anchors.sort_unstable();
     anchors.dedup();
+    causafera_core::cost_profile::hashed(payload.len() as u64);
     let digest = StateFingerprint::new(*blake3::hash(&payload).as_bytes());
     Ok(HistoryRecord::Evidence(DomainEvidenceRecord::new(
         time.raw(),
@@ -337,6 +338,7 @@ impl Runtime {
             std::fs::read(source).map_err(|error| bundle_io("read legacy snapshot", &error))?;
         let envelope = SnapshotEnvelope::decode(&source_bytes)?;
         validate_legacy_matrix(&envelope)?;
+        causafera_core::cost_profile::hashed(source_bytes.len() as u64);
         let source_digest = *blake3::hash(&source_bytes).as_bytes();
         if destination.exists() {
             if let Ok((runtime, _)) = Self::open_bundle(destination) {

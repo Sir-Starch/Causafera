@@ -1,4 +1,4 @@
-use causafera_core::cost_profile::Capture;
+use causafera_core::cost_profile::{Capture, set_allocation_probe, span};
 use causafera_runtime::{
     ActiveChunkShape, BundleOptions, Runtime, RuntimeConfig, hydrology_benchmark_config,
     runtime_recipe_fingerprint,
@@ -118,7 +118,7 @@ fn baseline(options: &Options) -> Result<()> {
     // Never append samples to an existing campaign or overwrite somebody's report.
     fs::create_dir(&options.output)?;
     let metadata = json!({
-        "event": "metadata", "report_schema": 2, "command": std::env::args().collect::<Vec<_>>(), "source_sha": output("git", &["rev-parse", "HEAD"]),
+        "event": "metadata", "report_schema": 3, "command": std::env::args().collect::<Vec<_>>(), "source_sha": output("git", &["rev-parse", "HEAD"]),
         "status": output("git", &["status", "--short"]),
         "rustc": output("rustc", &["--version", "--verbose"]),
         "lockfile_blake3": blake3::hash(&fs::read("Cargo.lock")?).to_hex().to_string(),
@@ -271,7 +271,11 @@ fn measured<T>(label: &str, profile: bool, action: impl FnOnce() -> Result<T>) -
     let before = allocator::sample();
     let cpu_before = cpu_ticks();
     let started = Instant::now();
-    let result = action();
+    // The root span's exclusive time is whatever no named span claimed.
+    let result = {
+        let _cost = span("stage");
+        action()
+    };
     let elapsed_ns = started.elapsed().as_nanos();
     let cpu_after = cpu_ticks();
     let after = allocator::sample();
@@ -290,6 +294,9 @@ fn measured<T>(label: &str, profile: bool, action: impl FnOnce() -> Result<T>) -
 
 fn worker(options: &Options) -> Result<()> {
     let config = workload(&options.case)?;
+    if allocator::sample().is_some() {
+        set_allocation_probe(|| allocator::sample().map_or(0, |sample| sample[1]));
+    }
     emit(
         json!({"event":"worker", "recipe_blake3":hex(&runtime_recipe_fingerprint(&config)),
         "cpu_ticks_per_second":output("getconf", &["CLK_TCK"]), "case":options.case,

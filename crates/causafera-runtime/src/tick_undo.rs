@@ -110,7 +110,10 @@ impl TickUndoLog {
         self.actions.clear();
         self.first_new_trace = first_new_trace;
         self.active = true;
-        let scalars = TickScalarUndo::capture(state);
+        let scalars = {
+            let _cost = causafera_core::cost_profile::span("clone.tick.undo_scalars");
+            TickScalarUndo::capture(state)
+        };
         self.push_undo(move |state| scalars.restore(state));
     }
 
@@ -302,7 +305,8 @@ impl RuntimeState {
     pub(crate) fn remove_actor(&mut self, actor: &ActorId) -> Option<ActorState> {
         let previous = self.actors.remove(actor);
         let key = *actor;
-        let undo_previous = previous.clone();
+        let undo_previous =
+            causafera_core::cost_profile::cloned("clone.tick.undo_material_previous", &previous);
         self.tick_undo.push_undo(move |state| {
             if let Some(value) = undo_previous {
                 state.actors.insert(key, value);
@@ -370,7 +374,10 @@ impl RuntimeState {
     }
 
     pub(crate) fn take_pending_material_surface_changes(&mut self) -> BTreeSet<MaterialSurfaceId> {
-        let previous = self.pending_material_surface_changes.clone();
+        let previous = causafera_core::cost_profile::cloned(
+            "clone.tick.undo_pending_material",
+            &self.pending_material_surface_changes,
+        );
         self.tick_undo
             .push_undo(move |state| state.pending_material_surface_changes = previous);
         std::mem::take(&mut self.pending_material_surface_changes)

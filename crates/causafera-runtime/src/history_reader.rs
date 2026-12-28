@@ -411,7 +411,8 @@ impl CausalHistoryReader for RuntimeHistoryReader {
         if page.next_offset().is_some() {
             return Ok(page);
         }
-        let mut values = page.records().to_vec();
+        let mut values =
+            causafera_core::cost_profile::cloned("clone.history.page_records", page.records());
         let index = self
             .inner
             .lock()
@@ -503,7 +504,8 @@ impl CausalHistoryReader for RuntimeHistoryReader {
         if page.next_offset().is_some() {
             return Ok(page);
         }
-        let mut values = page.records().to_vec();
+        let mut values =
+            causafera_core::cost_profile::cloned("clone.history.page_records", page.records());
         let index = self
             .inner
             .lock()
@@ -565,7 +567,8 @@ impl CausalHistoryReader for RuntimeHistoryReader {
         if page.next_offset().is_some() {
             return Ok(page);
         }
-        let mut values = page.records().to_vec();
+        let mut values =
+            causafera_core::cost_profile::cloned("clone.history.page_records", page.records());
         let index = self
             .inner
             .lock()
@@ -628,7 +631,8 @@ impl CausalHistoryReader for RuntimeHistoryReader {
         if page.next_offset().is_some() {
             return Ok(page);
         }
-        let mut values = page.records().to_vec();
+        let mut values =
+            causafera_core::cost_profile::cloned("clone.history.page_records", page.records());
         let index = self
             .inner
             .lock()
@@ -736,7 +740,8 @@ impl RuntimeHistoryReader {
                 return Ok(page);
             }
             let base_offset = query.offset();
-            let mut values = page.records().to_vec();
+            let mut values =
+                causafera_core::cost_profile::cloned("clone.history.page_records", page.records());
             values.extend(overlay);
             return page_values_at(&values, query, base_offset);
         }

@@ -354,6 +354,7 @@ pub fn volume_fingerprint(
     hasher.update(&[property.bucket().tag()]);
     write_prefixed(&mut hasher, &carrier.encode());
     hasher.update(&value.get().to_be_bytes());
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 
@@ -370,6 +371,7 @@ pub fn absent_fingerprint(
     write_prefixed(&mut hasher, DOMAIN_ABSENT);
     hasher.update(&[property.bucket().tag()]);
     write_prefixed(&mut hasher, &carrier.encode());
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 
@@ -398,6 +400,7 @@ pub fn forcing_settlement_fingerprint(
         hasher.update(&allocation.accepted_source.get().to_be_bytes());
         hasher.update(&allocation.accepted_et.get().to_be_bytes());
     }
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 
@@ -414,6 +417,7 @@ pub fn resolution_fingerprint(chunk: ChartChunkCoord, level: u8) -> StateFingerp
         &HydrologyCarrierKey::ResolutionChunk(chunk).encode(),
     );
     hasher.update(&[level]);
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 
@@ -436,6 +440,7 @@ pub fn forcing_applied_fingerprint(
             hasher.update(&[0]);
         }
     }
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 

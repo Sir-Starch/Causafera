@@ -1730,6 +1730,7 @@ impl RuntimeState {
     }
 
     pub fn export_snapshot(&self) -> RuntimeSnapshotData {
+        let _cost = causafera_core::cost_profile::span("clone.snapshot.export");
         RuntimeSnapshotData {
             hydrology: self.hydrology.clone(),
             recipe: RuntimeRecipeSnapshot {

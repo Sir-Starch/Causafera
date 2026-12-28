@@ -246,7 +246,10 @@ impl HydrologyRuntimeSystem {
         // conservation event reaches it. The tick already evaluated at the new
         // level, which is what makes the event a record of what happened rather
         // than an announcement of what will.
-        let mut events: Vec<HydrologyEventPlan> = proposal.events().to_vec();
+        let mut events: Vec<HydrologyEventPlan> = causafera_core::cost_profile::cloned(
+            "clone.hydrology.proposal_events",
+            proposal.events(),
+        );
         let mut terminal_leaves: Vec<HydrologyTerminalLeaf> = proposal.terminal_leaves().to_vec();
         for (change, event) in representations {
             terminal_leaves.push(HydrologyTerminalLeaf {
@@ -290,7 +293,10 @@ impl HydrologyRuntimeSystem {
         // bucket whose settlement event is missing from the map would mean the
         // store committed a different batch than the one that was built.
         let anchors_cost = causafera_core::cost_profile::span("hydrology.anchor_after_state");
-        let mut after_fields = proposal.after_state().clone();
+        let mut after_fields = causafera_core::cost_profile::cloned(
+            "clone.hydrology.after_state",
+            proposal.after_state(),
+        );
         for change in proposal.cell_changes() {
             let trace = *traces
                 .get(&change.settlement_event)
@@ -327,7 +333,10 @@ impl HydrologyRuntimeSystem {
             after_conveyance.install_edge_trace(change.edge, trace)?;
         }
 
-        let mut after_forcing = state.hydrology.forcing.clone();
+        let mut after_forcing = causafera_core::cost_profile::cloned(
+            "clone.hydrology.forcing",
+            &state.hydrology.forcing,
+        );
         for (scheduled_tick, forcing_id) in proposal.applied_forcing() {
             let record = after_forcing
                 .iter_mut()
@@ -342,7 +351,10 @@ impl HydrologyRuntimeSystem {
         // was its cause. Written after the commit for the same reason every other
         // anchor is: an anchor naming a trace that does not exist is worse than no
         // level change at all.
-        let mut after_resolution = state.hydrology.resolution.clone();
+        let mut after_resolution = causafera_core::cost_profile::cloned(
+            "clone.hydrology.resolution",
+            &state.hydrology.resolution,
+        );
         for (change, event) in representations {
             let trace = *traces
                 .get(&event.key)
@@ -598,6 +610,7 @@ fn evidence_record(
 ) -> Result<DomainEvidenceRecord, RuntimeError> {
     anchors.sort_unstable();
     anchors.dedup();
+    causafera_core::cost_profile::hashed(payload.len() as u64);
     let digest = StateFingerprint::new(*blake3::hash(&payload).as_bytes());
     Ok(DomainEvidenceRecord::new(
         commit.raw(),
@@ -1314,6 +1327,13 @@ fn bootstrap_payloads(
     // hashed once for the schedule instead of once per record.
     forcing.update(&causafera_geography::BOOTSTRAP_HYDROLOGY_FORCING_POLICY_V1.to_be_bytes());
 
+    causafera_core::cost_profile::hashed(metrics.count());
+    causafera_core::cost_profile::hashed(substrate.count());
+    causafera_core::cost_profile::hashed(storage.count());
+    causafera_core::cost_profile::hashed(edges.count());
+    causafera_core::cost_profile::hashed(resolution.count());
+    causafera_core::cost_profile::hashed(forcing.count());
+    causafera_core::cost_profile::hashed(boundaries.count());
     [
         (
             crate::HYDROLOGY_BOOTSTRAP_METRICS_PROPERTY,
@@ -1360,6 +1380,7 @@ fn bootstrap_absent(property: u64) -> StateFingerprint {
     let mut hasher = blake3::Hasher::new();
     hash_prefixed(&mut hasher, b"causafera.hydrology.bootstrap-absent.v1");
     hasher.update(&property.to_be_bytes());
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 
@@ -1380,7 +1401,8 @@ impl HydrologyBootstrapStage {
         state: &mut RuntimeState,
         previous_receipt: Option<TraceId>,
     ) -> Result<Vec<TraceId>, RuntimeError> {
-        let config = state.config.hydrology.clone();
+        let config =
+            causafera_core::cost_profile::cloned("clone.config.hydrology", &state.config.hydrology);
         if !config.enabled {
             return Ok(Vec::new());
         }

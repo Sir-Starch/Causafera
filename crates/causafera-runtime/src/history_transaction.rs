@@ -414,7 +414,7 @@ impl Clone for RuntimeHistoryCoordinator {
             durable_generation: self.durable_generation,
             visible_head: self.visible_head,
             logical_digest: self.logical_digest,
-            pending: self.pending.clone(),
+            pending: causafera_core::cost_profile::cloned("clone.history.pending", &self.pending),
             handed_off_generation: self.handed_off_generation,
             failure: self.failure,
             force_storage_flush: self.force_storage_flush,
@@ -824,7 +824,10 @@ impl RuntimeHistoryCoordinator {
             first_trace: frame.first_trace(),
             last_trace: frame.last_trace(),
             records: frame.records.len(),
-            frame: frame.records.clone(),
+            frame: causafera_core::cost_profile::cloned(
+                "clone.history.frame_records",
+                &frame.records,
+            ),
         });
         self.logical_generation = frame.generation;
         self.handed_off_generation = frame.generation;
@@ -1013,14 +1016,20 @@ impl RuntimeHistoryCoordinator {
         let force_storage_flush = self.force_storage_flush;
         let (persisted, persisted_durable_generation) = if force_storage_flush {
             let mut store = self.lock_store()?;
-            let persisted = store.append_tick_durable(frame.records.clone())?;
+            let persisted = store.append_tick_durable(causafera_core::cost_profile::cloned(
+                "clone.history.frame_records",
+                &frame.records,
+            ))?;
             let durable_generation = store.durable_generation();
             drop(store);
             self.force_storage_flush = false;
             (persisted, durable_generation)
         } else {
             let mut store = self.lock_store()?;
-            let persisted = store.append_tick(frame.records.clone())?;
+            let persisted = store.append_tick(causafera_core::cost_profile::cloned(
+                "clone.history.frame_records",
+                &frame.records,
+            ))?;
             let durable_generation = store.durable_generation();
             (persisted, durable_generation)
         };
@@ -1041,7 +1050,10 @@ impl RuntimeHistoryCoordinator {
             first_trace: frame.first_trace(),
             last_trace: frame.last_trace(),
             records: frame.records.len(),
-            frame: frame.records.clone(),
+            frame: causafera_core::cost_profile::cloned(
+                "clone.history.frame_records",
+                &frame.records,
+            ),
         };
         self.logical_generation = persisted.logical_generation();
         self.logical_digest = *persisted.logical_digest();
@@ -1296,7 +1308,8 @@ impl HistoryTxn {
             .iter()
             .map(OwnedCausalRecord::trace_id)
             .collect();
-        let mut known_traces = seen_traces.clone();
+        let mut known_traces =
+            causafera_core::cost_profile::cloned("clone.history.seen_traces", &seen_traces);
         for (index, record) in records.iter().enumerate() {
             let position = self
                 .staged
@@ -1368,6 +1381,7 @@ impl HistoryTxn {
             .map(|record| (record.schema_id(), record.canonical_key().to_vec()))
             .collect();
         for record in records {
+            causafera_core::cost_profile::hashed(record.canonical_payload().len() as u64);
             if blake3::hash(record.canonical_payload()).as_bytes()
                 != &record.payload_digest().bytes()
             {

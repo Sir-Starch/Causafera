@@ -1425,6 +1425,7 @@ fn stage_material_surface_evidence(
     anchors.push(transition_trace);
     anchors.sort_unstable();
     anchors.dedup();
+    causafera_core::cost_profile::hashed(payload.len() as u64);
     let payload_digest = StateFingerprint::new(*blake3::hash(&payload).as_bytes());
     let record = DomainEvidenceRecord::new(
         transition_trace.raw(),

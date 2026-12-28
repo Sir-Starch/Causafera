@@ -304,6 +304,7 @@ fn node_absent_fingerprint(object_id: u64, property: u64) -> StateFingerprint {
     write_prefixed(&mut hasher, DOMAIN_NODE_ABSENT);
     hasher.update(&object_id.to_be_bytes());
     hasher.update(&property.to_be_bytes());
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 
@@ -328,6 +329,7 @@ fn batch_leaf_fingerprint(
         write_prefixed(&mut hasher, &effect.before().bytes());
         write_prefixed(&mut hasher, &effect.after().bytes());
     }
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 
@@ -340,6 +342,7 @@ fn node_fingerprint(domain: &[u8], level: u32, children: &[StateFingerprint]) ->
     for child in children {
         write_prefixed(&mut hasher, &child.bytes());
     }
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 
@@ -389,6 +392,7 @@ fn coarse_leaf_fingerprint(
     for reference in &member.references {
         write_reference(&mut hasher, reference);
     }
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 
@@ -411,6 +415,7 @@ fn coarse_process_fingerprint(
     hasher.update(&(coarse.summed_ceilings as u128).to_be_bytes());
     hasher.update(&(coarse.accepted_total as u128).to_be_bytes());
     write_prefixed(&mut hasher, &input_root.bytes());
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 
@@ -444,6 +449,7 @@ fn batch_sequence_fingerprint(
     ] {
         hasher.update(&term.to_be_bytes());
     }
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }
 

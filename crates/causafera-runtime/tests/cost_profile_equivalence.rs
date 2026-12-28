@@ -1,6 +1,8 @@
 //! Diagnostics must not change typed state, canonical bytes, or future execution.
 use causafera_core::cost_profile::Capture;
-use causafera_runtime::{ActiveChunkShape, Runtime, assemble_envelope, hydrology_benchmark_config};
+use causafera_runtime::{
+    ActiveChunkShape, BundleOptions, Runtime, assemble_envelope, hydrology_benchmark_config,
+};
 
 #[test]
 fn profiling_preserves_each_tick_and_encoded_legacy_snapshot() {
@@ -19,6 +21,15 @@ fn profiling_preserves_each_tick_and_encoded_legacy_snapshot() {
         assert_eq!(report.timings["dag.commit"].calls, 1);
         assert!(report.timings["history.stage_evidence"].calls > 0);
         assert!(report.timings["history.validate_records"].calls > 0);
+        for copy in [
+            "clone.hydrology.proposal_events",
+            "clone.hydrology.after_state",
+            "clone.hydrology.forcing",
+            "clone.hydrology.resolution",
+        ] {
+            assert_eq!(report.timings[copy].calls, 1, "{copy}");
+        }
+        assert!(report.counters["hash.digests"] > 0);
         let bytes = |runtime: &Runtime| {
             assemble_envelope(&runtime.export_snapshot_with_full_history().unwrap())
                 .unwrap()
@@ -29,4 +40,37 @@ fn profiling_preserves_each_tick_and_encoded_legacy_snapshot() {
     }
     // A later unprofiled step catches accidentally consumed RNG/counters.
     assert_eq!(profiled.tick().unwrap(), control.tick().unwrap());
+}
+
+#[test]
+fn profiling_a_durable_session_counts_storage_work_without_changing_it() {
+    let root = std::env::temp_dir().join(format!("causafera-cost-profile-{}", std::process::id()));
+    let config = hydrology_benchmark_config(0, ActiveChunkShape::Line, true, true);
+    let mut control = Runtime::new(config.clone()).unwrap();
+    let capture = Capture::start().unwrap();
+    let mut profiled = Runtime::create_bundle(config, &root, BundleOptions::default()).unwrap();
+    let actual = profiled.tick().unwrap();
+    profiled.save_bundle().unwrap();
+    drop(profiled);
+    let (resumed, _) = Runtime::open_bundle(&root).unwrap();
+    let report = capture.finish().unwrap();
+    assert_eq!(actual, control.tick().unwrap());
+    assert_eq!(resumed.hydrology_state(), control.hydrology_state());
+    for counter in [
+        "sql.statements",
+        "sql.returned_rows",
+        "hash.digests",
+        "hash.input_bytes",
+        "store.appended_bytes",
+        "store.checkpoint_bytes",
+        "store.snapshot_bytes",
+    ] {
+        assert!(
+            report.counters.get(counter).is_some_and(|value| *value > 0),
+            "{counter}"
+        );
+    }
+    assert!(report.timings["clone.history.frame_records"].calls > 0);
+    drop(resumed);
+    std::fs::remove_dir_all(&root).unwrap();
 }

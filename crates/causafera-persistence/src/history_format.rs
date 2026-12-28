@@ -132,6 +132,7 @@ impl EvidenceManifestDigest {
     pub fn finish(&self) -> [u8; 32] {
         let mut hasher = self.hasher.clone();
         hasher.update(&self.count.to_le_bytes());
+        causafera_core::cost_profile::hashed(hasher.count());
         *hasher.finalize().as_bytes()
     }
 }
@@ -178,6 +179,7 @@ impl LogicalHistoryDigest {
     }
 
     pub fn finish(&self) -> [u8; 32] {
+        causafera_core::cost_profile::hashed(self.hasher.count());
         *self.hasher.finalize().as_bytes()
     }
 }
@@ -327,6 +329,7 @@ pub fn sealed_segment_identity(immutable_header: &[u8], frames: &[&[u8]]) -> [u8
     for frame in frames {
         hasher.update(frame);
     }
+    causafera_core::cost_profile::hashed(hasher.count());
     *hasher.finalize().as_bytes()
 }
 
@@ -337,6 +340,7 @@ pub fn sealed_segment_root(identities: &[[u8; 32]]) -> [u8; 32] {
     for identity in identities {
         hasher.update(identity);
     }
+    causafera_core::cost_profile::hashed(hasher.count());
     *hasher.finalize().as_bytes()
 }
 
@@ -714,6 +718,7 @@ fn invalid_range(field: &'static str, fields: &HistoryFrameHeaderFields) -> Pers
 }
 
 fn verify_payload(record: &DomainEvidenceRecord) -> Result<(), PersistenceError> {
+    causafera_core::cost_profile::hashed(record.canonical_payload().len() as u64);
     if blake3::hash(record.canonical_payload()).as_bytes() != &record.payload_digest().bytes() {
         return Err(PersistenceError::EvidencePayloadDigestMismatch {
             schema_id: record.schema_id().raw(),
@@ -773,6 +778,7 @@ fn digest(domain: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     for part in parts {
         hasher.update(part);
     }
+    causafera_core::cost_profile::hashed(hasher.count());
     *hasher.finalize().as_bytes()
 }
 

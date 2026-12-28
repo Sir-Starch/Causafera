@@ -325,6 +325,7 @@ fn thermal_evidence_record(
     key: Vec<u8>,
     payload: Vec<u8>,
 ) -> Result<DomainEvidenceRecord, RuntimeError> {
+    causafera_core::cost_profile::hashed(payload.len() as u64);
     let payload_digest = StateFingerprint::new(*blake3::hash(&payload).as_bytes());
     Ok(DomainEvidenceRecord::new(
         conservation_trace.raw(),

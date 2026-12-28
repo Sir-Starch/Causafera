@@ -424,6 +424,7 @@ fn checkpoint_digest(header: &[u8], payload: &[u8]) -> [u8; 32] {
     hasher.update(CHECKPOINT_DOMAIN);
     hasher.update(header);
     hasher.update(payload);
+    causafera_core::cost_profile::hashed(hasher.count());
     *hasher.finalize().as_bytes()
 }
 

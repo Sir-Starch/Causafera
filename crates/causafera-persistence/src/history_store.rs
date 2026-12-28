@@ -420,6 +420,7 @@ fn snapshot_digest(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(SNAPSHOT_DIGEST_DOMAIN);
     hasher.update(bytes);
+    causafera_core::cost_profile::hashed(hasher.count());
     *hasher.finalize().as_bytes()
 }
 
@@ -1079,6 +1080,7 @@ impl HistoryStore {
             .seek(SeekFrom::Start(start))
             .and_then(|_| self.active_file.write_all(&bytes))
             .map_err(|error| io_error("append complete frame", &self.active_path(), error))?;
+        causafera_core::cost_profile::count("store.appended_bytes", bytes.len() as u64);
         let pending = PendingFrame {
             generation,
             frame_ordinal: self.next_frame_ordinal,
@@ -1399,6 +1401,7 @@ impl HistoryStore {
             .and_then(|_| staging_file.flush())
             .and_then(|_| staging_file.sync_all())
             .map_err(|error| io_error("sync staged checkpoint", &staging_path, error))?;
+        causafera_core::cost_profile::count("store.checkpoint_bytes", bytes.len() as u64);
         drop(staging_file);
         if final_preexisted {
             let existing = fs::read(&final_path)
@@ -1522,6 +1525,7 @@ impl HistoryStore {
             .and_then(|_| staging_file.flush())
             .and_then(|_| staging_file.sync_all())
             .map_err(|error| io_error("sync staged snapshot", &staging_path, error))?;
+        causafera_core::cost_profile::count("store.snapshot_bytes", bytes.len() as u64);
         drop(staging_file);
         let final_preexisted = final_path.exists();
         fs::rename(&staging_path, &final_path)
@@ -1806,6 +1810,7 @@ impl SqliteHistoryCatalog {
     fn connect(root: &Path, path: &Path) -> Result<Self, PersistenceError> {
         let connection =
             Connection::open(path).map_err(|error| sqlite_error("open catalog", error))?;
+        crate::sql_cost::observe(&connection);
         connection
             .pragma_update(None, "journal_mode", "WAL")
             .and_then(|_| connection.pragma_update(None, "synchronous", "FULL"))
@@ -3732,6 +3737,7 @@ fn verify_migration_proof_file(
         return Err(PersistenceError::MigrationProofMismatch);
     }
     let bytes = read_exact_range(&path, 0..length, MAX_MIGRATION_PROOF_BYTES)?;
+    causafera_core::cost_profile::hashed(bytes.len() as u64);
     if blake3::hash(&bytes).as_bytes() != &reference.file_digest {
         return Err(PersistenceError::MigrationProofMismatch);
     }

@@ -3399,8 +3399,34 @@ fn index_validation_query_counters_count_requests_and_returned_rows() {
             .unwrap(),
         1
     );
+    let report = capture.finish().unwrap();
+    assert_eq!(report.timings["reader.evidence_count"].calls, 1);
+    // Every statement and returned row on a catalog connection is counted, not
+    // only the index-validation path: one COUNT lookup, one result row.
+    assert_eq!(report.counters["sql.statements"], 1);
+    assert_eq!(report.counters["sql.returned_rows"], 1);
+}
+
+#[test]
+fn append_counters_cover_writer_sql_digests_and_segment_bytes() {
+    let temp = TempBundle::new("append-counters");
+    let mut store =
+        HistoryStore::create(temp.path(), [0x75; 32], DurabilityMode::EveryTick).unwrap();
+    let segment_bytes = || {
+        std::fs::read_dir(temp.path().join("segments"))
+            .unwrap()
+            .map(|entry| entry.unwrap().metadata().unwrap().len())
+            .sum::<u64>()
+    };
+    let before = segment_bytes();
+    let capture = causafera_core::cost_profile::Capture::start().unwrap();
+    store.append_tick(vec![causal(1, vec![])]).unwrap();
+    let report = capture.finish().unwrap();
     assert_eq!(
-        capture.finish().unwrap().timings["reader.evidence_count"].calls,
-        1
+        report.counters["store.appended_bytes"],
+        segment_bytes() - before
     );
+    assert!(report.counters["sql.statements"] > 0);
+    assert!(report.counters["hash.digests"] > 0);
+    assert!(report.counters["hash.input_bytes"] > 0);
 }

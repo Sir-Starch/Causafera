@@ -24,6 +24,7 @@ pub fn runtime_recipe_fingerprint(config: &RuntimeConfig) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(RUNTIME_RECIPE_FINGERPRINT_DOMAIN);
     hasher.update(&encode_runtime_recipe_section(&recipe));
+    causafera_core::cost_profile::hashed(hasher.count());
     *hasher.finalize().as_bytes()
 }
 

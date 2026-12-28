@@ -1751,11 +1751,13 @@ fn index_mismatch() -> PersistenceError {
 }
 
 fn open_reader_connection(root: &Path) -> Result<Connection, PersistenceError> {
-    Connection::open_with_flags(
+    let connection = Connection::open_with_flags(
         root.join("catalog.sqlite"),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
-    .map_err(|error| catalog_error("open catalog reader", error))
+    .map_err(|error| catalog_error("open catalog reader", error))?;
+    crate::sql_cost::observe(&connection);
+    Ok(connection)
 }
 
 #[cfg(test)]

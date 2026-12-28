@@ -112,6 +112,7 @@ fn digest(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(domain);
     hasher.update(bytes);
+    causafera_core::cost_profile::hashed(hasher.count());
     *hasher.finalize().as_bytes()
 }
 
@@ -251,6 +252,7 @@ fn coverage(
             Some(0) => SourceCompleteness::Complete,
             Some(_) => SourceCompleteness::Partial,
         };
+        causafera_core::cost_profile::hashed(payload_hasher.count());
         entries.push(EvidenceCoverageEntry {
             schema_id: schema.raw(),
             schema_major: 1,
@@ -301,6 +303,7 @@ impl LegacyMigrationProof {
                     "migration evidence count overflow",
                 ))
         })?;
+        causafera_core::cost_profile::hashed(source_bytes.len() as u64);
         Ok(Self {
             algorithm_version: ALGORITHM_VERSION,
             source_envelope_digest: *blake3::hash(source_bytes).as_bytes(),
@@ -381,6 +384,7 @@ impl LegacyMigrationProof {
             .join(format!("{}.proof", hex(&self.source_envelope_digest)));
         let bytes = json_bytes(self)?;
         atomic_write(&path, &bytes)?;
+        causafera_core::cost_profile::hashed(bytes.len() as u64);
         Ok(MigrationProofReference {
             source_digest: self.source_envelope_digest,
             file_digest: *blake3::hash(&bytes).as_bytes(),

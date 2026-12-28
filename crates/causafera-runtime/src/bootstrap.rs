@@ -1371,5 +1371,6 @@ fn hydrology_parameter_fingerprint(config: &RuntimeConfig) -> StateFingerprint {
     crate::snapshot_sections::encode_hydrology_config_for_digest(&mut encoder, &config.hydrology);
     hasher.update(&(buffer.len() as u64).to_be_bytes());
     hasher.update(&buffer);
+    causafera_core::cost_profile::hashed(hasher.count());
     StateFingerprint::new(*hasher.finalize().as_bytes())
 }

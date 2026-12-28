@@ -618,6 +618,7 @@ impl CausalTraceStore {
     /// snapshot may use this explicitly; runtime tick rollback uses the bounded
     /// transaction marker instead.
     pub fn clone_hot_cache(&self) -> Self {
+        let _cost = crate::cost_profile::span("clone.history.hot_cache");
         Self {
             commit_sequences: self.commit_sequences.clone(),
             event_ids: self.event_ids.clone(),
@@ -1697,6 +1698,7 @@ pub enum CausalSnapshotError {
 impl CausalTraceStore {
     /// Export only the bounded hot cache, never the reader's cold history.
     pub fn export_snapshot(&self) -> CausalTraceSnapshot {
+        let _cost = crate::cost_profile::span("clone.history.export");
         let events = self
             .iter_hot()
             .map(|event| CausalEventSnapshot {
@@ -1721,6 +1723,7 @@ impl CausalTraceStore {
     /// This is a durable/legacy operation, not a hot-cache iterator. A runtime
     /// tick must use [`Self::export_snapshot`] or a bounded overlay instead.
     pub fn export_snapshot_durable(&self) -> Result<CausalTraceSnapshot, HistoryError> {
+        let _cost = crate::cost_profile::span("clone.history.export_durable");
         let mut offset = 0_u64;
         let mut events = Vec::new();
         loop {
