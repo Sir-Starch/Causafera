@@ -52,8 +52,18 @@ fn profiling_a_durable_session_counts_storage_work_without_changing_it() {
     let actual = profiled.tick().unwrap();
     profiled.save_bundle().unwrap();
     drop(profiled);
-    let (resumed, _) = Runtime::open_bundle(&root).unwrap();
     let report = capture.finish().unwrap();
+    let capture = Capture::start().unwrap();
+    let (resumed, _) = Runtime::open_bundle(&root).unwrap();
+    let opened = capture.finish().unwrap();
+    // Opening is split into its own phases, none borrowed from construction.
+    for phase in [
+        "open.current_import",
+        "open.replay",
+        "open.cache_construction",
+    ] {
+        assert!(opened.timings.contains_key(phase), "{phase}");
+    }
     assert_eq!(actual, control.tick().unwrap());
     assert_eq!(resumed.hydrology_state(), control.hydrology_state());
     for counter in [
@@ -83,9 +93,6 @@ fn profiling_a_durable_session_counts_storage_work_without_changing_it() {
         "save.encode_snapshot",
         "store.publish_checkpoint",
         "store.publish_snapshot",
-        "open.current_import",
-        "open.replay",
-        "open.cache_construction",
     ] {
         assert!(report.timings.contains_key(phase), "{phase}");
     }
