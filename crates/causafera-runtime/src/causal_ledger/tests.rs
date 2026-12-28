@@ -373,3 +373,19 @@ fn every_address_of_a_run_is_unique_and_ordered_by_the_frozen_table() {
     }
     assert!(ticked > 1_000);
 }
+
+#[test]
+fn an_unaudited_tick_builds_no_witnesses() {
+    let config = sourced(production_loop_config(7));
+    let witnesses = |tap| {
+        let mut runtime = Runtime::new_continuation(config.clone(), tap).expect("V10");
+        runtime.run_ticks(3).expect("run");
+        let state = runtime.state.lock().expect("state");
+        [
+            state.thermal_receipts.values().map(Vec::len).sum::<usize>(),
+            state.thermal_boundary_records.len(),
+        ]
+    };
+    assert!(witnesses(AuditTap::Full).iter().all(|&count| count > 0));
+    assert_eq!(witnesses(AuditTap::None), [0, 0]);
+}

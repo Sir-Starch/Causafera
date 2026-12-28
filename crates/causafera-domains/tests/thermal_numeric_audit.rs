@@ -3,10 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use causafera_domains::{
-    ThermalActiveRegion, ThermalBoundaryBehavior, ThermalCellKey, ThermalEnergy, ThermalError,
-    ThermalEvolutionRequest, ThermalField, ThermalFieldSet, ThermalInjectionProposal,
-    ThermalMaterialSite, ThermalNumericTick, ThermalParameters, ThermalReservoir,
-    ThermalReservoirId, ThermalReservoirSchedule,
+    ThermalActiveRegion, ThermalBoundaryBehavior, ThermalCellKey, ThermalCommittedTraces,
+    ThermalEnergy, ThermalError, ThermalEvolutionRequest, ThermalField, ThermalFieldSet,
+    ThermalInjectionProposal, ThermalMaterialSite, ThermalNumericTick, ThermalParameters,
+    ThermalReservoir, ThermalReservoirId, ThermalReservoirSchedule,
 };
 use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId, TraceId};
 
@@ -212,6 +212,33 @@ fn assert_agree(world: &World) -> ThermalNumericTick {
         .filter_map(|receipt| receipt.material.map(|material| (receipt.cell, material)))
         .collect();
     assert_eq!(numeric.material_exchanges, exchanges, "{name}");
+
+    // Both ways of anchoring the next state agree, given the same event names.
+    let cell_traces: Vec<_> = (0..changed.len())
+        .map(|index| TraceId::new(1_000 + index as u64))
+        .collect();
+    let reservoir_traces: BTreeMap<_, _> = injected
+        .iter()
+        .map(|&id| (id, TraceId::new(100 + id.raw())))
+        .collect();
+    let conservation_trace = TraceId::new(99_999);
+    let mut anchored = witnessed.after_state().clone();
+    anchored.install_committed_traces(ThermalCommittedTraces {
+        changes: witnessed.cell_changes(),
+        receipts: witnessed.transfer_receipts(),
+        cell_traces: &changed
+            .iter()
+            .map(|&(cell, _)| cell)
+            .zip(cell_traces.iter().copied())
+            .collect(),
+        reservoir_traces: &reservoir_traces,
+        conservation_trace,
+    });
+    let mut installed = numeric.clone();
+    installed
+        .install_committed_traces(&cell_traces, &reservoir_traces, conservation_trace)
+        .expect("anchored");
+    assert_eq!(installed.after_state, anchored, "{name}");
     numeric
 }
 

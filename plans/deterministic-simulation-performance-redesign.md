@@ -1596,8 +1596,8 @@ a future proposal, not a claimed completion of hydrology depth.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
-- [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`) and
-  P2d1 complete (see their execution records); P2d2, P2d3 and P2e not started.
+- [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
+  P2d1 (`d40edfd`) and P2d2 complete (see their execution records); P2d3 and P2e not started.
 - [ ] P3–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2074,3 +2074,15 @@ registered operation.
 
 Checks, in release: runtime and core, all targets, 609 passed, 2 ignored, `a_thousand_tick` skipped;
 workspace clippy with `-D warnings`; `cargo fmt --check`. Not run: tests of the other crates.
+
+### P2d2 execution (2026-12-29)
+
+A V10 session without audit computes thermal ticks through `advance_evolution` and commits the same
+events in the same order without parents (`runtime/src/thermal/numeric.rs`). It builds no thermal
+receipts or boundary records. `ThermalNumericTick::install_committed_traces` anchors the next state;
+the domain audit test compares it with the witnessed installation, including cells an injection
+passed through. The V9, audited and unaudited runs stay equal.
+
+Checks, in release: runtime, core and domains, all targets, 823 passed, 2 ignored, `a_thousand_tick`
+skipped; workspace clippy with `-D warnings`; `cargo fmt --check`. Not run: tests of the other
+crates.

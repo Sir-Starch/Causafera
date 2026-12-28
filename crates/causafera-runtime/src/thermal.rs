@@ -75,6 +75,8 @@ impl System for ThermalReservoirSystem {
     }
 }
 
+mod numeric;
+
 pub(crate) struct ThermalEvolutionSystem {
     state: Arc<Mutex<RuntimeState>>,
     next_time: SimulationTime,
@@ -125,17 +127,22 @@ impl ThermalEvolutionSystem {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        let evolution = state
-            .thermal_fields
-            .propose_evolution(ThermalEvolutionRequest {
-                tick: self.next_time.raw(),
-                parameters: state.thermal_parameters,
-                active_region: &state.thermal_active_region,
-                boundary_behavior: ThermalBoundaryBehavior::NoFluxOutsideActiveRegion,
-                reservoirs: &reservoirs,
-                injections: &state.pending_thermal_injections,
-                materials: &materials,
-            })?;
+        let request = ThermalEvolutionRequest {
+            tick: self.next_time.raw(),
+            parameters: state.thermal_parameters,
+            active_region: &state.thermal_active_region,
+            boundary_behavior: ThermalBoundaryBehavior::NoFluxOutsideActiveRegion,
+            reservoirs: &reservoirs,
+            injections: &state.pending_thermal_injections,
+            materials: &materials,
+        };
+        if state.traces.unaudited() {
+            let tick = state.thermal_fields.advance_evolution(request)?;
+            numeric::commit(&mut state, self.next_time, tick)?;
+            self.next_time = self.next_time.tick();
+            return Ok(());
+        }
+        let evolution = state.thermal_fields.propose_evolution(request)?;
         let accepted = accepted_reservoirs(evolution.transfer_receipts());
         let mut events = build_thermal_events(&state, &evolution, &accepted)?;
         events.sort_unstable_by_key(|event| event.proposal.key());

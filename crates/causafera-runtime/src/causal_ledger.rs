@@ -210,6 +210,38 @@ impl CausalLedger {
         Ok(())
     }
 
+    /// Whether ticks may skip building witnesses.
+    pub(crate) fn unaudited(&self) -> bool {
+        self.continuation
+            .as_ref()
+            .is_some_and(|state| state.tap == AuditTap::None)
+    }
+
+    /// Commits events of a numeric tick, which have no parent lists, in the
+    /// order a witnessed tick would number them. Only an unaudited session may.
+    pub(crate) fn commit_dense(
+        &mut self,
+        time: SimulationTime,
+        kinds: impl IntoIterator<Item = u64>,
+    ) -> Result<Vec<TraceId>, RuntimeError> {
+        let Some(state) = self
+            .continuation
+            .as_mut()
+            .filter(|state| state.tap == AuditTap::None)
+        else {
+            return Err(RuntimeError::InvalidSnapshot(
+                "only an unaudited session commits events without parents",
+            ));
+        };
+        kinds
+            .into_iter()
+            .map(|kind| {
+                let address = state.event_address(time, EventKindId::new(kind))?;
+                Ok(state.table.commit(address, &[])?)
+            })
+            .collect()
+    }
+
     /// Commits events whose causes are all already committed, and returns their
     /// identifiers in proposal-key order.
     pub(crate) fn commit_batch(

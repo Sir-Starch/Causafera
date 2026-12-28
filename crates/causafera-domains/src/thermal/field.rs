@@ -159,6 +159,33 @@ impl ThermalFieldSet {
         self.conservation_last_change
     }
 
+    /// Anchors one cell to the event that last moved it, keeping what it held.
+    pub(super) fn anchor_cell(
+        &mut self,
+        cell: ThermalCellKey,
+        trace: TraceId,
+        before: ThermalEnergy,
+    ) -> Result<(), ThermalError> {
+        let field = self
+            .fields
+            .get_mut(&cell.chunk)
+            .ok_or(ThermalError::PositionOutsideField)?;
+        let index = usize::from(cell.cell_index);
+        let (Some(last_change), Some(last_change_before)) = (
+            field.last_change.get_mut(index),
+            field.last_change_before.get_mut(index),
+        ) else {
+            return Err(ThermalError::PositionOutsideField);
+        };
+        *last_change = trace;
+        *last_change_before = before;
+        Ok(())
+    }
+
+    pub(super) fn anchor_conservation(&mut self, trace: TraceId) {
+        self.conservation_last_change = trace;
+    }
+
     pub fn install_committed_traces(&mut self, committed: ThermalCommittedTraces<'_>) {
         let changed = committed
             .changes
