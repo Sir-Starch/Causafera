@@ -81,6 +81,8 @@ fn profiling_a_durable_session_counts_storage_work_without_changing_it() {
         "bootstrap.exportable_check",
         "save.physical_digest",
         "save.encode_snapshot",
+        "store.publish_checkpoint",
+        "store.publish_snapshot",
     ] {
         assert!(report.timings.contains_key(phase), "{phase}");
     }

@@ -1334,6 +1334,8 @@ impl HistoryStore {
         metadata: &CheckpointMetadata,
         payload: &[u8],
     ) -> Result<CheckpointReceipt, PersistenceError> {
+        let _cost = causafera_core::cost_profile::span("store.publish_checkpoint");
+
         if anchor.logical_generation() != self.logical_generation
             || anchor.durable_generation() != self.durable_generation
         {
@@ -1487,6 +1489,8 @@ impl HistoryStore {
         generation: u64,
         bytes: &[u8],
     ) -> Result<SnapshotReceipt, PersistenceError> {
+        let _cost = causafera_core::cost_profile::span("store.publish_snapshot");
+
         if generation > self.durable_generation || !self.catalog.has_generation(generation)? {
             return Err(PersistenceError::HistoryGenerationUnavailable { generation });
         }
