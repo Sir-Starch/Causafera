@@ -103,14 +103,16 @@ impl ManaRuntimeSystem {
             .mana_cell_changes
             .saturating_add(u64::from(changed_count));
         #[cfg(test)]
-        if let Some(source_trace) = state.latest_mana_trace {
+        if let Some(source_trace) = state.latest_mana_trace
+            && !state.traces.is_continuation()
+        {
             crate::causal_shadow::assert_descent_agrees(&state.traces, source_trace, &traces);
         }
         let source_descendant = state.latest_mana_trace.and_then(|source_trace| {
             traces
                 .iter()
                 .copied()
-                .filter(|trace| trace_descends_from(&state.traces, *trace, source_trace))
+                .filter(|trace| state.traces.descends_from_anchor(*trace, source_trace))
                 .min()
         });
         if let Some(trace) = source_descendant.or_else(|| traces.last().copied()) {

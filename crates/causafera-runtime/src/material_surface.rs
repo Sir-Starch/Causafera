@@ -1199,7 +1199,7 @@ pub(crate) fn commit_mana_material_surface_effect_events(
             .map_err(RuntimeError::from)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(state.traces.commit_batch(time, Phase::Mana, events)?)
+    state.traces.commit_batch(time, Phase::Mana, events)
 }
 
 pub(crate) fn apply_local_mana_material_surface_transition(

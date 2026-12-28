@@ -57,7 +57,7 @@ fn runtime_with_durability(
             )
             .expect("history coordinator must install");
         state.history = history;
-        state.traces = traces;
+        state.traces = crate::causal_ledger::CausalLedger::new(traces);
     }
     (runtime, bundle)
 }

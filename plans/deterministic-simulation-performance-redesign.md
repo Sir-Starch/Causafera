@@ -1572,6 +1572,14 @@ a future proposal, not a claimed completion of hydrology depth.
 - **2026-12-28 D30:** A numeric tick commits thermal and hydrology events to the handle table without
   parents. Those events cite only each other and genesis, which no mana anchor is, so anchor descent
   cannot run through them. Unit tests check this closure wherever they check the table.
+- **2026-12-29 D31:** An address is derived at commit from the proposal alone. Only hydrology's
+  anchoring carriers (cells, edges, resolution chunks) take a counted subject number; every other
+  event has subject 0 and is told apart by its ordinal within (tick, producer, operation, substage,
+  subject), in proposal-key order. A dense tick can then name its events without the others.
+- **2026-12-29 D32:** A V10 session is `Runtime::new_continuation(config, AuditTap)`: the V9 genesis,
+  then ticks through one ledger. It is experimental and not persisted until P3 and P4. With full
+  audit its record store is unbounded, because nothing publishes it; P5 bounds it. The experiment
+  source receipt folds the event's address, not its number, into its fingerprint.
 
 ## Progress
 
@@ -1588,8 +1596,8 @@ a future proposal, not a claimed completion of hydrology depth.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
-- [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`) and P2c3 complete (see
-  their execution records); P2d and P2e not started.
+- [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`) and
+  P2d1 complete (see their execution records); P2d2, P2d3 and P2e not started.
 - [ ] P3–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2049,4 +2057,20 @@ This closes P2c. D25's "other domains behind a witness boundary" needs no kernel
 hydrology and thermal: the other producers emit few events and keep building parents.
 
 Checks, in release: runtime and core, all targets, 606 passed, 2 ignored, `a_thousand_tick` skipped;
+workspace clippy with `-D warnings`; `cargo fmt --check`. Not run: tests of the other crates.
+
+### P2d1 execution (2026-12-29)
+
+`runtime/src/causal_ledger.rs` is the one place ticks commit. A V10 session addresses events and
+holds handles; without audit its store gains nothing after genesis. A V10 tick publishes no V9
+history and stages no evidence. Dense domains still build witnesses in this wave.
+
+On the production loop with an experiment source (8 ticks) and on the wet world (3 ticks), every
+continuation and recipe field of V9, V10 with full audit and V10 without audit is equal after every
+tick, with each causal reference compared as an address. The unaudited session's history is replaced
+by a reader that fails on any call. Making the V10 anchor rule answer false fails both comparisons at
+tick 2. Every address of an audited wet run is unique and, aggregation events aside, has a
+registered operation.
+
+Checks, in release: runtime and core, all targets, 609 passed, 2 ignored, `a_thousand_tick` skipped;
 workspace clippy with `-D warnings`; `cargo fmt --check`. Not run: tests of the other crates.

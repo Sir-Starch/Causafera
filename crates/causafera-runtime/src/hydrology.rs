@@ -281,7 +281,7 @@ impl HydrologyRuntimeSystem {
             max_causes_per_event: causafera_geography::MAX_HYDROLOGY_CAUSES_PER_EVENT,
             max_effects_per_event: causafera_geography::MAX_HYDROLOGY_EFFECTS_PER_EVENT,
         };
-        let traces = state.traces.commit_dag_batch_for_transaction(
+        let traces = state.traces.commit_dag(
             self.next_time,
             Phase::Physics,
             batch.proposals.clone(),

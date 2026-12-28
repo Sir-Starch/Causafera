@@ -224,14 +224,30 @@ impl ExperimentRecipeManaSourceSystem {
                         StatePropertyId::new(EXPERIMENT_RECIPE_MANA_SOURCE_PROPERTY),
                     ),
                     fingerprint_u64(0x0303, 0),
-                    experiment_recipe_mana_source_receipt_fingerprint(
-                        record,
-                        self.next_time.raw(),
-                        source_trace,
-                        proposal.before,
-                        proposal.after,
-                        recipe_hash,
-                    ),
+                    match state.traces.pending_address(
+                        self.next_time,
+                        EventKindId::new(EXPERIMENT_RECIPE_MANA_SOURCE_EVENT_KIND),
+                        u32::try_from(index).map_err(|_| {
+                            RuntimeError::CausalCommit(CausalCommitError::IdentifierExhausted)
+                        })?,
+                    )? {
+                        None => experiment_recipe_mana_source_receipt_fingerprint(
+                            record,
+                            self.next_time.raw(),
+                            source_trace,
+                            proposal.before,
+                            proposal.after,
+                            recipe_hash,
+                        ),
+                        Some(source) => experiment_recipe_mana_source_receipt_fingerprint_v10(
+                            record,
+                            self.next_time.raw(),
+                            source,
+                            proposal.before,
+                            proposal.after,
+                            recipe_hash,
+                        ),
+                    },
                 )?;
                 let mut effects = vec![cell_effect, receipt_effect];
                 effects.sort_unstable_by_key(|effect| effect.target());

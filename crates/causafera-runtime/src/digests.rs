@@ -231,6 +231,29 @@ pub(crate) fn experiment_recipe_mana_source_receipt_fingerprint(
     digest.finish()
 }
 
+/// The V10 receipt fingerprint names its event by address, which a replay
+/// derives identically; a handle it need not.
+pub(crate) fn experiment_recipe_mana_source_receipt_fingerprint_v10(
+    record: &ExperimentRecipeManaSource,
+    executed_tick: u64,
+    source: causafera_core::EventAddressV1,
+    before_intensity: i64,
+    after_intensity: i64,
+    recipe_hash: StateFingerprint,
+) -> StateFingerprint {
+    let mut digest = CanonicalDigest::new();
+    digest.write(0x0001_0303);
+    digest.write(record.source_record_id);
+    digest.write(record.scheduled_tick);
+    digest.write(executed_tick);
+    digest.write_slice(&source.encode());
+    digest.write(before_intensity as u64);
+    digest.write(after_intensity as u64);
+    digest.write_bytes(recipe_hash.bytes());
+    digest.write(record.policy_schema_id);
+    digest.finish()
+}
+
 pub(crate) fn fingerprint_pair(tag: u64, first: i64, second: i64) -> StateFingerprint {
     fingerprint_words([
         tag,

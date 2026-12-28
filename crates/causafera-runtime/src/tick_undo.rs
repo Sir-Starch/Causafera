@@ -434,8 +434,16 @@ impl RuntimeState {
 
     pub(crate) fn set_latest_mana_trace(&mut self, trace: Option<TraceId>) {
         #[cfg(test)]
-        if let Some(anchor) = trace {
+        if let Some(anchor) = trace
+            && !self.traces.is_continuation()
+        {
             crate::causal_shadow::assert_anchor_is_uncited(&self.traces, anchor);
+        }
+        if let Some(anchor) = trace
+            && let Err(error) = self.traces.move_anchor(anchor)
+        {
+            // The epoch rule's precondition does not hold; the tick is refused.
+            self.failure.get_or_insert(error);
         }
         let previous = self.latest_mana_trace;
         self.latest_mana_trace = trace;

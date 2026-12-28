@@ -297,9 +297,9 @@ const HISTORY_READERS: &[(&str, &str, Reader)] = &[
         Execution("derive the source event's address before commit"),
     ),
     (
-        "mana.rs",
-        "execute",
-        Execution("carry a mana-anchor epoch on every continuation origin"),
+        "causal_ledger.rs",
+        "descends_from_anchor",
+        Execution("V9 only; V10 answers from the handle table's anchor epoch"),
     ),
     (
         "pattern_history.rs",

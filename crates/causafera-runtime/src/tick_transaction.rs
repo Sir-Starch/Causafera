@@ -38,10 +38,15 @@ impl RuntimeTickTransaction {
         if state.tick_history.is_some() {
             return Err(RuntimeError::HistoryTransactionAlreadyOpen);
         }
-        let history = state.history.begin()?;
+        // A V10 session has no V9 history to publish to.
+        let history = if state.traces.is_continuation() {
+            None
+        } else {
+            Some(state.history.begin()?)
+        };
         state.begin_tick_undo()?;
-        state.traces.begin_transaction();
-        state.tick_history = Some(history);
+        state.traces.begin_tick()?;
+        state.tick_history = history;
         Ok(Self {
             staged: crate::tick_preimage::TickPreImage::new(),
             completed_time: state.advanced_through,
@@ -61,6 +66,10 @@ impl RuntimeTickTransaction {
         scheduler_time: SimulationTime,
     ) -> Result<(), RuntimeError> {
         let _cost = causafera_core::cost_profile::span("tick.close");
+
+        if state.traces.is_continuation() {
+            return self.close_continuation(state, scheduler_time);
+        }
 
         if let Err(error) =
             validate_completed_tick(state, scheduler_time, self.budget, self.section_budget)
@@ -91,6 +100,7 @@ impl RuntimeTickTransaction {
         if state.traces.hot_bytes() > state.traces.hot_budget()
             && let Err(error) = state
                 .traces
+                .store_mut()
                 .trim_staged_frame_to_hot_budget(frame.records())
         {
             self.staged.restore(state);
@@ -107,12 +117,40 @@ impl RuntimeTickTransaction {
             rollback_publication(state, &frame, receipt, self.staged)?;
             return Err(error);
         }
-        if let Err(error) = state.traces.end_transaction() {
+        if let Err(error) = state.traces.finish_tick() {
             rollback_publication(state, &frame, receipt, self.staged)?;
-            return Err(error.into());
+            return Err(error);
         }
         state.commit_tick_undo();
         state.checkpoint_if_due();
+        Ok(())
+    }
+
+    /// Accept or refuse a V10 tick. Its transitions were validated as they were
+    /// computed; nothing is encoded or re-read here.
+    fn close_continuation(
+        self,
+        state: &mut RuntimeState,
+        scheduler_time: SimulationTime,
+    ) -> Result<(), RuntimeError> {
+        let refusal = state.failure.clone().or_else(|| {
+            (state.advanced_through != scheduler_time).then_some(RuntimeError::PhaseDesynchronized)
+        });
+        if let Some(error) = refusal {
+            self.staged.restore(state);
+            return Err(error);
+        }
+        #[cfg(test)]
+        crate::hydrology_validation::validate_hydrology_state(
+            &state.hydrology,
+            state.config.hydrology.enabled,
+            scheduler_time.raw(),
+        )?;
+        if let Err(error) = state.traces.finish_tick() {
+            self.staged.restore(state);
+            return Err(error);
+        }
+        state.commit_tick_undo();
         Ok(())
     }
 }
@@ -122,6 +160,10 @@ impl RuntimeState {
         &mut self,
         records: &[causafera_core::DomainEvidenceRecord],
     ) -> Result<(), RuntimeError> {
+        // A V10 session persists no evidence; replay produces it again.
+        if self.traces.is_continuation() {
+            return Ok(());
+        }
         let transaction = self
             .tick_history
             .as_mut()

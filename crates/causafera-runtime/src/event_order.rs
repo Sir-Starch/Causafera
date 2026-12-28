@@ -28,7 +28,7 @@ pub const DERIVED_EVENT_KINDS: [u64; 3] = [
 ];
 
 /// Hydrology's producer identifier.
-const HYDROLOGY_PRODUCER_ID: u32 = 11;
+pub(crate) const HYDROLOGY_PRODUCER_ID: u32 = 11;
 
 /// V9 event kinds whose V10 operation is the process kind instead.
 pub const HYDROLOGY_PROCESS_RANKED_EVENT_KINDS: [u64; 6] = [
@@ -120,6 +120,16 @@ const PRODUCERS: &[Producer] = &[
     // Population lifecycle.
     (8, Phase::Lifecycle, 0, &[(9, 0), (10, 0), (11, 0), (12, 0)]),
 ];
+
+/// The producer of an event kind committed after genesis. Hydrology is not
+/// found here: its operations are process kinds, not event kinds.
+pub(crate) fn v10_producer_of(operation: u32) -> Option<u32> {
+    PRODUCERS
+        .iter()
+        .filter(|(producer, ..)| !matches!(*producer, GENESIS_PRODUCER_ID | HYDROLOGY_PRODUCER_ID))
+        .find(|(.., operations)| operations.iter().any(|&(id, _)| id == operation))
+        .map(|&(producer, ..)| producer)
+}
 
 /// The registry addresses are ordered and validated by.
 pub fn v10_ordering_table() -> Result<OrderingTable, CausalAddressError> {

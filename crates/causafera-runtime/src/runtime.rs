@@ -190,6 +190,15 @@ impl Runtime {
         Ok(Self::assemble(&config, state))
     }
 
+    /// A new world whose ticks address events instead of storing them (V10,
+    /// `docs/rfc/RFC-PERSIST-003.md`). Genesis is the audited bootstrap.
+    /// Experimental: such a session cannot be saved or resumed yet.
+    pub fn new_continuation(config: RuntimeConfig, tap: AuditTap) -> Result<Self, RuntimeError> {
+        let runtime = Self::new(config)?;
+        runtime.lock_state()?.enter_continuation(tap)?;
+        Ok(runtime)
+    }
+
     /// The scheduler and systems for `config`, over an already built `state`.
     ///
     /// Registration order is the stream key of every system (plan risk R7), so
@@ -1208,6 +1217,10 @@ pub enum RuntimeError {
     CausalProposal(#[from] CausalEventProposalError),
     #[error("causal commit failed: {0}")]
     CausalCommit(#[from] CausalCommitError),
+    #[error("causal address: {0}")]
+    CausalAddress(#[from] causafera_core::CausalAddressError),
+    #[error("event kind {kind} has no V10 address")]
+    UnaddressedEvent { kind: u64 },
     #[error("mana physical effect refers to unknown cause {cause}")]
     UnknownManaPhysicalEffectCause { cause: TraceId },
     #[error("mana evolution failed: {0:?}")]
@@ -1461,7 +1474,7 @@ fn material_surface_mana_transition_evidence_from_history(
 /// Every value one tick may mutate, in one place.
 pub struct RuntimeState {
     pub(crate) config: RuntimeConfig,
-    pub(crate) traces: CausalTraceStore,
+    pub(crate) traces: crate::causal_ledger::CausalLedger,
     pub(crate) history: crate::history_transaction::RuntimeHistoryCoordinator,
     pub(crate) tick_history: Option<crate::history_transaction::HistoryTxn>,
     pub(crate) tick_undo: crate::tick_undo::TickUndoLog,
@@ -1649,7 +1662,7 @@ impl RuntimeState {
         let world_cost = causafera_core::cost_profile::span("bootstrap.world_state");
         let mut state = Self {
             config: config.clone(),
-            traces,
+            traces: crate::causal_ledger::CausalLedger::new(traces),
             history,
             tick_history: None,
             tick_undo: crate::tick_undo::TickUndoLog::default(),
@@ -1729,7 +1742,7 @@ impl RuntimeState {
                 target,
             )?;
         state.history = history;
-        state.traces = traces;
+        state.traces = crate::causal_ledger::CausalLedger::new(traces);
         // Configuration is accepted only if the world it produced can be saved.
         // The bounds on cells, edges, boundaries, overrides and forcing members are
         // each satisfiable while their composition is not, so the composed size is
@@ -2107,7 +2120,7 @@ impl RuntimeState {
         };
         let state = Self {
             config,
-            traces,
+            traces: crate::causal_ledger::CausalLedger::new(traces),
             history,
             tick_history: None,
             tick_undo: crate::tick_undo::TickUndoLog::default(),

@@ -23,6 +23,6 @@ impl TickPreImage {
 
     pub(crate) fn restore(self, state: &mut RuntimeState) {
         state.rollback_tick_undo();
-        state.traces.rollback_transaction();
+        state.traces.rollback_tick();
     }
 }

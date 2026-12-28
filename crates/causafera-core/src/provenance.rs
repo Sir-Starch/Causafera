@@ -606,6 +606,12 @@ impl CausalTraceStore {
         self.trace_ids.len()
     }
 
+    /// Changes how many bytes of records the store may hold before it refuses
+    /// more. Nothing is evicted here.
+    pub fn set_hot_budget(&mut self, hot_budget: usize) {
+        self.hot_budget = hot_budget;
+    }
+
     /// The identifier the next committed event will take.
     pub const fn next_trace_id(&self) -> u64 {
         self.next_trace_id

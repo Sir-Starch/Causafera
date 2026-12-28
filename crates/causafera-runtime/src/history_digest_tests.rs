@@ -56,7 +56,7 @@ fn session_in_mode(seed: u64, name: &str, mode: DurabilityMode) -> (Runtime, Bun
             )
             .expect("the coordinator installs");
         state.history = history;
-        state.traces = traces;
+        state.traces = crate::causal_ledger::CausalLedger::new(traces);
     }
     (runtime, bundle)
 }

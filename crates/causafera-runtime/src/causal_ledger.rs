@@ -1,0 +1,483 @@
+//! Where the runtime's events go.
+//!
+//! A V9 session keeps every event in its trace store, and the store's identifiers
+//! are the causal identity. A V10 session ([`CausalLedger::enter_continuation`])
+//! names events by [`EventAddressV1`] instead and holds them as handles in a
+//! [`CausalHandleTable`]. With [`AuditTap::None`] nothing is added to the store
+//! after genesis; with [`AuditTap::Full`] every record is also stored, under the
+//! identifier equal to its handle.
+//!
+//! An address is derived when the event is committed, from the proposal alone:
+//! its producer and operation, its substage, its subject and how many events of
+//! the same four came before it in the tick. Both taps derive it the same way.
+//! See `docs/rfc/RFC-PERSIST-003.md`, "Event addresses".
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use causafera_core::{
+    CausalCommitError, CausalDagBatchLimits, CausalEventDagCause, CausalEventDagProposal,
+    CausalEventProposal, CausalEventProposalKey, CausalHandleTable, CausalTraceStore,
+    EventAddressV1, Phase, SubjectRegistry,
+};
+use causafera_geography::{HydrologyCarrierKey, HydrologyCellKey};
+use causafera_types::{EventKindId, SimulationTime, TraceId};
+
+use crate::event_order::{GENESIS_PRODUCER_ID, HYDROLOGY_PRODUCER_ID, v10_producer_of};
+use crate::pattern_history::trace_descends_from;
+use crate::{RuntimeError, RuntimeState};
+
+/// The namespace of the registry that numbers hydrology's carriers.
+const HYDROLOGY_SUBJECT_NAMESPACE: u32 = HYDROLOGY_PRODUCER_ID;
+
+/// Which witnesses a V10 execution keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditTap {
+    /// Only addresses. Events carry no record.
+    None,
+    /// Every record, as V9 writes it.
+    Full,
+}
+
+/// Producer, operation, substage and subject: what an ordinal counts within.
+type OrdinalScope = (u32, u32, u16, u64);
+
+#[derive(Clone, Debug)]
+struct Continuation {
+    tap: AuditTap,
+    table: CausalHandleTable,
+    subjects: SubjectRegistry,
+    ordinal_tick: u64,
+    ordinals: BTreeMap<OrdinalScope, u32>,
+}
+
+impl Continuation {
+    fn address(
+        &mut self,
+        tick: u64,
+        producer: u32,
+        operation: u32,
+        substage: u16,
+        subject: u64,
+    ) -> Result<EventAddressV1, RuntimeError> {
+        if tick != self.ordinal_tick {
+            self.ordinal_tick = tick;
+            self.ordinals.clear();
+        }
+        let next = self
+            .ordinals
+            .entry((producer, operation, substage, subject))
+            .or_insert(0);
+        let address = EventAddressV1 {
+            completed_tick: tick,
+            stable_producer_id: producer,
+            operation_schema_id: operation,
+            stable_subject_id: subject,
+            operation_ordinal: *next,
+            substage,
+        };
+        *next = next
+            .checked_add(1)
+            .ok_or(CausalCommitError::IdentifierExhausted)?;
+        Ok(address)
+    }
+
+    /// The address of an event of `kind` committed outside a hydrology batch.
+    fn event_address(
+        &mut self,
+        time: SimulationTime,
+        kind: EventKindId,
+    ) -> Result<EventAddressV1, RuntimeError> {
+        let (producer, operation) = event_scope(time, kind)?;
+        self.address(time.raw(), producer, operation, 0, 0)
+    }
+
+    fn hydrology_address(
+        &mut self,
+        time: SimulationTime,
+        key: &CausalEventProposalKey,
+    ) -> Result<EventAddressV1, RuntimeError> {
+        let subject = self.subjects.id(key.carrier_key()).unwrap_or(0);
+        self.address(
+            time.raw(),
+            HYDROLOGY_PRODUCER_ID,
+            key.process_kind(),
+            u16::from(key.substage_ordinal()),
+            subject,
+        )
+    }
+}
+
+fn event_scope(time: SimulationTime, kind: EventKindId) -> Result<(u32, u32), RuntimeError> {
+    let operation = u32::try_from(kind.raw())
+        .map_err(|_| RuntimeError::UnaddressedEvent { kind: kind.raw() })?;
+    let producer = if time.raw() == 0 {
+        GENESIS_PRODUCER_ID
+    } else {
+        v10_producer_of(operation).ok_or(RuntimeError::UnaddressedEvent { kind: kind.raw() })?
+    };
+    Ok((producer, operation))
+}
+
+#[derive(Debug)]
+pub(crate) struct CausalLedger {
+    store: CausalTraceStore,
+    continuation: Option<Box<Continuation>>,
+}
+
+/// Reads pass to the record store. Writes go through the methods below, so no
+/// event can be committed past the handle table.
+impl std::ops::Deref for CausalLedger {
+    type Target = CausalTraceStore;
+
+    fn deref(&self) -> &CausalTraceStore {
+        &self.store
+    }
+}
+
+impl CausalLedger {
+    pub(crate) fn new(store: CausalTraceStore) -> Self {
+        Self {
+            store,
+            continuation: None,
+        }
+    }
+
+    /// The record store for writes that are not ticks: restoring and trimming.
+    /// In a V10 session without audit the store holds genesis only, so a tick
+    /// that reads it for a later event finds nothing.
+    pub(crate) fn store_mut(&mut self) -> &mut CausalTraceStore {
+        &mut self.store
+    }
+
+    pub(crate) fn is_continuation(&self) -> bool {
+        self.continuation.is_some()
+    }
+
+    /// The address a V10 handle stands for.
+    #[cfg(test)]
+    pub(crate) fn address(&self, handle: TraceId) -> Option<EventAddressV1> {
+        self.continuation.as_ref()?.table.address(handle)
+    }
+
+    /// The identifier the next committed event will take.
+    pub(crate) fn next_trace_id(&self) -> u64 {
+        self.continuation.as_ref().map_or_else(
+            || self.store.next_trace_id(),
+            |state| state.table.next_handle(),
+        )
+    }
+
+    /// Turns a freshly bootstrapped store into a V10 session: genesis records get
+    /// their addresses and handles, and hydrology's anchoring carriers their
+    /// subject numbers.
+    pub(crate) fn enter_continuation(
+        &mut self,
+        tap: AuditTap,
+        hydrology_carriers: Vec<Vec<u8>>,
+        anchor: Option<TraceId>,
+    ) -> Result<(), RuntimeError> {
+        if self.continuation.is_some() {
+            return Err(RuntimeError::InvalidSnapshot(
+                "the session already runs the V10 ledger",
+            ));
+        }
+        let mut state = Continuation {
+            tap,
+            table: CausalHandleTable::new(),
+            subjects: SubjectRegistry::bootstrap(HYDROLOGY_SUBJECT_NAMESPACE, hydrology_carriers)?,
+            ordinal_tick: 0,
+            ordinals: BTreeMap::new(),
+        };
+        for raw in 0..self.store.next_trace_id() {
+            let event =
+                self.store
+                    .event(TraceId::new(raw))?
+                    .ok_or(RuntimeError::InvalidSnapshot(
+                        "genesis history is incomplete",
+                    ))?;
+            let address = state.event_address(event.time(), event.kind())?;
+            let handle = state.table.commit(address, event.causes())?;
+            if anchor == Some(handle) {
+                state.table.move_anchor(handle)?;
+            }
+        }
+        if tap == AuditTap::Full {
+            // Nothing publishes and trims a V10 session's records, so the audit
+            // holds them all. Bounding it belongs to replay (plan P5).
+            self.store.set_hot_budget(usize::MAX);
+        }
+        self.continuation = Some(Box::new(state));
+        Ok(())
+    }
+
+    /// Commits events whose causes are all already committed, and returns their
+    /// identifiers in proposal-key order.
+    pub(crate) fn commit_batch(
+        &mut self,
+        time: SimulationTime,
+        phase: Phase,
+        mut events: Vec<CausalEventProposal>,
+    ) -> Result<Vec<TraceId>, RuntimeError> {
+        let Some(state) = self.continuation.as_mut() else {
+            return Ok(self.store.commit_batch(time, phase, events)?);
+        };
+        events.sort_by_key(CausalEventProposal::key);
+        if let Some(pair) = events
+            .windows(2)
+            .find(|pair| pair[0].key() == pair[1].key())
+        {
+            return Err(CausalCommitError::DuplicateProposalKey { key: pair[0].key() }.into());
+        }
+        let addressed = events
+            .iter()
+            .map(|event| {
+                Ok((
+                    state.event_address(time, event.kind())?,
+                    event.causes().to_vec(),
+                ))
+            })
+            .collect::<Result<Vec<_>, RuntimeError>>()?;
+        let recorded = match state.tap {
+            AuditTap::Full => Some(self.store.commit_batch(time, phase, events)?),
+            AuditTap::None => None,
+        };
+        let handles = addressed
+            .into_iter()
+            .map(|(address, causes)| state.table.commit(address, &causes))
+            .collect::<Result<Vec<_>, _>>()?;
+        if recorded.is_some_and(|recorded| recorded != handles) {
+            return Err(RuntimeError::InvalidSnapshot(
+                "records and handles were numbered differently",
+            ));
+        }
+        Ok(handles)
+    }
+
+    /// Commits a hydrology batch, whose events may cause one another.
+    ///
+    /// Handles are issued in the order the store issues identifiers: always the
+    /// least ready key first.
+    pub(crate) fn commit_dag(
+        &mut self,
+        time: SimulationTime,
+        phase: Phase,
+        events: Vec<CausalEventDagProposal>,
+        limits: CausalDagBatchLimits,
+    ) -> Result<BTreeMap<CausalEventProposalKey, TraceId>, RuntimeError> {
+        let Some(state) = self.continuation.as_mut() else {
+            return Ok(self
+                .store
+                .commit_dag_batch_for_transaction(time, phase, events, limits)?);
+        };
+        let mut ordered = events.iter().collect::<Vec<_>>();
+        ordered.sort_by_key(|event| event.key().clone());
+        let mut pending = BTreeMap::new();
+        for event in ordered {
+            let address = state.hydrology_address(time, event.key())?;
+            if pending
+                .insert(event.key().clone(), (address, event.causes().to_vec()))
+                .is_some()
+            {
+                return Err(RuntimeError::InvalidSnapshot(
+                    "a batch names one event twice",
+                ));
+            }
+        }
+        let recorded = match state.tap {
+            AuditTap::Full => Some(
+                self.store
+                    .commit_dag_batch_for_transaction(time, phase, events, limits)?,
+            ),
+            AuditTap::None => None,
+        };
+        let handles = commit_in_key_order(&mut state.table, pending)?;
+        if recorded.is_some_and(|recorded| recorded != handles) {
+            return Err(RuntimeError::InvalidSnapshot(
+                "records and handles were numbered differently",
+            ));
+        }
+        Ok(handles)
+    }
+
+    /// Opens a tick.
+    pub(crate) fn begin_tick(&mut self) -> Result<(), RuntimeError> {
+        if let Some(state) = self.continuation.as_mut() {
+            state.table.begin()?;
+        }
+        self.store.begin_transaction();
+        Ok(())
+    }
+
+    pub(crate) fn finish_tick(&mut self) -> Result<(), RuntimeError> {
+        self.store.end_transaction()?;
+        if let Some(state) = self.continuation.as_mut() {
+            state.table.finish()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn rollback_tick(&mut self) {
+        self.store.rollback_transaction();
+        if let Some(state) = self.continuation.as_mut() {
+            // A refused tick is retried, so its ordinals start over.
+            state.ordinals.clear();
+            state.ordinal_tick = 0;
+            // Only fails with no tick open, and then there is nothing to undo.
+            let _ = state.table.rollback();
+        }
+    }
+
+    /// Records that `anchor` is now the mana anchor.
+    pub(crate) fn move_anchor(&mut self, anchor: TraceId) -> Result<(), RuntimeError> {
+        if let Some(state) = self.continuation.as_mut() {
+            state.table.move_anchor(anchor)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `trace` is the mana anchor `anchor` or descends from it.
+    pub(crate) fn descends_from_anchor(&self, trace: TraceId, anchor: TraceId) -> bool {
+        match &self.continuation {
+            Some(state) => {
+                state.table.anchor() == Some(anchor) && state.table.descends_from_anchor(trace)
+            }
+            None => trace_descends_from(&self.store, trace, anchor),
+        }
+    }
+
+    /// The address the `index`th event of `kind` will take, counting from the
+    /// first of that kind this tick. `None` in a V9 session.
+    pub(crate) fn pending_address(
+        &self,
+        time: SimulationTime,
+        kind: EventKindId,
+        index: u32,
+    ) -> Result<Option<EventAddressV1>, RuntimeError> {
+        let Some(state) = &self.continuation else {
+            return Ok(None);
+        };
+        let (producer, operation) = event_scope(time, kind)?;
+        let issued = if state.ordinal_tick == time.raw() {
+            state
+                .ordinals
+                .get(&(producer, operation, 0, 0))
+                .copied()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        Ok(Some(EventAddressV1 {
+            completed_tick: time.raw(),
+            stable_producer_id: producer,
+            operation_schema_id: operation,
+            stable_subject_id: 0,
+            operation_ordinal: issued
+                .checked_add(index)
+                .ok_or(CausalCommitError::IdentifierExhausted)?,
+            substage: 0,
+        }))
+    }
+}
+
+impl RuntimeState {
+    /// Switches a freshly bootstrapped state to the V10 ledger.
+    pub(crate) fn enter_continuation(&mut self, tap: AuditTap) -> Result<(), RuntimeError> {
+        if self.advanced_through.raw() != 0 {
+            return Err(RuntimeError::InvalidSnapshot(
+                "only a fresh world can enter the V10 ledger",
+            ));
+        }
+        // Every carrier a continuation value can be anchored to.
+        let mut carriers = Vec::new();
+        for (chunk, field) in self.hydrology.fields.fields() {
+            carriers.push(HydrologyCarrierKey::ResolutionChunk(*chunk).encode());
+            for ordinal in 0..field.cells().len() {
+                let ordinal = u16::try_from(ordinal)
+                    .map_err(|_| RuntimeError::InvalidSnapshot("a chunk has too many cells"))?;
+                let cell = HydrologyCellKey::new(*chunk, ordinal).map_err(|_| {
+                    RuntimeError::InvalidSnapshot("a hydrology cell has no carrier key")
+                })?;
+                carriers.push(HydrologyCarrierKey::Cell(cell).encode());
+            }
+        }
+        carriers.extend(
+            self.hydrology
+                .conveyance
+                .edges()
+                .keys()
+                .map(|edge| HydrologyCarrierKey::Edge(*edge).encode()),
+        );
+        self.traces
+            .enter_continuation(tap, carriers, self.latest_mana_trace)
+    }
+}
+
+/// Commits a batch with local causes in the store's order.
+fn commit_in_key_order(
+    table: &mut CausalHandleTable,
+    mut pending: BTreeMap<CausalEventProposalKey, (EventAddressV1, Vec<CausalEventDagCause>)>,
+) -> Result<BTreeMap<CausalEventProposalKey, TraceId>, RuntimeError> {
+    let mut waiting = BTreeMap::<CausalEventProposalKey, usize>::new();
+    let mut dependents = BTreeMap::<CausalEventProposalKey, Vec<CausalEventProposalKey>>::new();
+    let mut ready = BTreeSet::new();
+    for (key, (_, causes)) in &pending {
+        let mut local = 0;
+        for cause in causes {
+            let CausalEventDagCause::Local(parent) = cause else {
+                continue;
+            };
+            if !pending.contains_key(parent) {
+                return Err(RuntimeError::InvalidSnapshot(
+                    "a batch names an event it does not hold",
+                ));
+            }
+            dependents
+                .entry(parent.clone())
+                .or_default()
+                .push(key.clone());
+            local += 1;
+        }
+        if local == 0 {
+            ready.insert(key.clone());
+        } else {
+            waiting.insert(key.clone(), local);
+        }
+    }
+    let mut handles = BTreeMap::new();
+    while let Some(key) = ready.pop_first() {
+        let Some((address, causes)) = pending.remove(&key) else {
+            continue;
+        };
+        let parents = causes
+            .iter()
+            .map(|cause| match cause {
+                CausalEventDagCause::Existing(trace) => Ok(*trace),
+                CausalEventDagCause::Local(parent) => {
+                    handles
+                        .get(parent)
+                        .copied()
+                        .ok_or(RuntimeError::InvalidSnapshot(
+                            "a parent was not committed before its child",
+                        ))
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let handle = table.commit(address, &parents)?;
+        for dependent in dependents.remove(&key).unwrap_or_default() {
+            if let Some(left) = waiting.get_mut(&dependent) {
+                *left -= 1;
+                if *left == 0 {
+                    ready.insert(dependent);
+                }
+            }
+        }
+        handles.insert(key, handle);
+    }
+    if !pending.is_empty() {
+        return Err(RuntimeError::InvalidSnapshot("a batch is cyclic"));
+    }
+    Ok(handles)
+}
+
+#[cfg(test)]
+mod tests;

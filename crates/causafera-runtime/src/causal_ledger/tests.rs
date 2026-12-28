@@ -1,0 +1,375 @@
+//! A V10 session must compute exactly what a V9 session computes, causes
+//! included, while reading nothing from history.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use causafera_core::{
+    CausalEffect, CausalHistoryReader, CausalTarget, CausalTraceStore, HistoryAnchor,
+    HistoryAnchorFields, HistoryDurability, HistoryError, HistoryFrontier, HistoryPage,
+    HistoryQuery, HistoryRecord, OwnedCausalRecord, Phase, StateFingerprint,
+};
+use causafera_types::{
+    ChartChunkCoord, ChunkCoord, EventId, EventKindId, SimulationTime, StateObjectKindId,
+    StatePropertyId, TraceId,
+};
+
+use super::*;
+use crate::benchmark::production_loop_config;
+use crate::digest_inventory::support_hydrology;
+use crate::{
+    EXPERIMENT_RECIPE_MANA_SOURCE_POLICY_SCHEMA_V1, ExperimentRecipeManaSource,
+    ExperimentRecipeManaSourceRecipe, Runtime, RuntimeConfig,
+};
+
+fn sourced(mut config: RuntimeConfig) -> RuntimeConfig {
+    let chunk = ChartChunkCoord::new(config.chart_id, ChunkCoord::new(0, 0, 0));
+    config.experiment_recipe_mana_sources = ExperimentRecipeManaSourceRecipe {
+        records: vec![ExperimentRecipeManaSource {
+            source_record_id: 1,
+            enabled: true,
+            scheduled_tick: 2,
+            target_chunk: chunk,
+            cell_index: 0,
+            amount: 500,
+            per_record_maximum: 500,
+            policy_schema_id: EXPERIMENT_RECIPE_MANA_SOURCE_POLICY_SCHEMA_V1,
+        }],
+        recipe_budget: 500,
+    };
+    config
+}
+
+/// Every continuation and recipe field, with each causal reference written as
+/// the address it stands for. Evidence and telemetry, which the V9→V10
+/// contract lets differ, are named and dropped: a new field fails to compile
+/// here until someone says which it is.
+fn projection(state: &RuntimeState, address: &dyn Fn(TraceId) -> String) -> Vec<String> {
+    let RuntimeState {
+        config,
+        // How references are held, and V9's persistence of them.
+        traces: _,
+        history: _,
+        tick_history: _,
+        tick_undo: _,
+        mana,
+        thermal_fields,
+        thermal_active_region,
+        // Derived evidence.
+        thermal_boundary_records: _,
+        thermal_reservoirs,
+        thermal_parameters,
+        pending_thermal_injections,
+        hydrology,
+        thermal_receipts: _,
+        thermal_conservation_receipts: _,
+        resolution,
+        resolution_policy,
+        carrier_adapters,
+        active_chunks,
+        actors,
+        actor_ancestry,
+        actor_objects,
+        population_aggregates,
+        aggregate_actor_pool,
+        bootstrap,
+        actor_action_bounds,
+        pending_samples,
+        pattern_history,
+        material_surfaces,
+        pending_material_surface_changes,
+        material_surface_transitions: _,
+        material_surface_gate_transitions: _,
+        material_surface_thermal_transitions: _,
+        latest_physical_trace,
+        latest_mana_trace,
+        executed_experiment_recipe_mana_sources,
+        advanced_through,
+        // Telemetry.
+        physical_events: _,
+        mana_cell_changes: _,
+        mana_physical_effects: _,
+        resolution_changes: _,
+        resolution_transitions: _,
+        perceived_actor_features: _,
+        subjective_actor_objects: _,
+        actor_actions_committed: _,
+        actor_actions_rejected: _,
+        population_births: _,
+        population_deaths: _,
+        population_movements: _,
+        actor_promotions: _,
+        actor_demotions: _,
+        material_activity_events: _,
+        next_actor_id,
+        last_mana_changes: _,
+        physical_scan_count: _,
+        failure,
+    } = state;
+    let crate::HydrologyRuntimeState {
+        enabled,
+        fields,
+        conveyance,
+        boundaries,
+        metrics,
+        active,
+        resolution: hydrology_resolution,
+        resolution_policy: hydrology_resolution_policy,
+        forcing,
+        registry,
+        // Allocates V9 aggregation nodes, which V10 does not have.
+        next_node_id: _,
+        receipts: _,
+        conservation_receipts: _,
+        retained_batches: _,
+    } = hydrology;
+    let mut sections = Vec::new();
+    macro_rules! section {
+        ($($value:ident),+) => {$(
+            sections.push(format!("{} = {:?}", stringify!($value), $value));
+        )+};
+    }
+    section!(
+        config,
+        mana,
+        thermal_fields,
+        thermal_active_region,
+        thermal_reservoirs,
+        thermal_parameters,
+        pending_thermal_injections,
+        enabled,
+        fields,
+        conveyance,
+        boundaries,
+        metrics,
+        active,
+        hydrology_resolution,
+        hydrology_resolution_policy,
+        forcing,
+        registry,
+        resolution,
+        resolution_policy,
+        carrier_adapters,
+        active_chunks,
+        actors,
+        actor_ancestry,
+        actor_objects,
+        population_aggregates,
+        aggregate_actor_pool,
+        bootstrap,
+        actor_action_bounds,
+        pending_samples,
+        pattern_history,
+        material_surfaces,
+        pending_material_surface_changes,
+        latest_physical_trace,
+        latest_mana_trace,
+        executed_experiment_recipe_mana_sources,
+        advanced_through,
+        next_actor_id,
+        failure
+    );
+    sections
+        .into_iter()
+        .map(|section| addressed(&section, address))
+        .collect()
+}
+
+fn addressed(section: &str, address: &dyn Fn(TraceId) -> String) -> String {
+    const OPEN: &str = "TraceId(";
+    let mut out = String::with_capacity(section.len());
+    let mut rest = section;
+    while let Some(at) = rest.find(OPEN) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + OPEN.len()..];
+        let close = rest.find(')').expect("a closed identifier");
+        let raw = rest[..close].parse().expect("a numeric identifier");
+        out.push_str(&address(TraceId::new(raw)));
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn assert_same_sections(tick: u64, name: &str, expected: &[String], found: &[String]) {
+    assert_eq!(expected.len(), found.len());
+    for (expected, found) in expected.iter().zip(found) {
+        if expected != found {
+            let at = expected
+                .bytes()
+                .zip(found.bytes())
+                .position(|(a, b)| a != b)
+                .unwrap_or_else(|| expected.len().min(found.len()));
+            let from = at.saturating_sub(160);
+            panic!(
+                "{name}, tick {tick}:\nV9  …{}\nV10 …{}",
+                &expected[from..(at + 160).min(expected.len())],
+                &found[from..(at + 160).min(found.len())],
+            );
+        }
+    }
+}
+
+/// A store that fails the moment anything asks it for a record.
+#[derive(Debug)]
+struct SealedHistory {
+    events: u64,
+    sealed: AtomicBool,
+}
+
+impl SealedHistory {
+    fn refuse(&self) {
+        assert!(
+            !self.sealed.load(Ordering::SeqCst),
+            "a V10 tick read causal history"
+        );
+    }
+}
+
+impl CausalHistoryReader for SealedHistory {
+    fn anchor(&self) -> Result<HistoryAnchor, HistoryError> {
+        self.refuse();
+        let last = self.events - 1;
+        HistoryAnchor::new(HistoryAnchorFields {
+            namespace: [0x51; 16],
+            logical_generation: 1,
+            durable_generation: 0,
+            checkpoint_digest: [0; 32],
+            frontier: HistoryFrontier::new(
+                self.events,
+                EventId::new(last),
+                TraceId::new(last),
+                SimulationTime::new(0),
+            ),
+            logical_digest: [0x52; 32],
+            storage_root: [0; 32],
+            physical_digest_schema: crate::CURRENT_DIGEST_SCHEMA_VERSION.raw(),
+            history_digest_schema: crate::CURRENT_DIGEST_SCHEMA_VERSION.raw(),
+            evidence_manifest_digest: [0; 32],
+            durability: HistoryDurability::GroupCommit {
+                max_ticks: 32,
+                max_wall_time_ms: 250,
+            },
+        })
+    }
+
+    fn event(&self, trace_id: TraceId) -> Result<Option<OwnedCausalRecord>, HistoryError> {
+        self.refuse();
+        OwnedCausalRecord::new(
+            trace_id.raw(),
+            EventId::new(trace_id.raw()),
+            trace_id,
+            SimulationTime::new(0),
+            Phase::Physics,
+            EventKindId::new(1),
+            Vec::new(),
+            vec![
+                CausalEffect::new(
+                    CausalTarget::new(StateObjectKindId::new(1), 0, StatePropertyId::new(1)),
+                    StateFingerprint::new([0; 32]),
+                    StateFingerprint::new([1; 32]),
+                )
+                .expect("effect"),
+            ],
+        )
+        .map(Some)
+    }
+
+    fn event_by_id(&self, event_id: EventId) -> Result<Option<OwnedCausalRecord>, HistoryError> {
+        self.event(TraceId::new(event_id.raw()))
+    }
+
+    fn records(&self, _query: HistoryQuery) -> Result<HistoryPage<HistoryRecord>, HistoryError> {
+        self.refuse();
+        Err(HistoryError::ArithmeticOverflow)
+    }
+}
+
+/// Replaces the genesis store with one that may not be read.
+fn seal_history(runtime: &Runtime) {
+    let mut state = runtime.state.lock().expect("state");
+    let history = Arc::new(SealedHistory {
+        events: state.traces.next_trace_id(),
+        sealed: AtomicBool::new(false),
+    });
+    let store = CausalTraceStore::with_cold_reader(history.clone(), 1 << 20, Vec::new())
+        .expect("sealed store");
+    *state.traces.store_mut() = store;
+    history.sealed.store(true, Ordering::SeqCst);
+}
+
+/// Runs V9, V10 with full audit and V10 without audit side by side and compares
+/// their continuations after every tick.
+fn assert_v10_matches_v9(name: &str, config: RuntimeConfig, ticks: u64) {
+    let mut legacy = Runtime::new(config.clone()).expect("V9");
+    let mut full = Runtime::new_continuation(config.clone(), AuditTap::Full).expect("full");
+    let mut none = Runtime::new_continuation(config, AuditTap::None).expect("none");
+    seal_history(&none);
+    for tick in 0..=ticks {
+        if tick > 0 {
+            legacy.tick().expect("V9 tick");
+            full.tick().expect("audited tick");
+            none.tick().expect("unaudited tick");
+        }
+        let legacy = legacy.state.lock().expect("state");
+        let full = full.state.lock().expect("state");
+        let none = none.state.lock().expect("state");
+        // The audited session stores what V9 stores, under the same numbers, so
+        // its table names V9's references too.
+        assert_eq!(legacy.traces.next_trace_id(), full.traces.next_trace_id());
+        let name_in = |state: &RuntimeState, trace| {
+            format!("{:?}", state.traces.address(trace).expect("a held handle"))
+        };
+        let expected = projection(&legacy, &|trace| name_in(&full, trace));
+        assert!(
+            expected
+                .iter()
+                .any(|section| section.contains("EventAddressV1"))
+        );
+        let audited = projection(&full, &|trace| name_in(&full, trace));
+        assert_same_sections(tick, name, &expected, &audited);
+        let unaudited = projection(&none, &|trace| name_in(&none, trace));
+        assert_same_sections(tick, name, &expected, &unaudited);
+    }
+}
+
+#[test]
+fn a_v10_run_of_the_production_loop_matches_v9() {
+    assert_v10_matches_v9("loop", sourced(production_loop_config(7)), 8);
+}
+
+#[test]
+fn a_v10_wet_run_matches_v9() {
+    assert_v10_matches_v9("wet", sourced(support_hydrology::wet_runtime_config()), 3);
+}
+
+#[test]
+fn every_address_of_a_run_is_unique_and_ordered_by_the_frozen_table() {
+    let mut runtime = Runtime::new_continuation(
+        sourced(support_hydrology::wet_runtime_config()),
+        AuditTap::Full,
+    )
+    .expect("full");
+    runtime.run_ticks(3).expect("run");
+    let state = runtime.state.lock().expect("state");
+    let order = crate::v10_ordering_table().expect("ordering table");
+    let mut seen = BTreeSet::new();
+    let mut ticked = 0;
+    for raw in 0..state.traces.next_trace_id() {
+        let address = state.traces.address(TraceId::new(raw)).expect("held");
+        assert!(seen.insert(address), "{address:?} names two events");
+        // Hydrology's V9 aggregation events are not V10 operations.
+        let event = state
+            .traces
+            .event(TraceId::new(raw))
+            .expect("readable")
+            .expect("stored");
+        if address.completed_tick == 0 || crate::DERIVED_EVENT_KINDS.contains(&event.kind().raw()) {
+            continue;
+        }
+        order.order_key(address).expect("a registered operation");
+        ticked += 1;
+    }
+    assert!(ticked > 1_000);
+}

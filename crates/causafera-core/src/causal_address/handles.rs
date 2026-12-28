@@ -71,6 +71,11 @@ impl CausalHandleTable {
         self.entries.get(&handle).map(|entry| entry.address)
     }
 
+    /// The number the next committed event will take.
+    pub fn next_handle(&self) -> u64 {
+        self.issued
+    }
+
     pub fn anchor(&self) -> Option<TraceId> {
         self.anchor
     }
