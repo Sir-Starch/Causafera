@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::marker::PhantomData;
 
 use causafera_core::{CausalEventDagCause, CausalEventProposalKey, StateFingerprint};
 use causafera_geography::{
@@ -26,6 +27,36 @@ use super::{
     HydrologyTransferReceipt, forcing_applied_fingerprint, forcing_settlement_fingerprint, process,
     substage, volume_fingerprint,
 };
+use super::{HydrologyForcingAccount, HydrologyNumericTick, HydrologyOrigin};
+
+/// Whether a run of the solver records why, besides what.
+///
+/// Both kinds take the same branches through the same arithmetic. A witnessed
+/// run also builds events, receipts and coarse records; nothing it builds is
+/// read back by any calculation.
+trait Witnessing {
+    const ON: bool;
+}
+
+struct Witnessed;
+
+impl Witnessing for Witnessed {
+    const ON: bool = true;
+}
+
+struct Unwitnessed;
+
+impl Witnessing for Unwitnessed {
+    const ON: bool = false;
+}
+
+/// The buckets of one cell that carry an anchor, in the order they are reported.
+const CELL_ANCHORS: [HydrologyBucket; 4] = [
+    HydrologyBucket::Surface,
+    HydrologyBucket::Soil,
+    HydrologyBucket::Groundwater,
+    HydrologyBucket::ForcingInput,
+];
 
 /// The hydrology lattice is the terrain lattice, so an ordinal means the same
 /// cell in both. If that ever stopped holding, every head in the solver would be
@@ -126,6 +157,19 @@ struct CellWork {
     terminal_forcing: Option<CausalEventProposalKey>,
     forcing_fingerprint: StateFingerprint,
     et_demand: WaterVolume,
+    /// The last operation to change each of [`CELL_ANCHORS`].
+    origins: [Option<HydrologyOrigin>; 4],
+}
+
+impl CellWork {
+    fn mark(&mut self, bucket: HydrologyBucket, substage_ordinal: u8, process_kind: u32) {
+        if let Some(slot) = CELL_ANCHORS.iter().position(|anchor| *anchor == bucket) {
+            self.origins[slot] = Some(HydrologyOrigin {
+                substage: substage_ordinal,
+                process_kind,
+            });
+        }
+    }
 }
 
 /// One cell's accumulating forcing shares, before it is settled.
@@ -143,9 +187,12 @@ struct SettlementWork {
     origins: BTreeSet<TraceId>,
 }
 
-struct Batch {
+struct Batch<W> {
+    witnessing: PhantomData<W>,
     tick: u64,
     batch_sequence: u64,
+    /// How many transfers were evaluated, whether or not each was recorded.
+    transfers: usize,
     receipts: Vec<HydrologyTransferReceipt>,
     events: Vec<HydrologyEventPlan>,
     cell_changes: Vec<HydrologyCellChange>,
@@ -161,6 +208,22 @@ struct Batch {
     pending_exports: Vec<PendingExport>,
 }
 
+impl<W: Witnessing> Batch<W> {
+    /// Count one evaluated transfer and refuse one that accepted more than was
+    /// asked. That would be water no ledger term accounts for.
+    fn evaluate(
+        &mut self,
+        requested: WaterVolume,
+        accepted: WaterVolume,
+    ) -> Result<(), HydrologyError> {
+        requested
+            .checked_sub(accepted)
+            .map_err(|_| HydrologyError::AcceptedExceedsRequested)?;
+        self.transfers += 1;
+        Ok(())
+    }
+}
+
 /// One accepted open-boundary export, before substage 8 records it.
 struct PendingExport {
     donor: HydrologyCellKey,
@@ -172,7 +235,7 @@ struct PendingExport {
     source_before: WaterVolume,
     source_after: WaterVolume,
     /// The routing settlement event that actually removed the water.
-    event: CausalEventProposalKey,
+    event: Option<CausalEventProposalKey>,
 }
 
 /// One conveyance edge's running state through a tick.
@@ -195,6 +258,7 @@ struct EdgeWork {
     last_change_before: WaterVolume,
     reference: CausalEventDagCause,
     terminal: Option<CausalEventProposalKey>,
+    origin: Option<HydrologyOrigin>,
 }
 
 fn build_edge_work(graph: &HydrologyConveyanceGraph) -> BTreeMap<HydrologyEdgeKey, EdgeWork> {
@@ -217,6 +281,7 @@ fn build_edge_work(graph: &HydrologyConveyanceGraph) -> BTreeMap<HydrologyEdgeKe
                     last_change_before: edge.last_change_before(),
                     reference: CausalEventDagCause::Existing(edge.last_change()),
                     terminal: None,
+                    origin: None,
                 },
             )
         })
@@ -238,6 +303,68 @@ impl HydrologyEvolutionModel {
         Self::propose_inner(state, request, None)
     }
 
+    /// Evolve one tick's numbers without recording why.
+    ///
+    /// The same substages through the same arithmetic as [`Self::propose`],
+    /// refusing the same inputs. It builds no event, receipt, coarse record or
+    /// proposal key, so the limits on an event's width do not apply to it.
+    pub fn advance(
+        state: &HydrologyFieldSet,
+        request: HydrologyEvolutionRequest<'_>,
+    ) -> Result<HydrologyNumericTick, HydrologyError> {
+        Self::advance_inner(state, request, None)
+    }
+
+    /// [`Self::advance`] with the diagnostic copies of
+    /// [`Self::propose_observed`].
+    pub fn advance_observed(
+        state: &HydrologyFieldSet,
+        request: HydrologyEvolutionRequest<'_>,
+        mut observer: impl FnMut(HydrologySubstageProjection),
+    ) -> Result<HydrologyNumericTick, HydrologyError> {
+        Self::advance_inner(state, request, Some(&mut observer))
+    }
+
+    fn advance_inner(
+        state: &HydrologyFieldSet,
+        request: HydrologyEvolutionRequest<'_>,
+        observer: Option<&mut dyn FnMut(HydrologySubstageProjection)>,
+    ) -> Result<HydrologyNumericTick, HydrologyError> {
+        let _cost = causafera_core::cost_profile::span("hydrology.advance");
+        let tick = request.tick;
+        let run = run::<Unwitnessed>(state, request, observer)?;
+
+        let mut cell_origins = Vec::new();
+        for (chunk, entries) in &run.work {
+            for (ordinal, entry) in entries.iter().enumerate() {
+                let cell = HydrologyCellKey::new(*chunk, ordinal as u16)?;
+                for (bucket, origin) in CELL_ANCHORS.iter().zip(entry.origins) {
+                    if let Some(origin) = origin {
+                        cell_origins.push((cell, *bucket, origin));
+                    }
+                }
+            }
+        }
+        let edge_origins = run
+            .edges
+            .iter()
+            .filter_map(|(key, edge)| edge.origin.map(|origin| (*key, origin)))
+            .collect();
+
+        Ok(HydrologyNumericTick {
+            tick,
+            batch_sequence: run.batch.batch_sequence,
+            after_state: run.after_state,
+            after_conveyance: run.after_conveyance,
+            applied_forcing: run.applied_forcing,
+            forcing_accounts: run.accounts,
+            cell_origins,
+            edge_origins,
+            transfer_count: run.batch.transfers,
+            conservation: run.conservation,
+        })
+    }
+
     /// Observe completed numerical substages of the same legacy proposal implementation.
     ///
     /// The callback receives owned, non-authoritative copies and cannot modify working state.
@@ -254,216 +381,38 @@ impl HydrologyEvolutionModel {
     fn propose_inner(
         state: &HydrologyFieldSet,
         request: HydrologyEvolutionRequest<'_>,
-        mut observer: Option<&mut dyn FnMut(HydrologySubstageProjection)>,
+        observer: Option<&mut dyn FnMut(HydrologySubstageProjection)>,
     ) -> Result<HydrologyEvolutionProposal, HydrologyError> {
         let _cost = causafera_core::cost_profile::span("legacy.hydrology.propose");
+        let tick = request.tick;
+        let Run {
+            batch,
+            work,
+            edges,
+            applied_forcing,
+            accounts,
+            coarse_processes,
+            after_state,
+            after_conveyance,
+            conservation,
+        } = run::<Witnessed>(state, request, observer)?;
 
-        let batch_sequence = state
-            .batch_sequence()
-            .checked_add(1)
-            .ok_or(WaterVolumeError::Overflow)?;
-        let mut batch = Batch {
-            tick: request.tick,
-            batch_sequence,
-            receipts: Vec::new(),
-            events: Vec::new(),
-            cell_changes: Vec::new(),
-            edge_changes: Vec::new(),
-            accepted_precipitation: WaterAccumulator::ZERO,
-            accepted_external_inflow: WaterAccumulator::ZERO,
-            accepted_evapotranspiration: WaterAccumulator::ZERO,
-            boundary_exports: WaterAccumulator::ZERO,
-            pending_exports: Vec::new(),
-        };
-
-        // The chart of every resident chunk must have a registered metric, and
-        // every resident chunk must have the terrain its heads are measured
-        // against. The field set already checked the metric at construction;
-        // re-checking here keeps the solver honest about its own preconditions
-        // rather than trusting a caller-built value object.
-        for chunk in state.fields().keys() {
-            request.metrics.get(chunk.chart)?;
-            let terrain = request
-                .terrain
-                .get(chunk)
-                .ok_or(HydrologyError::TerrainMissing)?;
-            if terrain.chunk() != chunk.chunk {
-                return Err(HydrologyError::TerrainChunkMismatch);
-            }
-        }
-        // The request's own idea of which chunks are resident has to be the field
-        // set it was handed. Without this the active region would be decoration:
-        // a solver that routed over a chunk the request does not consider
-        // resident would be exchanging water across an edge of the world.
-        if request.active.resident_chunks().len() != state.fields().len()
-            || !state
-                .fields()
-                .keys()
-                .all(|chunk| request.active.resident_chunks().contains(chunk))
-        {
-            return Err(HydrologyError::ResidencyMismatch);
-        }
-
-        let plan = HydrologyResolutionPlan::build(
-            state,
-            request.boundaries,
-            request.metrics,
-            request.resolution,
-            request.resolution_policy,
-        )?;
-
-        let mut work = build_work(state);
-        let mut edges = build_edge_work(request.conveyance);
-        let mut applied_forcing = Vec::new();
-        let mut coarse_processes = Vec::new();
-        let mut settlements = substage_forcing(
-            &mut batch,
-            &mut work,
-            state,
-            &request,
-            &plan,
-            &mut coarse_processes,
-            &mut applied_forcing,
-        )?;
-        observe(&mut observer, substage::FORCING, &work, &edges, &batch);
-        substage_infiltration(&mut batch, &mut work, state, &plan)?;
-        coarse_vertical_pass(
-            &mut batch,
-            &mut work,
-            state,
-            &plan,
-            &mut coarse_processes,
-            &COARSE_INFILTRATION,
-        )?;
-        observe(&mut observer, substage::INFILTRATION, &work, &edges, &batch);
-        substage_percolation(&mut batch, &mut work, state, &plan)?;
-        coarse_vertical_pass(
-            &mut batch,
-            &mut work,
-            state,
-            &plan,
-            &mut coarse_processes,
-            &COARSE_PERCOLATION,
-        )?;
-        observe(&mut observer, substage::PERCOLATION, &work, &edges, &batch);
-        substage_evapotranspiration(&mut batch, &mut work, &mut settlements, &plan)?;
-        coarse_evapotranspiration(
-            &mut batch,
-            &mut work,
-            &plan,
-            &mut settlements,
-            &mut coarse_processes,
-        )?;
-        let settlements = finalise_settlements(&mut batch, &mut work, settlements)?;
-        observe(
-            &mut observer,
-            substage::EVAPOTRANSPIRATION,
-            &work,
-            &edges,
-            &batch,
-        );
-        route(
-            &mut batch,
-            &mut work,
-            &mut edges,
-            state,
-            &request,
-            &plan,
-            &SURFACE_CHANNEL,
-        )?;
-        observe(
-            &mut observer,
-            substage::SURFACE_ROUTING,
-            &work,
-            &edges,
-            &batch,
-        );
-        route(
-            &mut batch,
-            &mut work,
-            &mut edges,
-            state,
-            &request,
-            &plan,
-            &GROUNDWATER_CHANNEL,
-        )?;
-        observe(
-            &mut observer,
-            substage::GROUNDWATER_ROUTING,
-            &work,
-            &edges,
-            &batch,
-        );
-        substage_conveyance(&mut batch, &mut work, &mut edges, state, &request)?;
-        observe(
-            &mut observer,
-            substage::CONVEYANCE_ROUTING,
-            &work,
-            &edges,
-            &batch,
-        );
-        substage_boundary_export(&mut batch)?;
-        observe(
-            &mut observer,
-            substage::BOUNDARY_EXPORT,
-            &work,
-            &edges,
-            &batch,
-        );
-
-        if batch.receipts.len() > request.limits.max_transfers_per_tick {
-            return Err(HydrologyError::TransferLimitExceeded {
-                count: batch.receipts.len(),
-                max: request.limits.max_transfers_per_tick,
-            });
-        }
-        // The trace store enforces these caps too, and would reject the batch
-        // atomically. Checking here means a proposal the store cannot possibly
-        // commit is never handed back as if it were valid.
-        for event in &batch.events {
-            // A fine allocation event gains one more cause when the runtime
-            // resolves its coarse process, so the cap is checked against the
-            // committed width and not against the width the domain can see.
-            let causes = event.causes.len() + usize::from(event.coarse_process.is_some());
-            if causes > request.limits.max_causes_per_event {
-                return Err(HydrologyError::EventCauseLimitExceeded {
-                    count: causes,
-                    max: request.limits.max_causes_per_event,
-                });
-            }
-            if event.effects.len() > request.limits.max_effects_per_event {
-                return Err(HydrologyError::EventEffectLimitExceeded {
-                    count: event.effects.len(),
-                    max: request.limits.max_effects_per_event,
-                });
-            }
-        }
-
-        // The accepted group total and the sum of the fine grants have to agree
-        // exactly. A coarse process that allocated a different amount than it
-        // accepted would be a source or a sink wearing a group's name, and the
-        // terminal residual alone could not say which group produced it.
-        for coarse in &coarse_processes {
-            let mut granted = WaterAccumulator::ZERO;
-            for member in &coarse.members {
-                granted = granted.add(member.granted)?;
-            }
-            if granted.get() != coarse.accepted_total {
-                return Err(HydrologyError::ResolutionAllocationMismatch);
-            }
-        }
-
-        let after_state = build_after_state(state, &work, request.metrics, batch_sequence)?;
-        let after_conveyance = build_after_conveyance(&edges)?;
-        let conservation = build_conservation(
-            &batch,
-            state,
-            &after_state,
-            request.conveyance,
-            &after_conveyance,
-        )?;
-        conservation.require_balanced()?;
-        observe(&mut observer, substage::CONSERVATION, &work, &edges, &batch);
+        let settlements = accounts
+            .into_iter()
+            .map(|account| {
+                Ok(HydrologyForcingSettlement {
+                    settlement_event: settlement_key(account.cell)?,
+                    cell: account.cell,
+                    allocations: account.allocations,
+                    accepted_source: account.accepted_source,
+                    rejected_source: account.rejected_source,
+                    accepted_et: account.accepted_et,
+                    unmet_et: account.unmet_et,
+                    fingerprint_before: account.fingerprint_before,
+                    fingerprint_after: account.fingerprint_after,
+                })
+            })
+            .collect::<Result<Vec<_>, HydrologyError>>()?;
 
         let terminal_leaves = collect_terminal_leaves(&work, &edges, &batch.events);
 
@@ -477,8 +426,8 @@ impl HydrologyEvolutionModel {
             coarse_processes.len() as u64,
         );
         Ok(HydrologyEvolutionProposal::new(HydrologyProposalParts {
-            tick: request.tick,
-            batch_sequence,
+            tick,
+            batch_sequence: batch.batch_sequence,
             after_state,
             after_conveyance,
             applied_forcing,
@@ -494,12 +443,256 @@ impl HydrologyEvolutionModel {
     }
 }
 
-fn observe(
+/// One tick's substages, shared by the witnessed and the numeric entry points.
+struct Run<W> {
+    batch: Batch<W>,
+    work: BTreeMap<ChartChunkCoord, Vec<CellWork>>,
+    edges: BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    applied_forcing: Vec<(u64, u64)>,
+    accounts: Vec<HydrologyForcingAccount>,
+    coarse_processes: Vec<HydrologyCoarseProcess>,
+    after_state: HydrologyFieldSet,
+    after_conveyance: HydrologyConveyanceGraph,
+    conservation: HydrologyConservationReceipt,
+}
+
+fn run<W: Witnessing>(
+    state: &HydrologyFieldSet,
+    request: HydrologyEvolutionRequest<'_>,
+    mut observer: Option<&mut dyn FnMut(HydrologySubstageProjection)>,
+) -> Result<Run<W>, HydrologyError> {
+    let batch_sequence = state
+        .batch_sequence()
+        .checked_add(1)
+        .ok_or(WaterVolumeError::Overflow)?;
+    let mut batch = Batch::<W> {
+        witnessing: PhantomData,
+        transfers: 0,
+        tick: request.tick,
+        batch_sequence,
+        receipts: Vec::new(),
+        events: Vec::new(),
+        cell_changes: Vec::new(),
+        edge_changes: Vec::new(),
+        accepted_precipitation: WaterAccumulator::ZERO,
+        accepted_external_inflow: WaterAccumulator::ZERO,
+        accepted_evapotranspiration: WaterAccumulator::ZERO,
+        boundary_exports: WaterAccumulator::ZERO,
+        pending_exports: Vec::new(),
+    };
+
+    // The chart of every resident chunk must have a registered metric, and
+    // every resident chunk must have the terrain its heads are measured
+    // against. The field set already checked the metric at construction;
+    // re-checking here keeps the solver honest about its own preconditions
+    // rather than trusting a caller-built value object.
+    for chunk in state.fields().keys() {
+        request.metrics.get(chunk.chart)?;
+        let terrain = request
+            .terrain
+            .get(chunk)
+            .ok_or(HydrologyError::TerrainMissing)?;
+        if terrain.chunk() != chunk.chunk {
+            return Err(HydrologyError::TerrainChunkMismatch);
+        }
+    }
+    // The request's own idea of which chunks are resident has to be the field
+    // set it was handed. Without this the active region would be decoration:
+    // a solver that routed over a chunk the request does not consider
+    // resident would be exchanging water across an edge of the world.
+    if request.active.resident_chunks().len() != state.fields().len()
+        || !state
+            .fields()
+            .keys()
+            .all(|chunk| request.active.resident_chunks().contains(chunk))
+    {
+        return Err(HydrologyError::ResidencyMismatch);
+    }
+
+    let plan = HydrologyResolutionPlan::build(
+        state,
+        request.boundaries,
+        request.metrics,
+        request.resolution,
+        request.resolution_policy,
+    )?;
+
+    let mut work = build_work(state);
+    let mut edges = build_edge_work(request.conveyance);
+    let mut applied_forcing = Vec::new();
+    let mut coarse_processes = Vec::new();
+    let mut settlements = substage_forcing(
+        &mut batch,
+        &mut work,
+        state,
+        &request,
+        &plan,
+        &mut coarse_processes,
+        &mut applied_forcing,
+    )?;
+    observe(&mut observer, substage::FORCING, &work, &edges, &batch);
+    substage_infiltration(&mut batch, &mut work, state, &plan)?;
+    coarse_vertical_pass(
+        &mut batch,
+        &mut work,
+        state,
+        &plan,
+        &mut coarse_processes,
+        &COARSE_INFILTRATION,
+    )?;
+    observe(&mut observer, substage::INFILTRATION, &work, &edges, &batch);
+    substage_percolation(&mut batch, &mut work, state, &plan)?;
+    coarse_vertical_pass(
+        &mut batch,
+        &mut work,
+        state,
+        &plan,
+        &mut coarse_processes,
+        &COARSE_PERCOLATION,
+    )?;
+    observe(&mut observer, substage::PERCOLATION, &work, &edges, &batch);
+    substage_evapotranspiration(&mut batch, &mut work, &mut settlements, &plan)?;
+    coarse_evapotranspiration(
+        &mut batch,
+        &mut work,
+        &plan,
+        &mut settlements,
+        &mut coarse_processes,
+    )?;
+    let accounts = finalise_settlements(&mut batch, &mut work, settlements)?;
+    observe(
+        &mut observer,
+        substage::EVAPOTRANSPIRATION,
+        &work,
+        &edges,
+        &batch,
+    );
+    route(
+        &mut batch,
+        &mut work,
+        &mut edges,
+        state,
+        &request,
+        &plan,
+        &SURFACE_CHANNEL,
+    )?;
+    observe(
+        &mut observer,
+        substage::SURFACE_ROUTING,
+        &work,
+        &edges,
+        &batch,
+    );
+    route(
+        &mut batch,
+        &mut work,
+        &mut edges,
+        state,
+        &request,
+        &plan,
+        &GROUNDWATER_CHANNEL,
+    )?;
+    observe(
+        &mut observer,
+        substage::GROUNDWATER_ROUTING,
+        &work,
+        &edges,
+        &batch,
+    );
+    substage_conveyance(&mut batch, &mut work, &mut edges, state, &request)?;
+    observe(
+        &mut observer,
+        substage::CONVEYANCE_ROUTING,
+        &work,
+        &edges,
+        &batch,
+    );
+    substage_boundary_export(&mut batch)?;
+    observe(
+        &mut observer,
+        substage::BOUNDARY_EXPORT,
+        &work,
+        &edges,
+        &batch,
+    );
+
+    if batch.transfers > request.limits.max_transfers_per_tick {
+        return Err(HydrologyError::TransferLimitExceeded {
+            count: batch.transfers,
+            max: request.limits.max_transfers_per_tick,
+        });
+    }
+    // The trace store enforces these caps too, and would reject the batch
+    // atomically. Checking here means a proposal the store cannot possibly
+    // commit is never handed back as if it were valid.
+    for event in &batch.events {
+        // A fine allocation event gains one more cause when the runtime
+        // resolves its coarse process, so the cap is checked against the
+        // committed width and not against the width the domain can see.
+        let causes = event.causes.len() + usize::from(event.coarse_process.is_some());
+        if causes > request.limits.max_causes_per_event {
+            return Err(HydrologyError::EventCauseLimitExceeded {
+                count: causes,
+                max: request.limits.max_causes_per_event,
+            });
+        }
+        if event.effects.len() > request.limits.max_effects_per_event {
+            return Err(HydrologyError::EventEffectLimitExceeded {
+                count: event.effects.len(),
+                max: request.limits.max_effects_per_event,
+            });
+        }
+    }
+
+    let after_state = build_after_state(state, &work, request.metrics, batch_sequence)?;
+    let after_conveyance = build_after_conveyance(&edges)?;
+    let conservation = build_conservation(
+        &batch,
+        state,
+        &after_state,
+        request.conveyance,
+        &after_conveyance,
+    )?;
+    conservation.require_balanced()?;
+    observe(&mut observer, substage::CONSERVATION, &work, &edges, &batch);
+
+    Ok(Run {
+        batch,
+        work,
+        edges,
+        applied_forcing,
+        accounts,
+        coarse_processes,
+        after_state,
+        after_conveyance,
+        conservation,
+    })
+}
+
+/// The accepted group total and the sum of the fine grants have to agree
+/// exactly. A coarse process that allocated a different amount than it accepted
+/// would be a source or a sink wearing a group's name, and the terminal residual
+/// alone could not say which group produced it.
+fn require_exact_grants(
+    grants: impl Iterator<Item = i128>,
+    accepted_total: i128,
+) -> Result<(), HydrologyError> {
+    let mut granted = WaterAccumulator::ZERO;
+    for grant in grants {
+        granted = granted.add(grant)?;
+    }
+    if granted.get() != accepted_total {
+        return Err(HydrologyError::ResolutionAllocationMismatch);
+    }
+    Ok(())
+}
+
+fn observe<W: Witnessing>(
     observer: &mut Option<&mut dyn FnMut(HydrologySubstageProjection)>,
     substage: u8,
     work: &BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     edges: &BTreeMap<HydrologyEdgeKey, EdgeWork>,
-    batch: &Batch,
+    batch: &Batch<W>,
 ) {
     let Some(observer) = observer.as_mut() else {
         return;
@@ -563,6 +756,7 @@ fn build_work(state: &HydrologyFieldSet) -> BTreeMap<ChartChunkCoord, Vec<CellWo
                     terminal_forcing: None,
                     forcing_fingerprint: cell.forcing_input_fingerprint(),
                     et_demand: WaterVolume::ZERO,
+                    origins: [None; 4],
                 })
                 .collect();
             (*chunk, cells)
@@ -600,8 +794,8 @@ struct CoarseGrants {
     source: BTreeMap<(u64, u64, HydrologyCellKey), WaterVolume>,
 }
 
-fn substage_forcing(
-    batch: &mut Batch,
+fn substage_forcing<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     state: &HydrologyFieldSet,
     request: &HydrologyEvolutionRequest<'_>,
@@ -716,7 +910,9 @@ fn substage_forcing(
             };
 
             let entry = settlements.entry(cell).or_default();
-            entry.origins.insert(record.origin_trace());
+            if W::ON {
+                entry.origins.insert(record.origin_trace());
+            }
             entry.allocations.push(HydrologyForcingAllocation {
                 scheduled_tick: record.scheduled_tick(),
                 forcing_id: record.forcing_id(),
@@ -753,6 +949,10 @@ fn substage_forcing(
             }
         }
 
+        applied.push((record.scheduled_tick(), record.forcing_id()));
+        if !W::ON {
+            continue;
+        }
         // The record's own application event: one effect, one cause, its origin.
         batch.events.push(HydrologyEventPlan {
             key: CausalEventProposalKey::new(
@@ -786,7 +986,6 @@ fn substage_forcing(
                 ),
             }],
         });
-        applied.push((record.scheduled_tick(), record.forcing_id()));
     }
 
     coarse_source_pass(batch, work, state, plan, &queue, &mut grants, coarse)?;
@@ -818,6 +1017,9 @@ fn substage_forcing(
         settlement.surface_before = entry.before.surface;
         settlement.surface_after = entry.storage.surface;
 
+        if !W::ON {
+            continue;
+        }
         let key = settlement_key(*cell)?;
         entry.forcing_settlement = Some(key.clone());
         entry.terminal_forcing = Some(key.clone());
@@ -864,8 +1066,8 @@ fn members_of(
 /// the fine path would have accepted — that is the approximation resolution
 /// introduces — but it can never differ in *total water*, which is why the
 /// ceiling is a real capacity and not a scaling factor.
-fn coarse_source_pass(
-    batch: &mut Batch,
+fn coarse_source_pass<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     state: &HydrologyFieldSet,
     plan: &HydrologyResolutionPlan,
@@ -904,8 +1106,9 @@ fn coarse_source_pass(
         })?;
         let accepted_total = clamp_to_allocatable(candidate, &weights, &ceilings)?;
         let allocated = allocate_capped(accepted_total, &weights, &ceilings)?;
+        require_exact_grants(allocated.iter().map(|share| share.granted), accepted_total)?;
 
-        let mut record_members = Vec::with_capacity(members.len());
+        let mut record_members = Vec::new();
         for (member, share) in members.iter().zip(&allocated) {
             let granted = WaterVolume::from_i128(share.granted)?;
             let entry = cell_work(work, *member).expect("a group member is resident");
@@ -918,7 +1121,11 @@ fn coarse_source_pass(
             *running = running.checked_add(granted)?;
 
             let requested = WaterVolume::from_i128(share.weight)?;
-            if !requested.is_zero() || !granted.is_zero() {
+            let evaluated = !requested.is_zero() || !granted.is_zero();
+            if evaluated {
+                batch.evaluate(requested, granted)?;
+            }
+            if W::ON && evaluated {
                 batch
                     .receipts
                     .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
@@ -956,18 +1163,23 @@ fn coarse_source_pass(
                         batch.accepted_external_inflow.add_volume(granted)?;
                 }
             }
-            record_members.push(HydrologyCoarseMember {
-                cell: *member,
-                weight: share.weight,
-                ceiling: share.ceiling,
-                granted: share.granted,
-                references: vec![
-                    cell_work(work, *member)
-                        .expect("a group member is resident")
-                        .surface_ref
-                        .clone(),
-                ],
-            });
+            if W::ON {
+                record_members.push(HydrologyCoarseMember {
+                    cell: *member,
+                    weight: share.weight,
+                    ceiling: share.ceiling,
+                    granted: share.granted,
+                    references: vec![
+                        cell_work(work, *member)
+                            .expect("a group member is resident")
+                            .surface_ref
+                            .clone(),
+                    ],
+                });
+            }
+        }
+        if !W::ON {
+            continue;
         }
         coarse.push(HydrologyCoarseProcess {
             tick: batch.tick,
@@ -985,8 +1197,8 @@ fn coarse_source_pass(
     Ok(())
 }
 
-fn substage_infiltration(
-    batch: &mut Batch,
+fn substage_infiltration<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     state: &HydrologyFieldSet,
     plan: &HydrologyResolutionPlan,
@@ -1011,36 +1223,45 @@ fn substage_infiltration(
             }
             let room = entry.storage.soil.remaining_below(ground.soil_capacity());
             let accepted = requested.min(room);
-            let event = vertical_key(substage::INFILTRATION, process::INFILTRATION, cell)?;
 
             let surface_before = entry.storage.surface;
             let soil_before = entry.storage.soil;
             entry.storage.surface = surface_before.checked_sub(accepted)?;
             entry.storage.soil = soil_before.checked_add(accepted)?;
 
-            batch
-                .receipts
-                .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
-                    batch_sequence: batch.batch_sequence,
-                    tick: batch.tick,
-                    process_kind: process::INFILTRATION,
-                    source: HydrologyCarrierKey::Cell(cell),
-                    source_bucket: HydrologyBucket::Surface,
-                    target: HydrologyCarrierKey::Cell(cell),
-                    target_bucket: HydrologyBucket::Soil,
-                    requested,
-                    accepted,
-                    source_before: surface_before,
-                    source_after: entry.storage.surface,
-                    target_before: soil_before,
-                    target_after: entry.storage.soil,
-                    causal_parents: Vec::new(),
-                    forcing_origin: None,
-                    transfer_event: (!accepted.is_zero()).then(|| event.clone()),
-                    storage_event: (!accepted.is_zero()).then(|| event.clone()),
-                })?);
+            batch.evaluate(requested, accepted)?;
+            if W::ON {
+                let event = vertical_key(substage::INFILTRATION, process::INFILTRATION, cell)?;
+                batch
+                    .receipts
+                    .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
+                        batch_sequence: batch.batch_sequence,
+                        tick: batch.tick,
+                        process_kind: process::INFILTRATION,
+                        source: HydrologyCarrierKey::Cell(cell),
+                        source_bucket: HydrologyBucket::Surface,
+                        target: HydrologyCarrierKey::Cell(cell),
+                        target_bucket: HydrologyBucket::Soil,
+                        requested,
+                        accepted,
+                        source_before: surface_before,
+                        source_after: entry.storage.surface,
+                        target_before: soil_before,
+                        target_after: entry.storage.soil,
+                        causal_parents: Vec::new(),
+                        forcing_origin: None,
+                        transfer_event: (!accepted.is_zero()).then(|| event.clone()),
+                        storage_event: (!accepted.is_zero()).then(|| event.clone()),
+                    })?);
+            }
 
             if accepted.is_zero() {
+                continue;
+            }
+            for bucket in [HydrologyBucket::Surface, HydrologyBucket::Soil] {
+                entry.mark(bucket, substage::INFILTRATION, process::INFILTRATION);
+            }
+            if !W::ON {
                 continue;
             }
             // Cites the forcing settlement when this cell had one, because that
@@ -1068,8 +1289,8 @@ fn substage_infiltration(
     Ok(())
 }
 
-fn substage_percolation(
-    batch: &mut Batch,
+fn substage_percolation<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     state: &HydrologyFieldSet,
     plan: &HydrologyResolutionPlan,
@@ -1095,36 +1316,45 @@ fn substage_percolation(
                 .groundwater
                 .remaining_below(ground.groundwater_capacity());
             let accepted = requested.min(room);
-            let event = vertical_key(substage::PERCOLATION, process::PERCOLATION, cell)?;
 
             let soil_before = entry.storage.soil;
             let groundwater_before = entry.storage.groundwater;
             entry.storage.soil = soil_before.checked_sub(accepted)?;
             entry.storage.groundwater = groundwater_before.checked_add(accepted)?;
 
-            batch
-                .receipts
-                .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
-                    batch_sequence: batch.batch_sequence,
-                    tick: batch.tick,
-                    process_kind: process::PERCOLATION,
-                    source: HydrologyCarrierKey::Cell(cell),
-                    source_bucket: HydrologyBucket::Soil,
-                    target: HydrologyCarrierKey::Cell(cell),
-                    target_bucket: HydrologyBucket::Groundwater,
-                    requested,
-                    accepted,
-                    source_before: soil_before,
-                    source_after: entry.storage.soil,
-                    target_before: groundwater_before,
-                    target_after: entry.storage.groundwater,
-                    causal_parents: Vec::new(),
-                    forcing_origin: None,
-                    transfer_event: (!accepted.is_zero()).then(|| event.clone()),
-                    storage_event: (!accepted.is_zero()).then(|| event.clone()),
-                })?);
+            batch.evaluate(requested, accepted)?;
+            if W::ON {
+                let event = vertical_key(substage::PERCOLATION, process::PERCOLATION, cell)?;
+                batch
+                    .receipts
+                    .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
+                        batch_sequence: batch.batch_sequence,
+                        tick: batch.tick,
+                        process_kind: process::PERCOLATION,
+                        source: HydrologyCarrierKey::Cell(cell),
+                        source_bucket: HydrologyBucket::Soil,
+                        target: HydrologyCarrierKey::Cell(cell),
+                        target_bucket: HydrologyBucket::Groundwater,
+                        requested,
+                        accepted,
+                        source_before: soil_before,
+                        source_after: entry.storage.soil,
+                        target_before: groundwater_before,
+                        target_after: entry.storage.groundwater,
+                        causal_parents: Vec::new(),
+                        forcing_origin: None,
+                        transfer_event: (!accepted.is_zero()).then(|| event.clone()),
+                        storage_event: (!accepted.is_zero()).then(|| event.clone()),
+                    })?);
+            }
 
             if accepted.is_zero() {
+                continue;
+            }
+            for bucket in [HydrologyBucket::Soil, HydrologyBucket::Groundwater] {
+                entry.mark(bucket, substage::PERCOLATION, process::PERCOLATION);
+            }
+            if !W::ON {
                 continue;
             }
             emit_vertical_event(
@@ -1173,8 +1403,8 @@ const COARSE_PERCOLATION: CoarseVertical = CoarseVertical {
 /// equation applied to that member — so the aggregate can round to a unit no
 /// single member could receive, which `clamp_to_ceilings` is what stops from
 /// becoming an invented transfer.
-fn coarse_vertical_pass(
-    batch: &mut Batch,
+fn coarse_vertical_pass<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     state: &HydrologyFieldSet,
     plan: &HydrologyResolutionPlan,
@@ -1231,8 +1461,9 @@ fn coarse_vertical_pass(
         };
         let accepted_total = clamp_to_allocatable(candidate, &weights, &ceilings)?;
         let allocated = allocate_capped(accepted_total, &weights, &ceilings)?;
+        require_exact_grants(allocated.iter().map(|share| share.granted), accepted_total)?;
 
-        let mut record_members = Vec::with_capacity(members.len());
+        let mut record_members = Vec::new();
         for (member, share) in members.iter().zip(&allocated) {
             let granted = WaterVolume::from_i128(share.granted)?;
             let requested = WaterVolume::from_i128(share.weight)?;
@@ -1241,22 +1472,32 @@ fn coarse_vertical_pass(
             let to_before = bucket_value(&entry.storage, spec.to);
             *bucket_slot(&mut entry.storage, spec.from) = from_before.checked_sub(granted)?;
             *bucket_slot(&mut entry.storage, spec.to) = to_before.checked_add(granted)?;
-            let event = vertical_key(spec.substage_ordinal, spec.process_kind, *member)?;
-
-            record_members.push(HydrologyCoarseMember {
-                cell: *member,
-                weight: share.weight,
-                ceiling: share.ceiling,
-                granted: share.granted,
-                references: vec![
-                    cell_bucket_reference(entry, spec.from),
-                    cell_bucket_reference(entry, spec.to),
-                ],
-            });
+            if W::ON {
+                record_members.push(HydrologyCoarseMember {
+                    cell: *member,
+                    weight: share.weight,
+                    ceiling: share.ceiling,
+                    granted: share.granted,
+                    references: vec![
+                        cell_bucket_reference(entry, spec.from),
+                        cell_bucket_reference(entry, spec.to),
+                    ],
+                });
+            }
 
             if requested.is_zero() && granted.is_zero() {
                 continue;
             }
+            batch.evaluate(requested, granted)?;
+            if !W::ON {
+                if !granted.is_zero() {
+                    for bucket in [spec.from.bucket(), spec.to.bucket()] {
+                        entry.mark(bucket, spec.substage_ordinal, spec.process_kind);
+                    }
+                }
+                continue;
+            }
+            let event = vertical_key(spec.substage_ordinal, spec.process_kind, *member)?;
             batch
                 .receipts
                 .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
@@ -1281,6 +1522,9 @@ fn coarse_vertical_pass(
             if granted.is_zero() {
                 continue;
             }
+            for bucket in [spec.from.bucket(), spec.to.bucket()] {
+                entry.mark(bucket, spec.substage_ordinal, spec.process_kind);
+            }
             let causes = vec![
                 cell_bucket_reference(entry, spec.from),
                 cell_bucket_reference(entry, spec.to),
@@ -1299,6 +1543,9 @@ fn coarse_vertical_pass(
                 coarse.len(),
             )?;
         }
+        if !W::ON {
+            continue;
+        }
         coarse.push(HydrologyCoarseProcess {
             tick: batch.tick,
             block: *block,
@@ -1315,8 +1562,8 @@ fn coarse_vertical_pass(
     Ok(())
 }
 
-fn substage_evapotranspiration(
-    batch: &mut Batch,
+fn substage_evapotranspiration<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     settlements: &mut BTreeMap<HydrologyCellKey, SettlementWork>,
     plan: &HydrologyResolutionPlan,
@@ -1347,11 +1594,15 @@ fn substage_evapotranspiration(
 
         let accepted = surface_taken.checked_add(soil_taken)?;
         let unmet = demand.checked_sub(accepted)?;
-        let key = vertical_key(
-            substage::EVAPOTRANSPIRATION,
-            process::EVAPOTRANSPIRATION,
-            *cell,
-        )?;
+        let key = W::ON
+            .then(|| {
+                vertical_key(
+                    substage::EVAPOTRANSPIRATION,
+                    process::EVAPOTRANSPIRATION,
+                    *cell,
+                )
+            })
+            .transpose()?;
 
         push_et_receipt(
             batch,
@@ -1392,6 +1643,21 @@ fn substage_evapotranspiration(
         if accepted.is_zero() {
             continue;
         }
+        for (bucket, taken) in [
+            (HydrologyBucket::Surface, surface_taken),
+            (HydrologyBucket::Soil, soil_taken),
+        ] {
+            if !taken.is_zero() {
+                entry.mark(
+                    bucket,
+                    substage::EVAPOTRANSPIRATION,
+                    process::EVAPOTRANSPIRATION,
+                );
+            }
+        }
+        let Some(key) = key else {
+            continue;
+        };
 
         let mut causes: BTreeSet<CausalEventDagCause> = BTreeSet::new();
         causes.insert(entry.surface_ref.clone());
@@ -1449,8 +1715,8 @@ fn substage_evapotranspiration(
 /// Coarse evapotranspiration: a surface pass then a soil pass, per record and
 /// per group, exactly as the plan orders them.
 #[allow(clippy::too_many_arguments)]
-fn coarse_evapotranspiration(
-    batch: &mut Batch,
+fn coarse_evapotranspiration<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     plan: &HydrologyResolutionPlan,
     settlements: &mut BTreeMap<HydrologyCellKey, SettlementWork>,
@@ -1523,8 +1789,9 @@ fn coarse_evapotranspiration(
             })?;
             let accepted_total = clamp_to_allocatable(candidate, &remaining_demand, &ceilings)?;
             let allocated = allocate_capped(accepted_total, &remaining_demand, &ceilings)?;
+            require_exact_grants(allocated.iter().map(|share| share.granted), accepted_total)?;
 
-            let mut record_members = Vec::with_capacity(members.len());
+            let mut record_members = Vec::new();
             for (index, (member, share)) in members.iter().zip(&allocated).enumerate() {
                 let granted = WaterVolume::from_i128(share.granted)?;
                 let requested = WaterVolume::from_i128(share.weight)?;
@@ -1534,18 +1801,24 @@ fn coarse_evapotranspiration(
                 let after = bucket_value(&entry.storage, property);
                 remaining_demand[index] -= share.granted;
 
-                let event = vertical_key(
-                    substage::EVAPOTRANSPIRATION,
-                    process::EVAPOTRANSPIRATION,
-                    *member,
-                )?;
-                record_members.push(HydrologyCoarseMember {
-                    cell: *member,
-                    weight: share.weight,
-                    ceiling: share.ceiling,
-                    granted: share.granted,
-                    references: vec![cell_bucket_reference(entry, property)],
-                });
+                let event = W::ON
+                    .then(|| {
+                        vertical_key(
+                            substage::EVAPOTRANSPIRATION,
+                            process::EVAPOTRANSPIRATION,
+                            *member,
+                        )
+                    })
+                    .transpose()?;
+                if W::ON {
+                    record_members.push(HydrologyCoarseMember {
+                        cell: *member,
+                        weight: share.weight,
+                        ceiling: share.ceiling,
+                        granted: share.granted,
+                        references: vec![cell_bucket_reference(entry, property)],
+                    });
+                }
                 if requested.is_zero() && granted.is_zero() {
                     continue;
                 }
@@ -1572,6 +1845,14 @@ fn coarse_evapotranspiration(
                     .or_insert(WaterVolume::ZERO);
                 *running = running.checked_add(granted)?;
 
+                entry.mark(
+                    property.bucket(),
+                    substage::EVAPOTRANSPIRATION,
+                    process::EVAPOTRANSPIRATION,
+                );
+                let Some(event) = event else {
+                    continue;
+                };
                 let causes = vec![cell_bucket_reference(entry, property)];
                 emit_coarse_withdrawal(
                     batch,
@@ -1585,6 +1866,9 @@ fn coarse_evapotranspiration(
                     causes,
                     coarse.len(),
                 )?;
+            }
+            if !W::ON {
+                continue;
             }
             coarse.push(HydrologyCoarseProcess {
                 tick: batch.tick,
@@ -1623,8 +1907,8 @@ fn coarse_evapotranspiration(
 }
 
 /// Emit one fine allocation event for a coarse within-cell transfer.
-fn emit_coarse_allocation(
-    batch: &mut Batch,
+fn emit_coarse_allocation<W: Witnessing>(
+    batch: &mut Batch<W>,
     entry: &mut CellWork,
     cell: HydrologyCellKey,
     event: VerticalEvent,
@@ -1639,8 +1923,8 @@ fn emit_coarse_allocation(
 
 /// Emit one fine allocation event for a coarse withdrawal to the outside world.
 #[allow(clippy::too_many_arguments)]
-fn emit_coarse_withdrawal(
-    batch: &mut Batch,
+fn emit_coarse_withdrawal<W: Witnessing>(
+    batch: &mut Batch<W>,
     index: &mut BTreeMap<HydrologyCellKey, usize>,
     entry: &mut CellWork,
     cell: HydrologyCellKey,
@@ -1705,17 +1989,45 @@ fn emit_coarse_withdrawal(
 /// later recomputation from the same allocations could not reproduce. The event's
 /// proposal key is deterministic, so substages 2 through 4 can cite it as a local
 /// cause before it is pushed; only the fingerprint has to wait.
-fn finalise_settlements(
-    batch: &mut Batch,
+fn finalise_settlements<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     settlements: BTreeMap<HydrologyCellKey, SettlementWork>,
-) -> Result<Vec<HydrologyForcingSettlement>, HydrologyError> {
+) -> Result<Vec<HydrologyForcingAccount>, HydrologyError> {
     let mut settled = Vec::with_capacity(settlements.len());
     for (cell, settlement) in settlements {
-        let key = settlement_key(cell)?;
         let entry = cell_work(work, cell).expect("a settled cell is resident");
         let before = entry.forcing_fingerprint;
         let after = forcing_settlement_fingerprint(batch.tick, cell, &settlement.allocations);
+        entry.forcing_fingerprint = after;
+        // The settlement is recorded after the later vertical substages, so it
+        // takes the surface anchor back from them. V9 anchors that way.
+        if !settlement.accepted_source.is_zero() {
+            entry.mark(
+                HydrologyBucket::Surface,
+                substage::FORCING,
+                process::FORCING_SETTLEMENT,
+            );
+        }
+        entry.mark(
+            HydrologyBucket::ForcingInput,
+            substage::FORCING,
+            process::FORCING_SETTLEMENT,
+        );
+        settled.push(HydrologyForcingAccount {
+            cell,
+            accepted_source: settlement.accepted_source,
+            rejected_source: settlement.rejected_source,
+            accepted_et: settlement.accepted_et,
+            unmet_et: settlement.unmet_et,
+            fingerprint_before: before,
+            fingerprint_after: after,
+            allocations: settlement.allocations,
+        });
+        if !W::ON {
+            continue;
+        }
+        let key = settlement_key(cell)?;
 
         let mut causes: BTreeSet<CausalEventDagCause> = BTreeSet::new();
         causes.insert(entry.pre_tick_surface_ref.clone());
@@ -1755,24 +2067,11 @@ fn finalise_settlements(
         }
 
         batch.events.push(HydrologyEventPlan {
-            key: key.clone(),
+            key,
             kind: HydrologyEventKind::ForcingSettlement,
             coarse_process: None,
             causes: causes.into_iter().collect(),
             effects,
-        });
-        entry.forcing_fingerprint = after;
-
-        settled.push(HydrologyForcingSettlement {
-            cell,
-            allocations: settlement.allocations,
-            accepted_source: settlement.accepted_source,
-            rejected_source: settlement.rejected_source,
-            accepted_et: settlement.accepted_et,
-            unmet_et: settlement.unmet_et,
-            fingerprint_before: before,
-            fingerprint_after: after,
-            settlement_event: key,
         });
     }
     Ok(settled)
@@ -1790,8 +2089,8 @@ fn share_volume(share: u128) -> Result<WaterVolume, HydrologyError> {
 /// unaccepted and never enters the world, so the conservation ledger's `sources`
 /// term counts only what was actually accepted.
 #[allow(clippy::too_many_arguments)]
-fn accept_source(
-    batch: &mut Batch,
+fn accept_source<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     record: &HydrologyForcingRecord,
     cell: HydrologyCellKey,
@@ -1808,45 +2107,48 @@ fn accept_source(
     entry.storage.surface = before.checked_add(accepted)?;
     let after = entry.storage.surface;
 
-    let application = CausalEventProposalKey::new(
-        substage::FORCING,
-        process::FORCING_APPLICATION,
-        &HydrologyCarrierKey::ForcingRecord {
-            scheduled_tick: record.scheduled_tick(),
-            forcing_id: record.forcing_id(),
-        }
-        .encode(),
-        0,
-    )?;
-    let settlement = settlement_key(cell)?;
-
-    batch
-        .receipts
-        .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
-            batch_sequence: batch.batch_sequence,
-            tick: batch.tick,
-            process_kind,
-            source: HydrologyCarrierKey::ForcingRecord {
+    batch.evaluate(requested, accepted)?;
+    if W::ON {
+        let application = CausalEventProposalKey::new(
+            substage::FORCING,
+            process::FORCING_APPLICATION,
+            &HydrologyCarrierKey::ForcingRecord {
                 scheduled_tick: record.scheduled_tick(),
                 forcing_id: record.forcing_id(),
-            },
-            source_bucket: HydrologyBucket::External,
-            target: HydrologyCarrierKey::Cell(cell),
-            target_bucket: HydrologyBucket::Surface,
-            requested,
-            accepted,
-            source_before: WaterVolume::ZERO,
-            source_after: WaterVolume::ZERO,
-            target_before: before,
-            target_after: after,
-            causal_parents: vec![record.origin_trace()],
-            forcing_origin: Some(record.origin_trace()),
-            transfer_event: Some(application),
-            // Only when water actually landed: with nothing accepted the
-            // settlement carries no surface effect, so pointing at it would
-            // claim a storage change that did not happen.
-            storage_event: (!accepted.is_zero()).then_some(settlement),
-        })?);
+            }
+            .encode(),
+            0,
+        )?;
+        let settlement = settlement_key(cell)?;
+
+        batch
+            .receipts
+            .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
+                batch_sequence: batch.batch_sequence,
+                tick: batch.tick,
+                process_kind,
+                source: HydrologyCarrierKey::ForcingRecord {
+                    scheduled_tick: record.scheduled_tick(),
+                    forcing_id: record.forcing_id(),
+                },
+                source_bucket: HydrologyBucket::External,
+                target: HydrologyCarrierKey::Cell(cell),
+                target_bucket: HydrologyBucket::Surface,
+                requested,
+                accepted,
+                source_before: WaterVolume::ZERO,
+                source_after: WaterVolume::ZERO,
+                target_before: before,
+                target_after: after,
+                causal_parents: vec![record.origin_trace()],
+                forcing_origin: Some(record.origin_trace()),
+                transfer_event: Some(application),
+                // Only when water actually landed: with nothing accepted the
+                // settlement carries no surface effect, so pointing at it would
+                // claim a storage change that did not happen.
+                storage_event: (!accepted.is_zero()).then_some(settlement),
+            })?);
+    }
 
     match process_kind {
         process::PRECIPITATION => {
@@ -1888,10 +2190,14 @@ struct EtReceipt {
     accepted: WaterVolume,
     before: WaterVolume,
     after: WaterVolume,
-    event: CausalEventProposalKey,
+    /// Absent from an unwitnessed run.
+    event: Option<CausalEventProposalKey>,
 }
 
-fn push_et_receipt(batch: &mut Batch, receipt: EtReceipt) -> Result<(), HydrologyError> {
+fn push_et_receipt<W: Witnessing>(
+    batch: &mut Batch<W>,
+    receipt: EtReceipt,
+) -> Result<(), HydrologyError> {
     let EtReceipt {
         cell,
         process_kind,
@@ -1903,6 +2209,10 @@ fn push_et_receipt(batch: &mut Batch, receipt: EtReceipt) -> Result<(), Hydrolog
         event,
     } = receipt;
     if requested.is_zero() {
+        return Ok(());
+    }
+    batch.evaluate(requested, accepted)?;
+    if !W::ON {
         return Ok(());
     }
     // Emitted even when nothing was taken. Unmet demand is the evidence that a
@@ -1926,8 +2236,8 @@ fn push_et_receipt(batch: &mut Batch, receipt: EtReceipt) -> Result<(), Hydrolog
             target_after: WaterVolume::ZERO,
             causal_parents: Vec::new(),
             forcing_origin: None,
-            transfer_event: (!accepted.is_zero()).then(|| event.clone()),
-            storage_event: (!accepted.is_zero()).then_some(event),
+            transfer_event: event.clone().filter(|_| !accepted.is_zero()),
+            storage_event: event.filter(|_| !accepted.is_zero()),
         })?);
     Ok(())
 }
@@ -1965,8 +2275,8 @@ struct VerticalEvent {
 }
 
 /// Emit one within-cell transfer event and advance both buckets' references.
-fn emit_vertical_event(
-    batch: &mut Batch,
+fn emit_vertical_event<W: Witnessing>(
+    batch: &mut Batch<W>,
     entry: &mut CellWork,
     cell: HydrologyCellKey,
     event: VerticalEvent,
@@ -2272,8 +2582,8 @@ fn cell_bucket_reference(entry: &CellWork, property: HydrologyProperty) -> Causa
 /// one unit through two faces, and the result independent of the order the cells
 /// happen to be visited in.
 #[allow(clippy::too_many_arguments)]
-fn route(
-    batch: &mut Batch,
+fn route<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
     state: &HydrologyFieldSet,
@@ -2600,8 +2910,8 @@ fn reduce_receivers(
 /// process)` order, receivers grouped by destination — so each receipt's
 /// before/after pair is the exact step that transfer took, and a receipt whose
 /// withdrawal and deposit disagree cannot be produced.
-fn apply_transfers(
-    batch: &mut Batch,
+fn apply_transfers<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
     outflows: &mut [Outflow],
@@ -2655,8 +2965,8 @@ fn apply_transfers(
 /// Emit one settlement event per changed cell, one inflow event per receiving
 /// edge, and every transfer receipt of one routing pass.
 #[allow(clippy::too_many_arguments)]
-fn emit_routing_events(
-    batch: &mut Batch,
+fn emit_routing_events<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
     request: &HydrologyEvolutionRequest<'_>,
@@ -2669,7 +2979,7 @@ fn emit_routing_events(
     // state, and citing one another would claim a dependency that the frozen
     // substage specifically does not have.
     let mut references: BTreeMap<HydrologyCellKey, CausalEventDagCause> = BTreeMap::new();
-    for (chunk, entries) in work.iter() {
+    for (chunk, entries) in work.iter().filter(|_| W::ON) {
         for (ordinal, entry) in entries.iter().enumerate() {
             let cell = HydrologyCellKey::new(*chunk, ordinal as u16)?;
             references.insert(cell, cell_bucket_reference(entry, channel.property));
@@ -2677,6 +2987,7 @@ fn emit_routing_events(
     }
     let edge_references: BTreeMap<HydrologyEdgeKey, CausalEventDagCause> = edges
         .iter()
+        .filter(|_| W::ON)
         .map(|(key, edge)| (*key, edge.reference.clone()))
         .collect();
 
@@ -2697,6 +3008,64 @@ fn emit_routing_events(
                 changed.insert(cell, (before, after));
             }
         }
+    }
+
+    // One inflow per edge that actually received.
+    let mut edge_inflows: BTreeMap<HydrologyEdgeKey, WaterVolume> = BTreeMap::new();
+    for flow in outflows {
+        if let FlowTarget::Edge(key) = flow.target {
+            let accepted = share_volume(flow.accepted)?;
+            let total = edge_inflows.entry(key).or_insert(WaterVolume::ZERO);
+            *total = total.checked_add(accepted)?;
+        }
+    }
+    edge_inflows.retain(|_, total| !total.is_zero());
+
+    for cell in changed.keys() {
+        let entry = cell_work(work, *cell).expect("a changed cell is resident");
+        entry.mark(
+            channel.bucket(),
+            channel.substage_ordinal,
+            channel.settlement_process,
+        );
+    }
+    for edge_key in edge_inflows.keys() {
+        let edge = edges.get_mut(edge_key).expect("the edge received water");
+        edge.origin = Some(HydrologyOrigin {
+            substage: channel.substage_ordinal,
+            process_kind: channel.edge_process,
+        });
+    }
+    for flow in outflows {
+        let requested = share_volume(flow.raw)?;
+        let accepted = share_volume(flow.accepted)?;
+        if let FlowTarget::Boundary(face) = flow.target {
+            // Counted when substage 8 records the sink.
+            batch.pending_exports.push(PendingExport {
+                donor: flow.donor,
+                face,
+                bucket: channel.bucket(),
+                process_kind: flow.process_kind,
+                requested,
+                accepted,
+                source_before: flow.source_before,
+                source_after: flow.source_after,
+                event: W::ON
+                    .then(|| {
+                        vertical_key(
+                            channel.substage_ordinal,
+                            channel.settlement_process,
+                            flow.donor,
+                        )
+                    })
+                    .transpose()?,
+            });
+        } else {
+            batch.evaluate(requested, accepted)?;
+        }
+    }
+    if !W::ON {
+        return Ok(());
     }
 
     let mut emitted: BTreeMap<HydrologyCellKey, CausalEventProposalKey> = BTreeMap::new();
@@ -2733,20 +3102,9 @@ fn emit_routing_events(
         emitted.insert(*cell, key);
     }
 
-    // One inflow event per edge that actually received. Cites the edge's own
-    // reference plus the local routing event of the cell the water came from.
-    let mut edge_inflows: BTreeMap<HydrologyEdgeKey, WaterVolume> = BTreeMap::new();
-    for flow in outflows {
-        if let FlowTarget::Edge(key) = flow.target {
-            let accepted = share_volume(flow.accepted)?;
-            let total = edge_inflows.entry(key).or_insert(WaterVolume::ZERO);
-            *total = total.checked_add(accepted)?;
-        }
-    }
+    // Each inflow cites the edge's own reference plus the local routing event
+    // of the cell the water came from.
     for (edge_key, total) in edge_inflows {
-        if total.is_zero() {
-            continue;
-        }
         let edge = edges.get_mut(&edge_key).expect("the edge received water");
         let before = edge.storage.checked_sub(total)?;
         let after = edge.storage;
@@ -2783,23 +3141,7 @@ fn emit_routing_events(
         let accepted = share_volume(flow.accepted)?;
         let donor_event = emitted.get(&flow.donor).cloned();
         match flow.target {
-            FlowTarget::Boundary(face) => {
-                batch.pending_exports.push(PendingExport {
-                    donor: flow.donor,
-                    face,
-                    bucket: channel.bucket(),
-                    process_kind: flow.process_kind,
-                    requested,
-                    accepted,
-                    source_before: flow.source_before,
-                    source_after: flow.source_after,
-                    event: vertical_key(
-                        channel.substage_ordinal,
-                        channel.settlement_process,
-                        flow.donor,
-                    )?,
-                });
-            }
+            FlowTarget::Boundary(_) => {}
             FlowTarget::Cell(receiver) => {
                 let receiver_event = emitted.get(&receiver).cloned();
                 batch
@@ -2858,8 +3200,8 @@ fn emit_routing_events(
 /// Every release is computed from the complete frozen pre-release edge state, so
 /// water that arrived this tick cannot leave again in the same tick and a chain
 /// of edges cannot cascade. A flat or closed depression simply keeps its storage.
-fn substage_conveyance(
-    batch: &mut Batch,
+fn substage_conveyance<W: Witnessing>(
+    batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
     state: &HydrologyFieldSet,
@@ -2998,6 +3340,51 @@ fn substage_conveyance(
                 .and_modify(|range| range.1 = after)
                 .or_insert((before, after));
         }
+    }
+
+    for release in releases.iter().filter(|release| release.accepted != 0) {
+        let edge = edges
+            .get_mut(&release.source)
+            .expect("the source edge exists");
+        edge.origin = Some(HydrologyOrigin {
+            substage: substage::CONVEYANCE_ROUTING,
+            process_kind: process::CONVEYANCE_RELEASE,
+        });
+    }
+    for (target, indices) in &grouped {
+        if indices.iter().all(|&index| releases[index].accepted == 0) {
+            continue;
+        }
+        if !settled
+            .get(target)
+            .is_some_and(|(before, after)| before != after)
+        {
+            continue;
+        }
+        match target {
+            FlowTarget::Edge(key) => {
+                let edge = edges.get_mut(key).expect("the edge exists");
+                edge.origin = Some(HydrologyOrigin {
+                    substage: substage::CONVEYANCE_ROUTING,
+                    process_kind: process::CONVEYANCE_SETTLEMENT,
+                });
+            }
+            FlowTarget::Cell(cell) => {
+                let entry = cell_work(work, *cell).expect("an outlet is resident");
+                entry.mark(
+                    HydrologyBucket::Surface,
+                    substage::CONVEYANCE_ROUTING,
+                    process::CONVEYANCE_SETTLEMENT,
+                );
+            }
+            FlowTarget::Boundary(_) => {}
+        }
+    }
+    for release in &releases {
+        batch.evaluate(share_volume(release.raw)?, share_volume(release.accepted)?)?;
+    }
+    if !W::ON {
+        return Ok(());
     }
 
     // Causes come from the pre-release snapshot for the same reason the lateral
@@ -3191,10 +3578,14 @@ fn substage_conveyance(
 /// No new demand and no further withdrawal: the donor reduction in substages 5
 /// and 6 already removed this water, and its own before/after pair is carried
 /// here so the ledger's `sinks` term has per-face evidence.
-fn substage_boundary_export(batch: &mut Batch) -> Result<(), HydrologyError> {
+fn substage_boundary_export<W: Witnessing>(batch: &mut Batch<W>) -> Result<(), HydrologyError> {
     let _cost = causafera_core::cost_profile::span("legacy.hydrology.substage_boundary_export");
 
     for export in std::mem::take(&mut batch.pending_exports) {
+        batch.evaluate(export.requested, export.accepted)?;
+        if !W::ON {
+            continue;
+        }
         batch
             .receipts
             .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
@@ -3213,8 +3604,8 @@ fn substage_boundary_export(batch: &mut Batch) -> Result<(), HydrologyError> {
                 target_after: WaterVolume::ZERO,
                 causal_parents: Vec::new(),
                 forcing_origin: None,
-                transfer_event: (!export.accepted.is_zero()).then(|| export.event.clone()),
-                storage_event: (!export.accepted.is_zero()).then_some(export.event),
+                transfer_event: export.event.clone().filter(|_| !export.accepted.is_zero()),
+                storage_event: export.event.filter(|_| !export.accepted.is_zero()),
             })?);
     }
     Ok(())
@@ -3311,8 +3702,8 @@ fn build_after_state(
     )?)
 }
 
-fn build_conservation(
-    batch: &Batch,
+fn build_conservation<W: Witnessing>(
+    batch: &Batch<W>,
     before: &HydrologyFieldSet,
     after: &HydrologyFieldSet,
     conveyance_before: &HydrologyConveyanceGraph,

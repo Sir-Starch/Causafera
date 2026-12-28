@@ -504,3 +504,126 @@ impl Scenario {
         }
     }
 }
+
+/// The three worlds of the substage goldens: fine vertical, routed seam and
+/// coarse.
+pub fn oracle_cases() -> Vec<(&'static str, HydrologyFieldSet, Scenario)> {
+    let ground = Ground {
+        infiltration_limit: 8,
+        ..Ground::default()
+    };
+    let full = Ground {
+        surface_capacity: 10,
+        soil_capacity: 10,
+        groundwater_capacity: 10,
+        infiltration_limit: 8,
+        ..Ground::default()
+    };
+    let vertical = field_set(vec![
+        ChunkBuilder::new(0)
+            .with(0, ground.build(), storage(100, 20, 10))
+            .with(1, full.build(), storage(10, 10, 10))
+            .build(),
+    ]);
+    let forcing = vec![
+        Forcing::new(1, 1)
+            .target(cell(0, 0), 1)
+            .target(cell(0, 1), 1)
+            .precipitation(11)
+            .potential_et(17)
+            .build(),
+        Forcing::new(2, 1)
+            .target(cell(0, 0), 1)
+            .external_inflow(3)
+            .potential_et(2)
+            .build(),
+    ];
+
+    let routing_ground = Ground {
+        surface_capacity: 10_000_000,
+        soil_capacity: 10_000_000,
+        groundwater_capacity: 10_000_000,
+        infiltration_limit: 13,
+        surface_conductance: 50_000,
+        groundwater_conductance: 20_000,
+        baseflow_threshold: 100,
+        baseflow: (1, 3),
+        ..Ground::default()
+    };
+    let routing = field_set(vec![
+        ChunkBuilder::new(0)
+            .with(31, routing_ground.build(), storage(2_000_000, 100, 800_000))
+            .build(),
+        ChunkBuilder::new(1)
+            .with(0, routing_ground.build(), storage(900_000, 200, 300_000))
+            .with(
+                1,
+                Ground {
+                    surface_conductance: 30_000,
+                    ..routing_ground
+                }
+                .build(),
+                storage(500_000, 0, 100_000),
+            )
+            .build(),
+    ]);
+    let routing_scenario = Scenario::new(&[0, 1])
+        .with_terrain(terrain_from(&[0, 1], |x, ordinal| {
+            if x == 0 && ordinal == 31 { 20 } else { 0 }
+        }))
+        .with_conveyance(conveyance(vec![edge(
+            cell(0, 31),
+            cell(1, 0),
+            40,
+            100,
+            (1, 4),
+            30,
+        )]))
+        .with_boundaries(boundary_map(&[0, 1], |face| {
+            if face.cell() == cell(1, 0) {
+                open_both(-1_000, 100)
+            } else {
+                causafera_geography::HydrologyBoundaryCondition::CLOSED
+            }
+        }));
+
+    let coarse_ground = Ground {
+        surface_capacity: 1_000,
+        soil_capacity: 1_000,
+        groundwater_capacity: 1_000,
+        infiltration_limit: 7,
+        ..Ground::default()
+    };
+    let mut coarse = ChunkBuilder::new(0);
+    for (ordinal, (s, soil, g)) in [66, 67, 98, 99].into_iter().zip([(20, 8, 4); 4]) {
+        coarse = coarse.with(ordinal, coarse_ground.build(), storage(s, soil, g));
+    }
+    let coarse_forcing = [1, 2]
+        .into_iter()
+        .map(|id| {
+            let mut f = Forcing::new(id, 1)
+                .precipitation(7)
+                .external_inflow(5)
+                .potential_et(9);
+            for ordinal in [66, 67, 98, 99] {
+                f = f.target(cell(0, ordinal), 1);
+            }
+            f.build()
+        })
+        .collect();
+    vec![
+        (
+            "vertical",
+            vertical,
+            Scenario::new(&[0]).with_forcing(forcing),
+        ),
+        ("seam-conveyance-boundary", routing, routing_scenario),
+        (
+            "coarse",
+            field_set(vec![coarse.build()]),
+            Scenario::new(&[0])
+                .at_level(&[0], 1)
+                .with_forcing(coarse_forcing),
+        ),
+    ]
+}

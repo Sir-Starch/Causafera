@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P2a hydrology witness boundary
+
+- DOMAINS: `HydrologyEvolutionModel::advance` computes a hydrology tick without events, receipts or
+  proposal keys, by the same code as `propose`. V9 behaviour is unchanged and the runtime does not
+  call it yet.
+
 ### Detailed Development: Performance redesign, P1 contracts
 
 - PERSIST/CORE: added definitions, with goldens, for V10 event addresses, causal ordering, cause sets,

@@ -14,6 +14,7 @@
 //! See `plans/hydrology.md` §5-§8.
 
 mod evolution;
+mod numeric;
 mod parameters;
 mod projection;
 mod proposal;
@@ -22,6 +23,7 @@ mod records;
 mod resolution;
 
 pub use evolution::{HydrologyEvolutionModel, allocate_largest_remainder, groundwater_head_mm};
+pub use numeric::{HydrologyForcingAccount, HydrologyNumericTick, HydrologyOrigin};
 pub use parameters::{HYDROLOGY_AGGREGATION_ARITY, HydrologyEvolutionLimits, process, substage};
 pub use projection::{
     HydrologyCellProjection, HydrologyEdgeProjection, HydrologySubstageProjection,

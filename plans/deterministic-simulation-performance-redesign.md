@@ -1552,6 +1552,15 @@ a future proposal, not a claimed completion of hydrology depth.
   RFCs are not edited until the maintainer accepts them.
 - **2026-12-28 D24:** The maintainer accepts RFC-PERSIST-003 and ADR-007, including D22, and moves
   cache-policy root invariance and unsupported-major controls from P1's gate to P3/P4.
+- **2026-12-28 D25:** P2 runs in five waves: P2a hydrology behind a witness boundary (domain);
+  P2b thermal; P2c the other domains and the typed replacements for the three history reads;
+  P2d the V10 runtime path without history, compared with V9; P2e `advance_tick`, read-model
+  caching and ownership-moving staging.
+- **2026-12-28 D26:** The hydrology tap is a type-level switch, witnessed or not, over one
+  implementation. A query-scoped tap (P5) can widen the switch to a selection by carrier.
+- **2026-12-28 D27:** The numeric tick does not enforce the per-event cause and effect limits, which
+  bound how V9 writes an event and not what water does. A tick V9 refuses only for an event's width
+  would run. The transfer limit and every numeric refusal are kept.
 
 ## Progress
 
@@ -1568,7 +1577,8 @@ a future proposal, not a claimed completion of hydrology depth.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
-- [ ] P2–P11: not started; mandatory dependency gates retained.
+- [ ] P2: P2a complete (see "P2a execution"); P2b–P2e not started.
+- [ ] P3–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
 
@@ -1930,3 +1940,35 @@ passed, 4 ignored; workspace clippy with `-D warnings`, `cargo fmt --check`, `gi
 entry-point audit and links in the changed documents passed. The continuation inventory tests also
 pass in the debug profile. Not run: the thousand-tick case, the full debug-profile suite,
 `cargo run -p xtask -- ci`, the source-test audit and pnpm checks.
+
+### P2a execution (2026-12-28)
+
+Branch `perf/p2-kernel-audit-boundary`, on top of the P1 branch.
+`HydrologyEvolutionModel::advance` runs the nine substages without building events, receipts, coarse
+records or proposal keys, and returns the next state, forcing accounts, the ledger and the operation
+that last changed each value. `propose` is the same code witnessed. The runtime still calls
+`propose`; nothing uses `advance` until P2d.
+
+Equivalence on the three substage-oracle worlds and two sealed-edge worlds, over four ticks: states,
+ledger, forcing accounts, every substage projection and refusals agree, and the recorded origins are
+the anchors the witnessed changes would install. Every operation that changes a value occurs.
+
+On one 1,000-cell chunk without forcing, the numeric tick's heap allocations do not grow with the
+number of transfers. Forced cells still allocate for their settlements, which are state; dense
+workspaces are P7.
+
+Kernel timing on that chunk (release, Ryzen 9 7950X3D, mean of 200 calls, three repeats within 1%):
+with forcing 5.12 ms witnessed and 1.36 ms numeric; without, 3.51 ms and 0.88 ms. This is the domain
+call alone. It says nothing about tick time, which in V9 is led by history reads and writes, and the
+runtime does not use the numeric entry point yet. The timing harness was temporary and is not kept.
+
+Checks, in release: the runtime crate's lib, test and example targets 515 passed, 2 ignored,
+`a_thousand_tick` skipped; the rest of the workspace 721 passed, 4 ignored, with every V9 golden
+unchanged; workspace clippy with `-D warnings`, `cargo fmt --check` and `git diff --check` passed.
+Not run: the thousand-tick case, the full debug-profile suite, `cargo run -p xtask -- ci`, the
+source-test audit and pnpm checks.
+
+Finding: V9 records a forcing settlement after the later vertical substages and lets it take the
+surface anchor back, so a rained-on cell's `surface_last_change` names the rain even when
+infiltration or evapotranspiration moved the surface afterwards. It is kept here, because changing it
+changes V9 identities and is a contract decision. A test pins it.
