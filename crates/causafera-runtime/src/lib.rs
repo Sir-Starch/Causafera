@@ -13,6 +13,8 @@ mod bundle;
 mod carrier;
 mod config;
 #[cfg(test)]
+mod continuation_inventory;
+#[cfg(test)]
 mod digest_inventory;
 mod digests;
 mod event_order;
