@@ -311,8 +311,10 @@ impl Runtime {
             .ok_or(RuntimeError::BundleWithoutCheckpoint)?;
         let checkpoint_generation = checkpoint.header.durable_generation;
         let durable_generation = store.durable_generation();
+        let import_cost = causafera_core::cost_profile::span("open.current_import");
         let envelope = SnapshotEnvelope::decode(&checkpoint.payload)?;
         verify_checkpoint_payload(&store, &checkpoint, &envelope)?;
+        drop(import_cost);
         let plan = if durable_generation > checkpoint_generation {
             let (first, frames) = store.frames_after_generation(checkpoint_generation)?;
             match first {
@@ -333,12 +335,18 @@ impl Runtime {
             None
         };
         let resume = RuntimeHistoryCoordinator::resume_open_bundle(store, root, cadence, plan)?;
-        let mut runtime = Self::from_bounded_snapshot_bytes(&checkpoint.payload, resume)?;
+        let mut runtime = {
+            let _cost = causafera_core::cost_profile::span("open.current_import");
+            Self::from_bounded_snapshot_bytes(&checkpoint.payload, resume)?
+        };
         let replayed_ticks = plan.map_or(0, |plan| plan.frames);
-        for _ in 0..replayed_ticks {
-            runtime.tick()?;
+        {
+            let _cost = causafera_core::cost_profile::span("open.replay");
+            for _ in 0..replayed_ticks {
+                runtime.tick()?;
+            }
+            runtime.lock_state()?.history.finish_replay()?;
         }
-        runtime.lock_state()?.history.finish_replay()?;
         let recovery = BundleRecovery {
             generation: durable_generation,
             checkpoint_generation,

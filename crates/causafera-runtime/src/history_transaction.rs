@@ -617,7 +617,10 @@ impl RuntimeHistoryCoordinator {
             durable_causal_record_count,
         )?);
         let visible_head = durable_anchor.frontier().trace_id;
-        let bounded = CausalTraceStore::with_cold_reader(reader.clone(), hot_budget, records)?;
+        let bounded = {
+            let _cost = causafera_core::cost_profile::span("open.cache_construction");
+            CausalTraceStore::with_cold_reader(reader.clone(), hot_budget, records)?
+        };
         Ok((
             Self {
                 reader,

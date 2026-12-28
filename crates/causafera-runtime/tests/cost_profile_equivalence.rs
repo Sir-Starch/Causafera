@@ -83,6 +83,9 @@ fn profiling_a_durable_session_counts_storage_work_without_changing_it() {
         "save.encode_snapshot",
         "store.publish_checkpoint",
         "store.publish_snapshot",
+        "open.current_import",
+        "open.replay",
+        "open.cache_construction",
     ] {
         assert!(report.timings.contains_key(phase), "{phase}");
     }
