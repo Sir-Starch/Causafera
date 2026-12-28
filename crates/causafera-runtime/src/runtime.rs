@@ -2444,6 +2444,7 @@ impl RuntimeState {
             &self.hydrology,
             self.config.hydrology.enabled,
             self.advanced_through.raw(),
+            crate::hydrology_validation::BatchWindow::Retained,
         )?;
         crate::hydrology_validation::validate_imported_hydrology(
             &self.hydrology,

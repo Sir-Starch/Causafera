@@ -22,12 +22,17 @@ use causafera_core::{
 use causafera_geography::{HydrologyCarrierKey, HydrologyCellKey};
 use causafera_types::{EventKindId, SimulationTime, TraceId};
 
-use crate::event_order::{GENESIS_PRODUCER_ID, HYDROLOGY_PRODUCER_ID, v10_producer_of};
+use crate::event_order::{
+    DERIVED_EVENT_KINDS, GENESIS_PRODUCER_ID, HYDROLOGY_PRODUCER_ID, v10_producer_of,
+};
 use crate::pattern_history::trace_descends_from;
 use crate::{RuntimeError, RuntimeState};
 
 /// The namespace of the registry that numbers hydrology's carriers.
 const HYDROLOGY_SUBJECT_NAMESPACE: u32 = HYDROLOGY_PRODUCER_ID;
+
+/// Sets apart the addresses of V9 aggregation events in the table.
+const DERIVED_OPERATION: u32 = 0x8000_0000;
 
 /// Which witnesses a V10 execution keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,16 +96,24 @@ impl Continuation {
         self.address(time.raw(), producer, operation, 0, 0)
     }
 
+    /// `derived` marks a V9 aggregation event, which is no V10 operation: it
+    /// counts apart, so that omitting it moves no other event's ordinal.
     fn hydrology_address(
         &mut self,
         time: SimulationTime,
         key: &CausalEventProposalKey,
+        derived: bool,
     ) -> Result<EventAddressV1, RuntimeError> {
         let subject = self.subjects.id(key.carrier_key()).unwrap_or(0);
+        let operation = if derived {
+            DERIVED_OPERATION | key.process_kind()
+        } else {
+            key.process_kind()
+        };
         self.address(
             time.raw(),
             HYDROLOGY_PRODUCER_ID,
-            key.process_kind(),
+            operation,
             u16::from(key.substage_ordinal()),
             subject,
         )
@@ -242,6 +255,31 @@ impl CausalLedger {
             .collect()
     }
 
+    /// Commits the events a numeric hydrology tick anchors values to, without
+    /// parents. Only an unaudited session may.
+    pub(crate) fn commit_hydrology_dense(
+        &mut self,
+        time: SimulationTime,
+        keys: BTreeSet<CausalEventProposalKey>,
+    ) -> Result<BTreeMap<CausalEventProposalKey, TraceId>, RuntimeError> {
+        let Some(state) = self
+            .continuation
+            .as_mut()
+            .filter(|state| state.tap == AuditTap::None)
+        else {
+            return Err(RuntimeError::InvalidSnapshot(
+                "only an unaudited session commits events without parents",
+            ));
+        };
+        keys.into_iter()
+            .map(|key| {
+                let address = state.hydrology_address(time, &key, false)?;
+                let handle = state.table.commit(address, &[])?;
+                Ok((key, handle))
+            })
+            .collect()
+    }
+
     /// Commits events whose causes are all already committed, and returns their
     /// identifiers in proposal-key order.
     pub(crate) fn commit_batch(
@@ -305,7 +343,8 @@ impl CausalLedger {
         ordered.sort_by_key(|event| event.key().clone());
         let mut pending = BTreeMap::new();
         for event in ordered {
-            let address = state.hydrology_address(time, event.key())?;
+            let derived = DERIVED_EVENT_KINDS.contains(&event.kind().raw());
+            let address = state.hydrology_address(time, event.key(), derived)?;
             if pending
                 .insert(event.key().clone(), (address, event.causes().to_vec()))
                 .is_some()

@@ -23,8 +23,8 @@ pub(crate) struct HydrologyTickUpdate {
     pub(crate) resolution: BTreeMap<ChartChunkCoord, HydrologyResolutionState>,
     pub(crate) next_node_id: u64,
     pub(crate) conservation_trace: TraceId,
-    pub(crate) transfer_receipts: Vec<HydrologyTransferReceipt>,
-    pub(crate) conservation_receipt: HydrologyConservationReceipt,
+    /// What the tick keeps to show for itself. A numeric tick keeps nothing.
+    pub(crate) evidence: Option<(Vec<HydrologyTransferReceipt>, HydrologyConservationReceipt)>,
 }
 
 pub(crate) struct HydrologyUndo {
@@ -33,7 +33,8 @@ pub(crate) struct HydrologyUndo {
     forcing: Vec<HydrologyForcingRecord>,
     resolution: BTreeMap<ChartChunkCoord, HydrologyResolutionState>,
     next_node_id: u64,
-    inserted_trace: TraceId,
+    /// The batch this tick added to the retained window, if it added one.
+    inserted_trace: Option<TraceId>,
     replaced_receipts: Option<Vec<HydrologyTransferReceipt>>,
     replaced_conservation: Option<HydrologyConservationReceipt>,
     evicted: Vec<EvictedBatch>,
@@ -66,33 +67,35 @@ impl HydrologyTickUpdate {
         let forcing = std::mem::replace(&mut state.forcing, self.forcing);
         let resolution = std::mem::replace(&mut state.resolution, self.resolution);
         let next_node_id = std::mem::replace(&mut state.next_node_id, self.next_node_id);
-        let replaced_receipts = state
-            .receipts
-            .insert(self.conservation_trace, self.transfer_receipts);
-        let replaced_conservation = state
-            .conservation_receipts
-            .insert(self.conservation_trace, self.conservation_receipt);
-        state.retained_batches.push(self.conservation_trace);
-
+        let mut inserted_trace = None;
+        let mut replaced_receipts = None;
+        let mut replaced_conservation = None;
         let mut evicted = Vec::new();
-        loop {
-            let receipts = state
-                .retained_batches
-                .iter()
-                .map(|trace| state.receipts.get(trace).map_or(0, Vec::len))
-                .sum::<usize>();
-            if (state.retained_batches.len() <= MAX_HYDROLOGY_STORED_RECEIPT_BATCHES
-                && receipts <= MAX_HYDROLOGY_PERSISTED_TRANSFER_RECEIPTS)
-                || state.retained_batches.len() <= 1
-            {
-                break;
+        if let Some((receipts, conservation)) = self.evidence {
+            let trace = self.conservation_trace;
+            inserted_trace = Some(trace);
+            replaced_receipts = state.receipts.insert(trace, receipts);
+            replaced_conservation = state.conservation_receipts.insert(trace, conservation);
+            state.retained_batches.push(trace);
+            loop {
+                let receipts = state
+                    .retained_batches
+                    .iter()
+                    .map(|trace| state.receipts.get(trace).map_or(0, Vec::len))
+                    .sum::<usize>();
+                if (state.retained_batches.len() <= MAX_HYDROLOGY_STORED_RECEIPT_BATCHES
+                    && receipts <= MAX_HYDROLOGY_PERSISTED_TRANSFER_RECEIPTS)
+                    || state.retained_batches.len() <= 1
+                {
+                    break;
+                }
+                let trace = state.retained_batches.remove(0);
+                evicted.push(EvictedBatch {
+                    trace,
+                    receipts: state.receipts.remove(&trace),
+                    conservation: state.conservation_receipts.remove(&trace),
+                });
             }
-            let trace = state.retained_batches.remove(0);
-            evicted.push(EvictedBatch {
-                trace,
-                receipts: state.receipts.remove(&trace),
-                conservation: state.conservation_receipts.remove(&trace),
-            });
         }
 
         HydrologyUndo {
@@ -101,7 +104,7 @@ impl HydrologyTickUpdate {
             forcing,
             resolution,
             next_node_id,
-            inserted_trace: self.conservation_trace,
+            inserted_trace,
             replaced_receipts,
             replaced_conservation,
             evicted,
@@ -117,18 +120,18 @@ impl HydrologyUndo {
         state.resolution = self.resolution;
         state.next_node_id = self.next_node_id;
 
-        state.receipts.remove(&self.inserted_trace);
-        if let Some(receipts) = self.replaced_receipts {
-            state.receipts.insert(self.inserted_trace, receipts);
-        }
-        state.conservation_receipts.remove(&self.inserted_trace);
-        if let Some(receipt) = self.replaced_conservation {
-            state
-                .conservation_receipts
-                .insert(self.inserted_trace, receipt);
-        }
-        if state.retained_batches.last() == Some(&self.inserted_trace) {
-            state.retained_batches.pop();
+        if let Some(inserted) = self.inserted_trace {
+            state.receipts.remove(&inserted);
+            if let Some(receipts) = self.replaced_receipts {
+                state.receipts.insert(inserted, receipts);
+            }
+            state.conservation_receipts.remove(&inserted);
+            if let Some(receipt) = self.replaced_conservation {
+                state.conservation_receipts.insert(inserted, receipt);
+            }
+            if state.retained_batches.last() == Some(&inserted) {
+                state.retained_batches.pop();
+            }
         }
         for batch in self.evicted.into_iter().rev() {
             state.retained_batches.insert(0, batch.trace);

@@ -15,6 +15,7 @@ use causafera_persistence::MAX_TOTAL_SIZE;
 use causafera_types::SimulationTime;
 
 use crate::history_transaction::{HistoryPublishReceipt, PreparedHistoryFrame};
+use crate::hydrology_validation::BatchWindow;
 use crate::snapshot_sections::{encode_hydrology_section, envelope_encoded_size_from_data};
 use crate::{RuntimeError, RuntimeState};
 
@@ -145,6 +146,11 @@ impl RuntimeTickTransaction {
             &state.hydrology,
             state.config.hydrology.enabled,
             scheduler_time.raw(),
+            if state.traces.unaudited() {
+                BatchWindow::Absent
+            } else {
+                BatchWindow::Retained
+            },
         )?;
         if let Err(error) = state.traces.finish_tick() {
             self.staged.restore(state);
@@ -216,6 +222,7 @@ fn validate_completed_tick(
         &state.hydrology,
         state.config.hydrology.enabled,
         scheduler_time.raw(),
+        BatchWindow::Retained,
     )?;
     if !state.hydrology.enabled {
         return Ok(());

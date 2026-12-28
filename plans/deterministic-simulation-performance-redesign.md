@@ -1597,7 +1597,8 @@ a future proposal, not a claimed completion of hydrology depth.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
-  P2d1 (`d40edfd`) and P2d2 complete (see their execution records); P2d3 and P2e not started.
+  P2d1 (`d40edfd`), P2d2 (`131367a`) and P2d3 complete (see their execution records); P2e not
+  started.
 - [ ] P3–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2086,3 +2087,26 @@ passed through. The V9, audited and unaudited runs stay equal.
 Checks, in release: runtime, core and domains, all targets, 823 passed, 2 ignored, `a_thousand_tick`
 skipped; workspace clippy with `-D warnings`; `cargo fmt --check`. Not run: tests of the other
 crates.
+
+### P2d3 execution (2026-12-29)
+
+A V10 session without audit computes hydrology ticks through `HydrologyEvolutionModel::advance`
+(`runtime/src/hydrology/numeric.rs`). It commits the same proposal keys, representation changes
+included, without parents, and keeps no transfer receipts, conservation receipt or aggregation
+nodes. `apply_hydrology_tick` is shared with the witnessed path; its evidence is now optional. The
+rule that committed batches must still be retained applies to sessions that retain evidence
+(`BatchWindow::Retained`), and imports keep requiring it. Aggregation events carry a derived bit in
+their address operation so they cannot collide with the transition that produced them.
+
+V9, V10 with full audit and V10 without audit are equal after every tick on the production loop,
+the wet world and a rained-on world, and the compared worlds include representation changes. A tick
+that hydrology refuses leaves handles and continuation unchanged under both taps, and the retry
+equals an undisturbed control. Before the change an unaudited two-tick wet run retained 35960
+receipts and 20247 aggregation nodes.
+
+Each dense event still allocates a proposal key, a subject entry and a handle. Those leave with the
+dense workspaces of P7 and the paged state of P3.
+
+Checks, in release: runtime, core and domains, all targets, 827 passed, 0 failed, 2 ignored,
+`a_thousand_tick` skipped; workspace clippy with `-D warnings`; `cargo fmt --check`;
+`git diff --check`. Not run: tests of the other crates.

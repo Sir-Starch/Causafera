@@ -33,6 +33,8 @@ use crate::hydrology_events::{
 };
 use crate::{RuntimeError, RuntimeState};
 
+mod numeric;
+
 pub const HYDROLOGY_FORCING_EVIDENCE_SCHEMA: EvidenceSchemaId = EvidenceSchemaId::new(0x0014_1801);
 pub const HYDROLOGY_STORAGE_EVIDENCE_SCHEMA: EvidenceSchemaId = EvidenceSchemaId::new(0x0014_1802);
 pub const HYDROLOGY_TRANSFER_EVIDENCE_SCHEMA: EvidenceSchemaId = EvidenceSchemaId::new(0x0014_1803);
@@ -191,6 +193,21 @@ impl HydrologyRuntimeSystem {
         let representations = plan_representations(&state.hydrology, &levels)?;
         let resolution = evaluated_resolution(&state.hydrology, &levels)?;
 
+        if state.traces.unaudited() {
+            numeric::execute(
+                &mut state,
+                numeric::Inputs {
+                    time: self.next_time,
+                    terrain: &terrain,
+                    due: &due,
+                    resolution: &resolution,
+                    representations: &representations,
+                },
+            )?;
+            self.next_time = self.next_time.tick();
+            return Ok(());
+        }
+
         let proposal = {
             let hydrology = &state.hydrology;
             HydrologyEvolutionModel::propose(
@@ -335,37 +352,13 @@ impl HydrologyRuntimeSystem {
             after_conveyance.install_edge_trace(change.edge, trace)?;
         }
 
-        let mut after_forcing = causafera_core::cost_profile::cloned(
-            "clone.hydrology.forcing",
-            &state.hydrology.forcing,
-        );
-        for (scheduled_tick, forcing_id) in proposal.applied_forcing() {
-            let record = after_forcing
-                .iter_mut()
-                .find(|record| {
-                    record.scheduled_tick() == *scheduled_tick && record.forcing_id() == *forcing_id
-                })
-                .ok_or(RuntimeError::HydrologyForcingRecordUnknown)?;
-            record.mark_applied(*scheduled_tick)?;
-        }
+        let after_forcing = applied(&state.hydrology.forcing, proposal.applied_forcing())?;
 
         // The new anchor is the committed representation event, and the prior one
         // was its cause. Written after the commit for the same reason every other
         // anchor is: an anchor naming a trace that does not exist is worse than no
         // level change at all.
-        let mut after_resolution = causafera_core::cost_profile::cloned(
-            "clone.hydrology.resolution",
-            &state.hydrology.resolution,
-        );
-        for (change, event) in representations {
-            let trace = *traces
-                .get(&event.key)
-                .ok_or(RuntimeError::HydrologyAnchorNotCommitted)?;
-            after_resolution.insert(
-                change.chunk,
-                HydrologyResolutionState::new(change.to_level, trace)?,
-            );
-        }
+        let after_resolution = advanced_resolution(&state.hydrology, representations, &traces)?;
 
         drop(anchors_cost);
         let evidence = hydrology_tick_evidence(
@@ -384,11 +377,50 @@ impl HydrologyRuntimeSystem {
             resolution: after_resolution,
             next_node_id: batch.next_node_id,
             conservation_trace,
-            transfer_receipts: proposal.transfer_receipts().to_vec(),
-            conservation_receipt: *proposal.conservation(),
+            evidence: Some((
+                proposal.transfer_receipts().to_vec(),
+                *proposal.conservation(),
+            )),
         })?;
         Ok(())
     }
+}
+
+/// The forcing schedule with this tick's records marked applied.
+fn applied(
+    forcing: &[HydrologyForcingRecord],
+    keys: &[(u64, u64)],
+) -> Result<Vec<HydrologyForcingRecord>, RuntimeError> {
+    let mut after = causafera_core::cost_profile::cloned("clone.hydrology.forcing", forcing);
+    for (scheduled_tick, forcing_id) in keys {
+        let record = after
+            .iter_mut()
+            .find(|record| record.key() == (*scheduled_tick, *forcing_id))
+            .ok_or(RuntimeError::HydrologyForcingRecordUnknown)?;
+        record.mark_applied(*scheduled_tick)?;
+    }
+    Ok(after)
+}
+
+/// The resolution states after this tick's level changes, each anchored to the
+/// event that made it.
+fn advanced_resolution(
+    hydrology: &crate::HydrologyRuntimeState,
+    representations: &[(HydrologyRepresentationChange, HydrologyEventPlan)],
+    traces: &BTreeMap<causafera_core::CausalEventProposalKey, TraceId>,
+) -> Result<BTreeMap<ChartChunkCoord, HydrologyResolutionState>, RuntimeError> {
+    let mut after =
+        causafera_core::cost_profile::cloned("clone.hydrology.resolution", &hydrology.resolution);
+    for (change, event) in representations {
+        let trace = *traces
+            .get(&event.key)
+            .ok_or(RuntimeError::HydrologyAnchorNotCommitted)?;
+        after.insert(
+            change.chunk,
+            HydrologyResolutionState::new(change.to_level, trace)?,
+        );
+    }
+    Ok(after)
 }
 
 fn hydrology_tick_evidence(

@@ -341,7 +341,44 @@ fn a_v10_run_of_the_production_loop_matches_v9() {
 
 #[test]
 fn a_v10_wet_run_matches_v9() {
-    assert_v10_matches_v9("wet", sourced(support_hydrology::wet_runtime_config()), 3);
+    assert_v10_matches_v9("wet", sourced(support_hydrology::wet_runtime_config()), 6);
+}
+
+#[test]
+fn a_v10_rained_on_run_matches_v9() {
+    // Forcing arrives on tick three, so settlements and unforced ticks both occur.
+    assert_v10_matches_v9(
+        "rain",
+        sourced(support_hydrology::enabled_runtime_config()),
+        6,
+    );
+}
+
+/// The two hydrology worlds above are only worth comparing if they take the
+/// paths that differ most: level changes and grouped evaluation.
+#[test]
+fn the_compared_hydrology_worlds_change_resolution() {
+    let mut runtime = Runtime::new_continuation(
+        sourced(support_hydrology::wet_runtime_config()),
+        AuditTap::Full,
+    )
+    .expect("full");
+    runtime.run_ticks(6).expect("run");
+    let state = runtime.state.lock().expect("state");
+    let mut counts = [0_usize; 2];
+    for raw in 0..state.traces.next_trace_id() {
+        let event = state
+            .traces
+            .event(TraceId::new(raw))
+            .expect("readable")
+            .expect("stored");
+        if event.time().raw() == 0 {
+            continue;
+        }
+        counts[0] += usize::from(event.kind().raw() == crate::HYDROLOGY_REPRESENTATION_EVENT_KIND);
+        counts[1] += usize::from(event.kind().raw() == crate::HYDROLOGY_COARSE_PROCESS_EVENT_KIND);
+    }
+    assert!(counts.iter().all(|&count| count > 0), "{counts:?}");
 }
 
 #[test]
@@ -388,4 +425,65 @@ fn an_unaudited_tick_builds_no_witnesses() {
     };
     assert!(witnesses(AuditTap::Full).iter().all(|&count| count > 0));
     assert_eq!(witnesses(AuditTap::None), [0, 0]);
+}
+
+#[test]
+fn an_unaudited_hydrology_tick_builds_no_witnesses() {
+    let witnesses = |tap| {
+        let mut runtime =
+            Runtime::new_continuation(support_hydrology::wet_runtime_config(), tap).expect("V10");
+        let genesis_node = runtime.hydrology_state().next_node_id;
+        runtime.run_ticks(2).expect("run");
+        let hydrology = runtime.hydrology_state();
+        [
+            hydrology.receipts.values().map(Vec::len).sum::<usize>(),
+            usize::try_from(hydrology.next_node_id - genesis_node).expect("nodes"),
+        ]
+    };
+    assert!(witnesses(AuditTap::Full).iter().all(|&count| count > 0));
+    assert_eq!(witnesses(AuditTap::None), [0, 0]);
+}
+
+#[test]
+fn a_refused_v10_tick_leaves_nothing_behind() {
+    for tap in [AuditTap::Full, AuditTap::None] {
+        let config = sourced(support_hydrology::wet_runtime_config());
+        let mut control = Runtime::new_continuation(config.clone(), tap).expect("control");
+        let mut runtime = Runtime::new_continuation(config, tap).expect("refused");
+        control.run_ticks(2).expect("run");
+        runtime.run_ticks(2).expect("run");
+        let snapshot = |runtime: &Runtime| {
+            let state = runtime.state.lock().expect("state");
+            let next = state.traces.next_trace_id();
+            let sections = projection(&state, &|trace| {
+                format!("{:?}", state.traces.address(trace).expect("a held handle"))
+            });
+            (next, sections)
+        };
+        let before = snapshot(&runtime);
+
+        // Hydrology runs last, so every other domain has committed by the time
+        // it refuses a level its policy no longer admits.
+        let policy = {
+            let mut state = runtime.state.lock().expect("state");
+            let policy = state.hydrology.resolution_policy;
+            state.hydrology.resolution_policy.max_level = 0;
+            policy
+        };
+        runtime.tick().expect_err("the policy admits no level");
+        {
+            let mut state = runtime.state.lock().expect("state");
+            state.hydrology.resolution_policy = policy;
+        }
+        let after = snapshot(&runtime);
+        assert_eq!(before.0, after.0, "{tap:?}: a refused tick kept handles");
+        assert_same_sections(2, "refused", &before.1, &after.1);
+
+        // The retried ticks take the same names as in the run never refused.
+        control.run_ticks(2).expect("run");
+        runtime.run_ticks(2).expect("retry");
+        let (expected, retried) = (snapshot(&control), snapshot(&runtime));
+        assert_eq!(expected.0, retried.0, "{tap:?}");
+        assert_same_sections(4, "retried", &expected.1, &retried.1);
+    }
 }

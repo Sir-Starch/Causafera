@@ -168,10 +168,21 @@ fn validate_hydrology_evidence_payload(
 
 /// Check everything about a hydrology state that no single constructor could have
 /// checked on its own.
+/// Whether the state is expected to hold the receipts of its latest ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BatchWindow {
+    /// V9: a world that has committed batches retains at least the newest.
+    Retained,
+    /// V10 without audit: a tick keeps no receipts.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Absent,
+}
+
 pub(crate) fn validate_hydrology_state(
     state: &HydrologyRuntimeState,
     configured: bool,
     runtime_time: u64,
+    window: BatchWindow,
 ) -> Result<(), RuntimeError> {
     // The recipe and the section have to agree about whether this world has water.
     // If they disagree one of them is lying and import cannot tell which, so it
@@ -356,7 +367,7 @@ pub(crate) fn validate_hydrology_state(
         Some((sequence, _)) if sequence != state.fields.batch_sequence() => {
             return Err(RuntimeError::HydrologyBatchSequenceNotContinuous);
         }
-        None if state.fields.batch_sequence() != 0 => {
+        None if state.fields.batch_sequence() != 0 && window == BatchWindow::Retained => {
             return Err(RuntimeError::HydrologyBatchSequenceNotContinuous);
         }
         _ => {}

@@ -22,7 +22,10 @@ This project follows a structured changelog format. Each entry includes:
   call it yet.
 - DOMAINS: `ThermalFieldSet::advance_evolution` does the same for a thermal tick.
 - CORE: `CausalHandleTable` maps run-local handles to event addresses and answers mana anchor descent
-  without retained parents. Runtime unit tests compare it with the V9 history walk; no tick uses it.
+  without retained parents. Runtime unit tests compare it with the V9 history walk; V10 ticks use it.
+- RUNTIME (experimental): `Runtime::new_continuation(config, AuditTap)` commits ticks without V9
+  history or evidence. Without audit, hydrology and thermal ticks build no witnesses. Its state is
+  not persisted yet; `Runtime::new` and bundles are unchanged.
 
 ### Detailed Development: Performance redesign, P1 contracts
 
