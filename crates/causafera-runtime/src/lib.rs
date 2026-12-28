@@ -15,6 +15,7 @@ mod config;
 #[cfg(test)]
 mod digest_inventory;
 mod digests;
+mod event_order;
 mod experiment;
 mod field_raster;
 #[cfg(test)]
@@ -56,6 +57,10 @@ pub use bundle::{BundleOptions, BundleRecovery, BundleSave, CheckpointCadence, L
 pub use carrier::*;
 pub use config::*;
 pub use digests::*;
+pub use event_order::{
+    ADMISSION_OPERATION, ADMISSION_PRODUCER_ID, DERIVED_EVENT_KINDS, GENESIS_PRODUCER_ID,
+    HYDROLOGY_PROCESS_RANKED_EVENT_KINDS, v10_ordering_table,
+};
 pub use experiment::*;
 pub use history_transaction::{HistoryCommitPhase, RuntimeHistoryResume};
 pub use hydrology::*;

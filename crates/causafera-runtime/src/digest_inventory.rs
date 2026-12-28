@@ -124,7 +124,7 @@ const REACHED_INDIRECTLY: &[&str] = &["advanced_through"];
 
 #[cfg(test)]
 #[path = "../tests/support_hydrology.rs"]
-mod support_hydrology;
+pub(crate) mod support_hydrology;
 
 const RUNTIME_SOURCE: &str = include_str!("runtime.rs");
 const DIGESTS_SOURCE: &str = include_str!("digests.rs");

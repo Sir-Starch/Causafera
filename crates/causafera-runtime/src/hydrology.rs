@@ -274,6 +274,8 @@ impl HydrologyRuntimeSystem {
             forcing_origins: origins,
             next_node_id: state.hydrology.next_node_id,
         })?;
+        #[cfg(test)]
+        crate::event_order::capture_hydrology_batch(&batch.proposals);
 
         let limits = CausalDagBatchLimits {
             max_causes_per_event: causafera_geography::MAX_HYDROLOGY_CAUSES_PER_EVENT,
