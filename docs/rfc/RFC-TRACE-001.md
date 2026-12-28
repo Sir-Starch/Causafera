@@ -2,6 +2,10 @@
 
 **Status:** Accepted
 
+**Scoped supersession:** for history V10 only, under [RFC-PERSIST-003](RFC-PERSIST-003.md), accepted 2026-12-28:
+events are identified by stable addresses, and causal relations do not depend on whether tracing is
+materialized. Sequential identities and appended edges remain the V8/V9 contract.
+
 ## Summary
 
 Define the Phase 6 authoritative event format and append-only causal graph without semantic event strings, cyclic ancestry, or scheduling-dependent identity allocation.

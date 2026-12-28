@@ -15,13 +15,15 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
-### Detailed Development: Performance redesign, P1 contracts (proposed)
+### Detailed Development: Performance redesign, P1 contracts
 
 - PERSIST/CORE: added definitions, with goldens, for V10 event addresses, causal ordering, cause sets,
   subjects, lineage, page keys and roots, and froze the V9 random-stream vectors. No V9 behaviour,
   format or digest changes, and nothing emits the new identities.
-- Documents: [RFC-PERSIST-003](docs/rfc/RFC-PERSIST-003.md) and [ADR-007](docs/adr/ADR-007.md),
-  Proposed.
+- TEST: every continuation field now has a recorded resume outcome.
+- Contracts accepted: [RFC-PERSIST-003](docs/rfc/RFC-PERSIST-003.md) and
+  [ADR-007](docs/adr/ADR-007.md), with additions to INV-014, INV-019 and INV-026 and scoped notes in
+  the TRACE, PERSIST-002, HYDRO and EXPLAIN RFCs. They concern history V10, which is not implemented.
 
 ### Phase 0: Project Foundation
 

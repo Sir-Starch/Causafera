@@ -2,6 +2,10 @@
 
 **Status:** Accepted
 
+**Scoped addition:** for history V10, under [RFC-PERSIST-003](RFC-PERSIST-003.md), accepted 2026-12-28: a supporting
+reference may be a stable event address with a verified materialized witness. History that is not
+yet materialized is not evidence, and a hash alone supports no claim.
+
 ## Summary
 
 The Explanation IR is a read-only, deterministic structure for observer-side analytical claims about simulation experiments. It converts checkpoints, causal trace references, and numeric analytics into typed claim frames that can be rendered for humans without mutating authoritative simulation state or introducing English semantic categories as simulation meaning.

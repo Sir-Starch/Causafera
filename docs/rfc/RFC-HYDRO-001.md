@@ -2,6 +2,11 @@
 
 **Status:** Accepted
 
+**Scoped supersession:** for history V10 only, under [RFC-PERSIST-003](RFC-PERSIST-003.md), accepted 2026-12-28:
+causal aggregation nodes become cause sets and fine witnesses are produced by replay, in place of
+16-ary scaffolding and receipt retention. Equations, substage order, allocations, limiters and water
+accounting are unchanged.
+
 ## Summary
 
 Hydrology is deterministic, conserved, causally inspectable physical state. It represents surface,

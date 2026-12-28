@@ -252,12 +252,12 @@ Later documents supersede conflicting initialization-spec sections **only when t
 - `docs/rfc/RFC-META-001.md` - Identity and Post-Biological Pattern Persistence Research
 - `docs/rfc/RFC-META-002.md` - Stateful Mana Attractor Research
 - `docs/rfc/RFC-GEO-002.md` - Multiscale World Spatial Geometry and Coordinate Model
-- `docs/rfc/RFC-PERSIST-003.md` - Continuation State and Reconstructable History (Proposed)
+- `docs/rfc/RFC-PERSIST-003.md` - Continuation State and Reconstructable History
 
 ## ADRs
 
 - `docs/adr/` - Architecture Decision Records
-- `docs/adr/ADR-007.md` - Reconstructable History Instead of Persisted Event Graphs (Proposed)
+- `docs/adr/ADR-007.md` - Reconstructable History Instead of Persisted Event Graphs
 
 ## Glossary
 

@@ -60,6 +60,10 @@ Analytical classifications produced for human observers cannot alter simulation 
 
 Every significant state change must retain traceable causal history. Historical phenomena must be reconstructable from stored provenance, not reconstructed from narrative.
 
+Stored provenance may be a verified continuation checkpoint, the complete accepted inputs and the
+retained executor, from which each significant transition and its causal witnesses are determined
+exactly. Exact replay is stored provenance; narrative reconstruction is never evidence.
+
 ## INV-015: No random high-level history
 
 Historical outcomes such as wars, plagues, or discoveries must not be generated through high-level random event tables. They must emerge from lower-level causal processes.
@@ -79,6 +83,9 @@ Any claim about simulation scale, throughput, or emergence must be backed by rep
 ## INV-019: Emergence must be inspectable
 
 A surprising phenomenon must be reconstructable as a causal history. The explanation system must be able to trace how it emerged.
+
+History that is reconstructable but not yet materialized is distinguished from materialized
+evidence, and reconstruction may be budgeted and asynchronous.
 
 ## INV-020: Narrative is downstream
 
@@ -107,6 +114,9 @@ An agent may know that microorganisms cause disease without having access to mic
 ## INV-026: An explanation must expose confidence and supporting provenance
 
 Every analytical classification and explanation claim must include confidence levels and references to supporting causal traces. Do not turn uncertain analytics into confident human statements.
+
+A supporting reference may be a scoped stable event address with a verified materialized witness. A
+hash alone supports no numeric or causal claim.
 
 ## INV-027: Agents do not directly perceive authoritative entity identity
 

@@ -1,6 +1,6 @@
 # RFC-PERSIST-003: Continuation State and Reconstructable History
 
-**Status:** Proposed
+**Status:** Accepted (2026-12-28)
 **Date:** 2026-12-28
 **Depends on:** [RFC-TRACE-001](RFC-TRACE-001.md), [RFC-PERSIST-001](RFC-PERSIST-001.md),
 [RFC-PERSIST-002](RFC-PERSIST-002.md), [ADR-007](../adr/ADR-007.md),
@@ -18,9 +18,10 @@ specified, is listed under [Implementation status](#implementation-status).
 
 ## Supersession scopes
 
-These take effect only when this RFC is Accepted. Until then the existing contracts stand unchanged.
+In force since this RFC was accepted on 2026-12-28. Each concerns V10; V8 and V9 behaviour is
+unchanged.
 
-| Current contract | Proposed replacement |
+| Earlier contract | Replacement or addition |
 | --- | --- |
 | INV-014 "reconstructable from stored provenance" | Add: "Stored provenance may be a verified continuation checkpoint, the complete accepted inputs and the retained executor, from which each significant transition and its causal witnesses are determined exactly. Exact replay is stored provenance; narrative reconstruction is never evidence." |
 | INV-019 | Add: "History that is reconstructable but not yet materialized is distinguished from materialized evidence, and reconstruction may be budgeted and asynchronous." |
@@ -46,6 +47,17 @@ domain snapshot codecs, not classified individually.
 V10's continuation root must include fields the V9 physical digest does not: `carrier_adapters`,
 `pending_material_surface_changes`, `latest_physical_trace`, `latest_mana_trace`, `next_actor_id`
 and hydrology's `active` region.
+
+`continuation_inventory/tests/influence.rs` damages each Continuation field in a resumed run and
+freezes what happens. Three results matter to later stages; none changes a classification:
+
+- `latest_physical_trace` and `latest_mana_trace` change only the causes of later events. A
+  comparison of state alone cannot see them, so the V9→V10 comparison must cover causes.
+- Damaging `active_chunks`, `aggregate_actor_pool`, `bootstrap`,
+  `executed_experiment_recipe_mana_sources`, `next_actor_id` or hydrology's `active` region moved
+  nothing else within the probed ticks. They remain part of state identity. The hydrology solver
+  reads the resident chunks and not the active set.
+- `advanced_through` mirrors the scheduler clock and is overwritten by the next tick.
 
 ### History reads that select the future
 
@@ -236,7 +248,7 @@ prefix.
 | Page key, page tree, commit and experiment roots | Definitions and goldens in `causafera-persistence` |
 | Field classes and history reads | Executable inventory |
 | Typed replacements for the three history reads | Specified, not implemented (P2) |
-| Per-field resume-influence tests for Continuation fields | Not written |
+| Per-field resume-influence tests for Continuation fields | Executable; every field has one |
 | Unsupported-major controls, page and journal codecs | Not written; no V10 decoder exists (P3, P4) |
 | Incremental roots and cache-policy tests | Not written; only the from-scratch definition exists (P3) |
 

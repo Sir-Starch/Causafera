@@ -1,6 +1,6 @@
 # Deterministic Simulation Performance and Reconstructable History
 
-**Status:** Accepted for staged execution on 2026-11-15; P0 in progress. P1 contract changes remain gated on P0.
+**Status:** Accepted for staged execution on 2026-11-15; P0 complete and P1 accepted on 2026-12-28; P2 not started.
 **Date:** 2026-10-24.
 **Baseline:** `e0a35b9` on `main`; simulation/storage changes from PR #41 merged as
 `e1a2feb455765a189bb799dc2fc6b6d00efebabd`.
@@ -934,14 +934,15 @@ codec goldens and this plan/backlog. No runtime behavior switch yet.
    rounding, residence, face selection, RNG result or causal carrier can be excluded by convenience.
 5. Freeze page-key bytes, Merkle rules, commit/input ordering, executor compatibility, multi-block
    atomic publication, durability acknowledgment, audit-status and query/error semantics. Add
-   current/legacy version matrix and unsupported-major controls before production codecs.
+   current/legacy version matrix; unsupported-major controls land with their codecs (P3, P4).
 6. Freeze RNG vectors and historical sampling algorithms; map observed scheduler registrations to
    explicit stable IDs. Assert `Phase::ALL`'s seven execution phases; do not follow stale “eight-phase”
    prose in the maturity matrix. Record, rather than normalize away, all discovered discrepancies.
 
 **Tests/acceptance:** each continuation field has a resume-influence or exact derivation test;
 unclassified additions fail; address uniqueness/order, branch/legacy resolution and canonical-codec
-goldens pass; hash cache policy changes do not move roots. An unresolved field reader blocks P2.
+goldens pass. An unresolved field reader blocks P2. Amended 2026-12-28 (D24): cache-policy root
+invariance and unsupported-major controls move to P3/P4, which create what they test.
 
 ### P2 — Decouple numeric execution and provenance materialization
 
@@ -992,7 +993,7 @@ snapshot adapters, geography/domain page layouts and focused tests.
 thread count and compression; incremental roots equal full-tree roots after replacements,
 deletions, object creation and no-op ticks; continuation roundtrip followed by advancing is exact.
 Malformed count/offset/overlap/duplicate-key/unknown-schema/trailing/truncated/decompression-bomb
-controls return typed errors. Peak serialization scratch <=16 MiB with one writer, excluding
+controls return typed errors; changing the hash cache policy moves no root. Peak serialization scratch <=16 MiB with one writer, excluding
 already admitted current state and immutable pinned generation. No full-world copy to serialize.
 
 ### P4 — Compact durable store and bounded recovery
@@ -1549,6 +1550,8 @@ a future proposal, not a claimed completion of hydrology depth.
   (resolves the question D15 left to P1). The numerics remain TODO-HYDRO-005.
 - **2026-12-28 D23:** RFC-PERSIST-003 and ADR-007 are filed as Proposed. Invariants and accepted
   RFCs are not edited until the maintainer accepts them.
+- **2026-12-28 D24:** The maintainer accepts RFC-PERSIST-003 and ADR-007, including D22, and moves
+  cache-policy root invariance and unsupported-major controls from P1's gate to P3/P4.
 
 ## Progress
 
@@ -1564,8 +1567,7 @@ a future proposal, not a claimed completion of hydrology depth.
   correctness oracles, failure semantics, benchmark workloads and acceptance budgets.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
-- [ ] P1: contracts drafted and their frozen parts implemented; see "P1 execution" below. Not
-  complete: the contracts await maintainer acceptance and three acceptance items are open.
+- [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
 - [ ] P2–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -1901,9 +1903,11 @@ only production-source edits are new definitions and a `cfg(test)` batch capture
 | P1c | `8496e39` | Producer and operation ranks checked against recorded V9 edges |
 | P1d | `0ac44eb` | Field classes, history-read inventory, erasure, scratch and resume checks |
 | P1e | `1929379` | Page key, page tree, commit and experiment root definitions with goldens |
+| P1f | `0bb7765` | Contracts filed as Proposed |
+| P1g | `b4f26e9` | Recorded resume outcome for every continuation field |
 
 Contracts: [RFC-PERSIST-003](../docs/rfc/RFC-PERSIST-003.md) and [ADR-007](../docs/adr/ADR-007.md),
-both Proposed.
+both accepted by the maintainer on 2026-12-28.
 
 Findings: no production system draws from its random stream; `aggregate_actor_pool` is persisted and
 digested but never written; six continuation fields are absent from the V9 physical digest;
@@ -1911,19 +1915,18 @@ digested but never written; six continuation fields are absent from the V9 physi
 `Phase::Resolution`; the `Scheduler` doc comment lists six of seven phases; the maturity matrix still
 says eight.
 
-Open before P1 is accepted:
+Acceptance closed three items: the invariant additions, scoped RFC notes and TODO-PERF-004 wording
+are applied; every Continuation field has a recorded resume outcome (findings in RFC-PERSIST-003,
+"Continuation state"); unsupported-major controls and cache-policy root invariance moved to P3/P4.
 
-1. maintainer acceptance, then the invariant and RFC supersession edits and the TODO-PERF-004
-   acceptance wording;
-2. a resume-influence or exact-derivation test per Continuation field (current evidence is erasure,
-   scratch-emptiness and resume equivalence, which do not show each field is necessary);
-3. unsupported-major controls and cache-policy root invariance, which need the decoders and
-   incremental roots of P3/P4. Either P1's gate is amended to move them there, or P1 stays open.
+The resume outcomes are not all influence: some fields are kept state that nothing read within the
+probed ticks, so their necessity rests on state identity rather than on a demonstrated reader.
 
 The three history reads are resolved as specification only; P2 implements them.
 
-Checks at `1929379` plus these documents, in release: the runtime crate's lib, test and example
-targets 513 passed, 2 ignored, `a_thousand_tick` skipped; the rest of the workspace 713 passed, 4
-ignored; workspace clippy with `-D warnings`, `cargo fmt --check`, `git diff --check` and the
-entry-point audit passed. Not run: the thousand-tick case, the debug-profile suite,
+Checks at `b4f26e9` plus the acceptance documents, in release: the runtime crate's lib, test and
+example targets 515 passed, 2 ignored, `a_thousand_tick` skipped; the rest of the workspace 713
+passed, 4 ignored; workspace clippy with `-D warnings`, `cargo fmt --check`, `git diff --check`, the
+entry-point audit and links in the changed documents passed. The continuation inventory tests also
+pass in the debug profile. Not run: the thousand-tick case, the full debug-profile suite,
 `cargo run -p xtask -- ci`, the source-test audit and pnpm checks.

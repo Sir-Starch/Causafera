@@ -1,6 +1,7 @@
 # RFC-PERSIST-002: Durable Causal-History Storage
 
 **Status:** Accepted
+**Scoped supersession:** for history V10 only, under [RFC-PERSIST-003](RFC-PERSIST-003.md), accepted 2026-12-28: V10 journals inputs and commitments, pages continuation state, verifies what it consumes and offers a full scrub, in place of persisting every record and checking all reachable bytes on open. Schema 9 is unchanged.
 **Date:** 2026-07-31
 **Depends on:** [RFC-TRACE-001](RFC-TRACE-001.md), [RFC-PERSIST-001](RFC-PERSIST-001.md), [causal-history-storage plan](../../plans/causal-history-storage.md), [hard invariants](../architecture/invariants.md)
 **Supersedes:** Only the deferred full-history persistence/query portions of [RFC-TRACE-001](RFC-TRACE-001.md) and [RFC-PERSIST-001](RFC-PERSIST-001.md). Their event identity, proposal/reduce/commit, snapshot envelope, section identity, v1 header, and schema-8 snapshot contracts remain in force except where this RFC explicitly defines the accepted migration boundary.
