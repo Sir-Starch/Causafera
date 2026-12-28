@@ -13,3 +13,4 @@ serde = { workspace = true }
 rand = { workspace = true }
 
 [dev-dependencies]
+rand_chacha = "0.3"

@@ -405,6 +405,7 @@ version = "0.1.0"
 dependencies = [
  "causafera-types",
  "rand",
+ "rand_chacha",
  "serde",
  "thiserror 2.0.19",
 ]
