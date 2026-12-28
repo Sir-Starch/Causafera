@@ -1581,8 +1581,8 @@ a future proposal, not a claimed completion of hydrology depth.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
-- [ ] P2: P2a (`74e819e`), P2b (`3a41976`) and P2c1 complete (see their execution records); the rest
-  of P2c, P2d and P2e not started.
+- [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`) and P2c2 complete (see their execution
+  records); the rest of P2c, P2d and P2e not started.
 - [ ] P3–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2005,3 +2005,27 @@ roll it back with a refused tick; list the live handles of every continuation fi
 
 Checks: `causafera-core` 88 passed; clippy on that crate with `-D warnings`; `cargo fmt --check`.
 Not run: other crates, which this wave does not change.
+
+### P2c2 execution (2026-12-28)
+
+In unit tests the runtime now checks the handle table against its own history: whenever the mana
+anchor moves, nothing may already cite the new anchor, and whenever a mana batch looks for a
+descendant, a table rebuilt from the history must answer as `trace_descends_from` does. Both anchor
+movers (`mana.rs`, `experiment.rs`) meet the precondition. With inheritance disabled in the table,
+74 of the unit tests fail.
+
+It found an error in P2c1: the history store numbers from zero and the table issued from one. The
+table now issues from zero, so a V9 handle equals its `TraceId`.
+
+The other two history reads. Genesis needs no new mechanism while V10 audits the bootstrap prefix,
+as RFC-PERSIST-003 requires: its read-back is of records it has just committed. The experiment
+receipt still reads `export_snapshot().next_trace_id`, which clones the retained history.
+
+Open for P2d: a numeric tick omits parent lists, so anchor descent must either be shown never to
+reach a mana event through a thermal or hydrology event, or be carried through the kernel. Not
+established. By reading only: surface pattern samples cite `last_transition`, which a thermal
+exchange does not set.
+
+Checks, in release: runtime 516 passed (506 plus 10 example tests), 2 ignored, `a_thousand_tick`
+skipped; `causafera-core` passed; workspace clippy with `-D warnings`; `cargo fmt --check`. Not run:
+tests of the other crates, and the checks listed as not run under P2a.

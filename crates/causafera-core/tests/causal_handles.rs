@@ -48,11 +48,12 @@ fn a_handle_resolves_to_its_address_and_follows_commit_order() {
     let mut table = CausalHandleTable::new();
     let first = table.commit(address(0), &[]).unwrap();
     let second = table.commit(address(1), &[first]).unwrap();
-    assert_eq!(first, TraceId::new(1));
-    assert_eq!(second, TraceId::new(2));
+    // The history store numbers from zero; handles must match it.
+    assert_eq!(first, TraceId::new(0));
+    assert_eq!(second, TraceId::new(1));
     assert_eq!(table.address(first), Some(address(0)));
     assert_eq!(table.address(second), Some(address(1)));
-    assert_eq!(table.address(TraceId::new(3)), None);
+    assert_eq!(table.address(TraceId::new(2)), None);
     assert_eq!(table.anchor(), None);
     assert!(!table.descends_from_anchor(second));
 }
@@ -133,7 +134,7 @@ fn an_unknown_parent_is_refused_and_changes_nothing() {
     assert_eq!(table.len(), 1);
     // The refused event left no child behind, and did not use up a handle.
     table.move_anchor(first).unwrap();
-    assert_eq!(table.commit(address(1), &[first]), Ok(TraceId::new(2)));
+    assert_eq!(table.commit(address(1), &[first]), Ok(TraceId::new(1)));
 }
 
 #[test]
@@ -157,7 +158,7 @@ fn retaining_the_live_handles_bounds_the_table() {
     assert_eq!(table.address(root), Some(address(0)));
     assert!(table.descends_from_anchor(last));
     let next = table.commit(address(1000), &[last]).unwrap();
-    assert_eq!(next, TraceId::new(1001));
+    assert_eq!(next, TraceId::new(1000));
     assert!(table.descends_from_anchor(next));
     assert_eq!(
         table.commit(address(1001), &[TraceId::new(2)]),

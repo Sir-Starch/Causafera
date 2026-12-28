@@ -11,6 +11,8 @@ mod bootstrap;
 mod bounded_snapshot;
 mod bundle;
 mod carrier;
+#[cfg(test)]
+mod causal_shadow;
 mod config;
 #[cfg(test)]
 mod continuation_inventory;

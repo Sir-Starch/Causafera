@@ -116,7 +116,9 @@ const READS: [&str; 6] = [
 /// Files whose history reads serve queries, imports, migration or persistence.
 /// Some of their code runs inside a tick (`history_transaction.rs` writes the
 /// records), but no read in them selects what the world does next.
-const OUTSIDE_THE_TICK: [&str; 7] = [
+/// `causal_shadow.rs` is compiled for tests only and only compares answers.
+const OUTSIDE_THE_TICK: [&str; 8] = [
+    "causal_shadow.rs",
     "runtime.rs",
     "history_reader.rs",
     "history_transaction.rs",

@@ -433,6 +433,10 @@ impl RuntimeState {
     }
 
     pub(crate) fn set_latest_mana_trace(&mut self, trace: Option<TraceId>) {
+        #[cfg(test)]
+        if let Some(anchor) = trace {
+            crate::causal_shadow::assert_anchor_is_uncited(&self.traces, anchor);
+        }
         let previous = self.latest_mana_trace;
         self.latest_mana_trace = trace;
         self.tick_undo

@@ -21,6 +21,8 @@ This project follows a structured changelog format. Each entry includes:
   proposal keys, by the same code as `propose`. V9 behaviour is unchanged and the runtime does not
   call it yet.
 - DOMAINS: `ThermalFieldSet::advance_evolution` does the same for a thermal tick.
+- CORE: `CausalHandleTable` maps run-local handles to event addresses and answers mana anchor descent
+  without retained parents. Runtime unit tests compare it with the V9 history walk; no tick uses it.
 
 ### Detailed Development: Performance redesign, P1 contracts
 

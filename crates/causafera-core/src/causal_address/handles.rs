@@ -1,8 +1,8 @@
 //! Run-local handles for continuation-held causal references.
 //!
 //! A handle is an in-memory number that stands for an [`EventAddressV1`]. It is
-//! issued in commit order, so comparing two handles compares their commit order,
-//! and it never enters a persisted form or a root: those carry the address.
+//! issued in commit order from zero, as V9 issues its trace identifiers, so
+//! comparing two handles compares their commit order. It never enters a persisted form or a root: those carry the address.
 //!
 //! The table also answers the one question V9 answers by walking its history,
 //! whether an event descends from the mana anchor, without keeping any parent.
@@ -63,7 +63,7 @@ impl CausalHandleTable {
         address: EventAddressV1,
         parents: &[TraceId],
     ) -> Result<TraceId, CausalAddressError> {
-        let issued = self
+        let next = self
             .issued
             .checked_add(1)
             .ok_or(CausalAddressError::HandlesExhausted)?;
@@ -77,7 +77,7 @@ impl CausalHandleTable {
                 entry.cited = true;
             }
         }
-        let handle = TraceId::new(issued);
+        let handle = TraceId::new(self.issued);
         self.entries.insert(
             handle,
             HandleEntry {
@@ -86,7 +86,7 @@ impl CausalHandleTable {
                 cited: false,
             },
         );
-        self.issued = issued;
+        self.issued = next;
         Ok(handle)
     }
 
