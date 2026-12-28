@@ -15,7 +15,9 @@ type AfterMaterials = BTreeMap<ThermalCellKey, ThermalEnergy>;
 type MaterialRecords = BTreeMap<ThermalCellKey, ThermalMaterialTransferRecord>;
 
 #[allow(clippy::type_complexity)]
-pub(crate) fn preflight_faces(
+/// `WITNESS` says whether face and boundary records are kept. The energies do
+/// not depend on it.
+pub(crate) fn preflight_faces<const WITNESS: bool>(
     fields: &ThermalFieldSet,
     active_region: &ThermalActiveRegion,
     pre_state: &BTreeMap<ThermalCellKey, i128>,
@@ -53,13 +55,15 @@ pub(crate) fn preflight_faces(
             .ok_or(ThermalError::PositionOutsideField)?;
         let (neighbors, boundary_neighbors) = neighbor_keys(fields, active_region, key)?;
         let cell_pre_state = energy_from_i128(source)?;
-        boundary_records.extend(boundary_neighbors.into_iter().map(|neighbor| {
-            ThermalBoundaryRecord {
-                cell: key,
-                neighbor,
-                cell_pre_state,
-            }
-        }));
+        if WITNESS {
+            boundary_records.extend(boundary_neighbors.into_iter().map(|neighbor| {
+                ThermalBoundaryRecord {
+                    cell: key,
+                    neighbor,
+                    cell_pre_state,
+                }
+            }));
+        }
         for neighbor in neighbors {
             if key >= neighbor {
                 continue;
@@ -79,6 +83,12 @@ pub(crate) fn preflight_faces(
             update_delta(pre_state, &mut deltas, key, -flux)?;
             update_delta(pre_state, &mut deltas, neighbor, flux)?;
             let flux_i64 = i64::try_from(flux).map_err(|_| ThermalError::ArithmeticOverflow)?;
+            let opposite = flux_i64
+                .checked_neg()
+                .ok_or(ThermalError::ArithmeticOverflow)?;
+            if !WITNESS {
+                continue;
+            }
             faces.entry(key).or_default().push(ThermalFaceRecord {
                 neighbor,
                 signed_flux: flux_i64,
@@ -86,9 +96,7 @@ pub(crate) fn preflight_faces(
             });
             faces.entry(neighbor).or_default().push(ThermalFaceRecord {
                 neighbor: key,
-                signed_flux: flux_i64
-                    .checked_neg()
-                    .ok_or(ThermalError::ArithmeticOverflow)?,
+                signed_flux: opposite,
                 neighbor_pre_state: energy_from_i128(source)?,
             });
         }

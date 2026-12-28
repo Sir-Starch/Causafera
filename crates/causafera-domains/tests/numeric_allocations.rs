@@ -4,9 +4,14 @@ mod support;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 
-use causafera_domains::HydrologyEvolutionModel;
+use causafera_domains::{
+    HydrologyEvolutionModel, ThermalActiveRegion, ThermalBoundaryBehavior, ThermalEnergy,
+    ThermalEvolutionRequest, ThermalField, ThermalFieldSet, ThermalParameters,
+};
 use causafera_geography::HydrologyFieldSet;
+use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId, TraceId};
 use support::{ChunkBuilder, Forcing, Ground, Scenario, cell, field_set, storage};
 
 thread_local! {
@@ -105,4 +110,51 @@ fn a_forced_cell_costs_the_numeric_tick_only_its_settlement() {
     let per_cell = (large - small) / (1_000 - 256);
     assert!(per_cell <= 4, "{per_cell} allocations for each forced cell");
     assert!(large * 10 < witnessed, "{large} against {witnessed}");
+}
+
+/// Two 1,000-cell chunks, each cell holding `energy_of(cell)`.
+fn thermal(energy_of: impl Fn(i64) -> i64) -> ThermalFieldSet {
+    let fields = (0..2)
+        .map(|x| {
+            ThermalField::from_energy(
+                ChartChunkCoord::new(SpatialChartId::new(1), ChunkCoord::new(x, 0, 0)),
+                10,
+                (0..1_000)
+                    .map(|cell| ThermalEnergy::new(energy_of(cell)).expect("in range"))
+                    .collect(),
+                TraceId::new(1),
+            )
+            .expect("field")
+        })
+        .collect();
+    ThermalFieldSet::new(fields, TraceId::new(2)).expect("fields")
+}
+
+/// Allocations by the witnessed and the numeric thermal tick.
+fn measure_thermal(fields: &ThermalFieldSet) -> (u64, u64) {
+    let chunks: BTreeSet<_> = fields.fields().keys().copied().collect();
+    let active_region = ThermalActiveRegion::new(chunks.clone(), chunks).expect("region");
+    let materials = BTreeMap::new();
+    let request = ThermalEvolutionRequest {
+        tick: 1,
+        parameters: ThermalParameters::new(10, 1, 60, 0, 1).expect("parameters"),
+        active_region: &active_region,
+        boundary_behavior: ThermalBoundaryBehavior::NoFluxOutsideActiveRegion,
+        reservoirs: &[],
+        injections: &[],
+        materials: &materials,
+    };
+    let (witnessed, _) = allocations(|| fields.propose_evolution(request).expect("witnessed"));
+    let (numeric, _) = allocations(|| fields.advance_evolution(request).expect("numeric"));
+    (witnessed, numeric)
+}
+
+#[test]
+fn a_thermal_flux_costs_the_numeric_tick_no_allocation() {
+    let (_, still) = measure_thermal(&thermal(|_| 500));
+    let (witnessed, flowing) = measure_thermal(&thermal(|cell| cell * 97 % 1_000));
+    // Every cell changes in the second world, so its change list is the only
+    // thing that may have grown.
+    assert!(flowing <= still + 16, "{still} still, {flowing} flowing");
+    assert!(flowing < witnessed, "{flowing} against {witnessed}");
 }

@@ -1577,7 +1577,7 @@ a future proposal, not a claimed completion of hydrology depth.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
-- [ ] P2: P2a complete (see "P2a execution"); P2b–P2e not started.
+- [ ] P2: P2a and P2b complete (see their execution records); P2c–P2e not started.
 - [ ] P3–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -1972,3 +1972,16 @@ Finding: V9 records a forcing settlement after the later vertical substages and 
 surface anchor back, so a rained-on cell's `surface_last_change` names the rain even when
 infiltration or evapotranspiration moved the surface afterwards. It is kept here, because changing it
 changes V9 identities and is a contract decision. A test pins it.
+
+### P2b execution (2026-12-28)
+
+`ThermalFieldSet::advance_evolution` runs the same injection, exchange and conservation code as
+`propose_evolution` without face records, boundary records, receipts or parent lists. It reports the
+changed cells, the unchanged cells an injection passed through (they take its anchor too), the
+injecting reservoirs, budgets, material exchanges and the ledger. It agrees with the witnessed tick
+over five ticks of three worlds, one with a pass-through cell and material exchange, and fluxes add
+no allocations. The runtime does not call it until P2d. Not measured: thermal kernel time.
+
+Checks, in release: runtime 515 passed, 2 ignored, `a_thousand_tick` skipped; the rest of the
+workspace 724 passed, 4 ignored, V9 goldens unchanged; clippy with `-D warnings` and
+`cargo fmt --check` passed. Not run: the same checks listed as not run under P2a.
