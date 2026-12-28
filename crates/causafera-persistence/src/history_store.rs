@@ -1401,6 +1401,7 @@ impl HistoryStore {
             .and_then(|_| staging_file.flush())
             .and_then(|_| staging_file.sync_all())
             .map_err(|error| io_error("sync staged checkpoint", &staging_path, error))?;
+        causafera_core::cost_profile::count("store.checkpoints", 1);
         causafera_core::cost_profile::count("store.checkpoint_bytes", bytes.len() as u64);
         drop(staging_file);
         if final_preexisted {

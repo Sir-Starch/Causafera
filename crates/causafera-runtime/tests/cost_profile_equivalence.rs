@@ -62,6 +62,7 @@ fn profiling_a_durable_session_counts_storage_work_without_changing_it() {
         "hash.digests",
         "hash.input_bytes",
         "store.appended_bytes",
+        "store.checkpoints",
         "store.checkpoint_bytes",
         "store.snapshot_bytes",
     ] {
