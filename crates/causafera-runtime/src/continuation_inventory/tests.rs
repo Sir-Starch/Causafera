@@ -104,8 +104,9 @@ fn for_each_source(mut visit: impl FnMut(&str, &str)) {
 
 /// Calls that answer from the causal trace store. `traces` as the receiver
 /// distinguishes these from the many ordinary collections with the same verbs.
-const READS: [&str; 6] = [
+const READS: [&str; 7] = [
     "traces.event(",
+    "traces.next_trace_id(",
     "traces.iter_hot(",
     "traces.export_snapshot(",
     "traces.export_snapshot_durable(",

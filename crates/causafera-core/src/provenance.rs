@@ -606,6 +606,11 @@ impl CausalTraceStore {
         self.trace_ids.len()
     }
 
+    /// The identifier the next committed event will take.
+    pub const fn next_trace_id(&self) -> u64 {
+        self.next_trace_id
+    }
+
     /// Number of records held by the bounded hot facade.
     pub const fn hot_len(&self) -> usize {
         self.trace_ids.len()

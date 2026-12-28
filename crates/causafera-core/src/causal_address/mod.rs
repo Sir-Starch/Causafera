@@ -73,4 +73,6 @@ pub enum CausalAddressError {
     AnchorHasDescendants,
     #[error("causal handles are exhausted")]
     HandlesExhausted,
+    #[error("the handle table is not in the transaction state this needs")]
+    Transaction,
 }

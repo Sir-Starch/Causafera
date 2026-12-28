@@ -5,9 +5,54 @@
 //! history at any time. Addresses are placeholders: descent does not read them.
 
 use causafera_core::{CausalHandleTable, CausalTraceStore, EventAddressV1};
-use causafera_types::TraceId;
+use causafera_types::{EventKindId, TraceId};
 
+use crate::event_order::{DERIVED_EVENT_KINDS, HYDROLOGY_PROCESS_RANKED_EVENT_KINDS};
 use crate::pattern_history::trace_descends_from;
+
+/// The events a numeric tick commits without parents: everything thermal and
+/// hydrology emit after genesis.
+fn is_dense(kind: EventKindId) -> bool {
+    [
+        crate::THERMAL_RESERVOIR_TRANSFER_EVENT_KIND,
+        crate::THERMAL_CELL_CHANGE_EVENT_KIND,
+        crate::THERMAL_CONSERVATION_EVENT_KIND,
+        crate::MATERIAL_SURFACE_THERMAL_EXCHANGE_EVENT_KIND,
+    ]
+    .iter()
+    .chain(&HYDROLOGY_PROCESS_RANKED_EVENT_KINDS)
+    .chain(&DERIVED_EVENT_KINDS)
+    .any(|&dense| dense == kind.raw())
+}
+
+/// Dense events cite only dense events and genesis. No mana anchor is either, so
+/// none of them can descend from one, and dropping their parents loses nothing
+/// the anchor rule reads.
+pub(crate) fn assert_dense_events_are_closed(store: &CausalTraceStore) -> usize {
+    let mut checked = 0;
+    for raw in 0.. {
+        let Some(event) = store.event(TraceId::new(raw)).expect("readable history") else {
+            break;
+        };
+        if event.time().raw() == 0 || !is_dense(event.kind()) {
+            continue;
+        }
+        for &cause in event.causes() {
+            let parent = store
+                .event(cause)
+                .expect("readable history")
+                .expect("parents are stored");
+            assert!(
+                parent.time().raw() == 0 || is_dense(parent.kind()),
+                "dense event {raw} {:?} cites {cause:?} of kind {:?}",
+                event.kind(),
+                parent.kind()
+            );
+            checked += 1;
+        }
+    }
+    checked
+}
 
 /// Feeds the whole history to a table, moving the anchor as soon as it is
 /// committed.
@@ -59,6 +104,7 @@ pub(crate) fn assert_descent_agrees(
     anchor: TraceId,
     candidates: &[TraceId],
 ) {
+    assert_dense_events_are_closed(store);
     if candidates.is_empty() {
         return;
     }
@@ -78,6 +124,7 @@ mod tests {
 
     use super::*;
     use crate::benchmark::production_loop_config;
+    use crate::digest_inventory::support_hydrology;
     use crate::{
         EXPERIMENT_RECIPE_MANA_SOURCE_POLICY_SCHEMA_V1, ExperimentRecipeManaSource,
         ExperimentRecipeManaSourceRecipe, Runtime,
@@ -122,5 +169,14 @@ mod tests {
                 assert!(descended > 1, "nothing descends from the source");
             }
         }
+    }
+
+    #[test]
+    fn thermal_and_hydrology_events_cite_only_each_other_and_genesis() {
+        let mut runtime =
+            Runtime::new(support_hydrology::wet_runtime_config()).expect("wet runtime");
+        runtime.run_ticks(3).expect("run");
+        let state = runtime.state.lock().expect("state");
+        assert!(assert_dense_events_are_closed(&state.traces) > 1_000);
     }
 }

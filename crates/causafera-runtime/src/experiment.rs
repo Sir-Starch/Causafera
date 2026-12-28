@@ -197,7 +197,7 @@ impl ExperimentRecipeManaSourceSystem {
             });
         }
 
-        let next_trace_id = state.traces.export_snapshot().next_trace_id;
+        let next_trace_id = state.traces.next_trace_id();
         let events = pending
             .iter()
             .enumerate()

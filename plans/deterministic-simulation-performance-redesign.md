@@ -1565,6 +1565,13 @@ a future proposal, not a claimed completion of hydrology depth.
   stays as a run-local handle, and continuation state owns a table from handle to event address and
   mana anchor epoch, with unused entries collected. Handles are issued in commit order and never
   persisted or hashed. Rejected: carrying the 32-byte address in every domain type.
+- **2026-12-28 D29:** The maintainer delegates technical decisions on this plan to the executor and
+  asks for it to run to completion without pausing between stages. Each such decision is recorded
+  here. Publishing (push, pull request) is not delegated, and neither is a change to what the
+  simulation models: V9's physical behaviour is preserved and its oddities are recorded.
+- **2026-12-28 D30:** A numeric tick commits thermal and hydrology events to the handle table without
+  parents. Those events cite only each other and genesis, which no mana anchor is, so anchor descent
+  cannot run through them. Unit tests check this closure wherever they check the table.
 
 ## Progress
 
@@ -1581,8 +1588,8 @@ a future proposal, not a claimed completion of hydrology depth.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
-- [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`) and P2c2 complete (see their execution
-  records); the rest of P2c, P2d and P2e not started.
+- [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`) and P2c3 complete (see
+  their execution records); P2d and P2e not started.
 - [ ] P3–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2029,3 +2036,17 @@ exchange does not set.
 Checks, in release: runtime 516 passed (506 plus 10 example tests), 2 ignored, `a_thousand_tick`
 skipped; `causafera-core` passed; workspace clippy with `-D warnings`; `cargo fmt --check`. Not run:
 tests of the other crates, and the checks listed as not run under P2a.
+
+### P2c3 execution (2026-12-28)
+
+The handle table can open a tick and roll it back, including the handles it issued and marks it
+changed on older entries. The dense-event closure of D30 is checked on the history at every mana
+anchor decision and on a three-tick wet world, which resolves the question P2c2 left open. The
+experiment receipt reads `next_trace_id()` instead of cloning the history; it stays a declared
+history read until V10 derives the address.
+
+This closes P2c. D25's "other domains behind a witness boundary" needs no kernel split outside
+hydrology and thermal: the other producers emit few events and keep building parents.
+
+Checks, in release: runtime and core, all targets, 606 passed, 2 ignored, `a_thousand_tick` skipped;
+workspace clippy with `-D warnings`; `cargo fmt --check`. Not run: tests of the other crates.

@@ -26,6 +26,24 @@ struct HandleEntry {
     cited: bool,
 }
 
+/// What a tick in flight has to undo if it is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Journal {
+    issued: u64,
+    anchor: Option<TraceId>,
+    anchor_epoch: u64,
+    /// Entries older than the tick, as they were before it changed them.
+    changed: Vec<(TraceId, HandleEntry)>,
+}
+
+impl Journal {
+    fn record(&mut self, handle: TraceId, entry: HandleEntry) {
+        if handle.raw() < self.issued {
+            self.changed.push((handle, entry));
+        }
+    }
+}
+
 /// The handles a continuation still holds, and the current mana anchor among them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CausalHandleTable {
@@ -33,6 +51,7 @@ pub struct CausalHandleTable {
     issued: u64,
     anchor: Option<TraceId>,
     anchor_epoch: u64,
+    journal: Option<Journal>,
 }
 
 impl CausalHandleTable {
@@ -56,6 +75,41 @@ impl CausalHandleTable {
         self.anchor
     }
 
+    /// Opens a tick. [`Self::rollback`] then returns the table to this moment.
+    pub fn begin(&mut self) -> Result<(), CausalAddressError> {
+        if self.journal.is_some() {
+            return Err(CausalAddressError::Transaction);
+        }
+        self.journal = Some(Journal {
+            issued: self.issued,
+            anchor: self.anchor,
+            anchor_epoch: self.anchor_epoch,
+            changed: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Keeps what the open tick did.
+    pub fn finish(&mut self) -> Result<(), CausalAddressError> {
+        self.journal
+            .take()
+            .map(drop)
+            .ok_or(CausalAddressError::Transaction)
+    }
+
+    /// Undoes the open tick, including the handles it issued.
+    pub fn rollback(&mut self) -> Result<(), CausalAddressError> {
+        let journal = self.journal.take().ok_or(CausalAddressError::Transaction)?;
+        self.entries.split_off(&TraceId::new(journal.issued));
+        for (handle, entry) in journal.changed.into_iter().rev() {
+            self.entries.insert(handle, entry);
+        }
+        self.issued = journal.issued;
+        self.anchor = journal.anchor;
+        self.anchor_epoch = journal.anchor_epoch;
+        Ok(())
+    }
+
     /// Records an event and issues its handle. Every parent must still be held;
     /// a refusal changes nothing.
     pub fn commit(
@@ -73,7 +127,12 @@ impl CausalHandleTable {
             descends |= self.anchor.is_some() && entry.anchor_epoch == self.anchor_epoch;
         }
         for parent in parents {
-            if let Some(entry) = self.entries.get_mut(parent) {
+            if let Some(entry) = self.entries.get_mut(parent)
+                && !entry.cited
+            {
+                if let Some(journal) = &mut self.journal {
+                    journal.record(*parent, *entry);
+                }
                 entry.cited = true;
             }
         }
@@ -99,6 +158,9 @@ impl CausalHandleTable {
         // One epoch per move, and there are no more moves than issued handles.
         self.anchor_epoch += 1;
         if let Some(entry) = self.entries.get_mut(&handle) {
+            if let Some(journal) = &mut self.journal {
+                journal.record(handle, *entry);
+            }
             entry.anchor_epoch = self.anchor_epoch;
         }
         self.anchor = Some(handle);
@@ -122,6 +184,9 @@ impl CausalHandleTable {
         &mut self,
         live: impl IntoIterator<Item = TraceId>,
     ) -> Result<(), CausalAddressError> {
+        if self.journal.is_some() {
+            return Err(CausalAddressError::Transaction);
+        }
         let mut keep = live.into_iter().collect::<BTreeSet<_>>();
         for &handle in &keep {
             self.entry(handle)?;

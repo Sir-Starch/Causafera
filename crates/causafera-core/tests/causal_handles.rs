@@ -165,3 +165,39 @@ fn retaining_the_live_handles_bounds_the_table() {
         Err(CausalAddressError::UnknownHandle(2))
     );
 }
+
+#[test]
+fn a_refused_tick_leaves_the_table_as_it_found_it() {
+    let mut table = CausalHandleTable::new();
+    let anchor = table.commit(address(0), &[]).unwrap();
+    table.move_anchor(anchor).unwrap();
+    let kept = table.commit(address(1), &[]).unwrap();
+    let before = table.clone();
+
+    table.begin().unwrap();
+    // Everything a tick can do: cite an older entry, move the anchor to a new
+    // one, and move it to an older one that nothing has cited.
+    let child = table.commit(address(2), &[anchor]).unwrap();
+    let next = table.commit(address(3), &[child]).unwrap();
+    table.move_anchor(next).unwrap();
+    table.move_anchor(kept).unwrap();
+    assert_eq!(table.retain([next]), Err(CausalAddressError::Transaction));
+    assert_eq!(table.begin(), Err(CausalAddressError::Transaction));
+    table.rollback().unwrap();
+
+    assert_eq!(table, before);
+    // The refused handles are issued again, to whatever the retried tick commits.
+    assert_eq!(table.commit(address(4), &[]), Ok(child));
+    assert_eq!(table.rollback(), Err(CausalAddressError::Transaction));
+}
+
+#[test]
+fn an_accepted_tick_keeps_what_it_did() {
+    let mut table = CausalHandleTable::new();
+    table.begin().unwrap();
+    let first = table.commit(address(0), &[]).unwrap();
+    table.move_anchor(first).unwrap();
+    table.finish().unwrap();
+    assert_eq!(table.anchor(), Some(first));
+    assert_eq!(table.finish(), Err(CausalAddressError::Transaction));
+}
