@@ -60,6 +60,8 @@ pub enum QueryKind {
     FieldRaster = 4,
     /// A field raster of a V10 session, whose events have addresses.
     ScopedFieldRaster = 5,
+    /// The world projection of a V10 session, its events listed by address.
+    ScopedWorldChunks = 6,
 }
 
 impl TryFrom<u32> for QueryKind {
@@ -72,6 +74,7 @@ impl TryFrom<u32> for QueryKind {
             3 => Ok(Self::WorldChunks),
             4 => Ok(Self::FieldRaster),
             5 => Ok(Self::ScopedFieldRaster),
+            6 => Ok(Self::ScopedWorldChunks),
             value => Err(ObserverApiError::UnknownQueryKind(value)),
         }
     }
@@ -213,6 +216,184 @@ pub struct ScopedFieldRaster {
     pub cell_events: Vec<Option<EventReference>>,
     /// The event that produced the field.
     pub generation_event: Option<EventReference>,
+}
+
+/// The world projection of a V10 session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopedWorldSnapshot {
+    /// Every field that names an event holds a position in `events`, counted
+    /// from one. It is not a trace number and means nothing outside this answer.
+    pub world: ObserverWorldSnapshot,
+    /// The events cited, ascending and without repeats.
+    pub events: Vec<EventReference>,
+    /// `false` when the session ran without an audit. The thermal, water and
+    /// surface exchange lists of `world` are then empty, and its surface changes
+    /// name no mana transition, for want of evidence and not because nothing
+    /// happened. Replaying the tick gives it.
+    pub audited: bool,
+}
+
+impl ScopedWorldSnapshot {
+    /// The event a trace field of `world` stands for.
+    pub fn event(&self, field: TraceId) -> Option<EventReference> {
+        let position = usize::try_from(field.raw().checked_sub(1)?).ok()?;
+        self.events.get(position).copied()
+    }
+}
+
+impl ObserverWorldSnapshot {
+    /// Every field that names an event, absent ones left out. The patterns are
+    /// exhaustive so that a new field has to say whether it is one.
+    pub fn event_fields_mut(&mut self) -> Vec<&mut TraceId> {
+        let Self {
+            time: _,
+            chunks,
+            material_surface_delta_schema_version: _,
+            material_surface_deltas,
+            material_surface_gate_deltas,
+            material_surface_thermal_deltas,
+            thermal_delta_schema_version: _,
+            thermal_deltas: _,
+            hydrology_deltas,
+            hydrology_delta_schema_version: _,
+            hydrology_transfer_summaries,
+            hydrology_transfer_schema_version: _,
+            hydrology_conveyance_summaries,
+            hydrology_conveyance_schema_version: _,
+        } = self;
+        let mut fields = Vec::new();
+        for ObserverChunkSummary {
+            chart_id: _,
+            chunk_x: _,
+            chunk_y: _,
+            chunk_z: _,
+            minimum_elevation_mm: _,
+            maximum_elevation_mm: _,
+            mean_roughness_mm: _,
+            mana_total: _,
+            resolution_relevance: _,
+            resolution_level: _,
+            population_total: _,
+            causal_event_count: _,
+            latest_trace,
+        } in chunks
+        {
+            fields.push(latest_trace);
+        }
+        for MaterialSurfaceDelta {
+            chart_id: _,
+            chunk_x: _,
+            chunk_y: _,
+            chunk_z: _,
+            cell_ordinal: _,
+            before_condition: _,
+            after_condition: _,
+            mana_total: _,
+            contact_trace,
+            mana_effect_trace,
+            transition_tick: _,
+            mana_transition_trace,
+            mana_before: _,
+            mana_after: _,
+            local_mana_before: _,
+            local_mana_after: _,
+            local_mana_transition_trace_id,
+        } in material_surface_deltas
+        {
+            fields.extend(contact_trace);
+            fields.extend(mana_effect_trace);
+            fields.extend(mana_transition_trace);
+            fields.extend(local_mana_transition_trace_id);
+        }
+        for MaterialSurfaceGateDelta {
+            chart_id: _,
+            chunk_x: _,
+            chunk_y: _,
+            chunk_z: _,
+            cell_ordinal: _,
+            before_active: _,
+            after_active: _,
+            local_mana_before: _,
+            local_mana_after: _,
+            local_mana_transition_trace_id,
+            gate_transition_trace_id,
+            contact_trace_id,
+            transition_tick: _,
+        } in material_surface_gate_deltas
+        {
+            fields.push(local_mana_transition_trace_id);
+            fields.push(gate_transition_trace_id);
+            fields.extend(contact_trace_id);
+        }
+        for MaterialSurfaceThermalDelta {
+            chart_id: _,
+            chunk_x: _,
+            chunk_y: _,
+            chunk_z: _,
+            cell_ordinal: _,
+            before_retained: _,
+            after_retained: _,
+            cell_pre_state: _,
+            signed_flux: _,
+            thermal_exchange_trace_id,
+            transition_tick: _,
+        } in material_surface_thermal_deltas
+        {
+            fields.push(thermal_exchange_trace_id);
+        }
+        for HydrologyCellDelta {
+            chart_id: _,
+            chunk_x: _,
+            chunk_y: _,
+            chunk_z: _,
+            cell_ordinal: _,
+            surface_before: _,
+            surface_after: _,
+            soil_before: _,
+            soil_after: _,
+            groundwater_before: _,
+            groundwater_after: _,
+            net_forcing: _,
+            net_lateral_flow: _,
+            transition_trace,
+            conservation_trace,
+            transition_tick: _,
+        } in hydrology_deltas
+        {
+            fields.push(transition_trace);
+            fields.push(conservation_trace);
+        }
+        for HydrologyTransferSummary {
+            process_kind: _,
+            source_key: _,
+            target_key: _,
+            requested_volume: _,
+            accepted_volume: _,
+            unaccepted_volume: _,
+            transfer_trace,
+            conservation_trace,
+            tick: _,
+            forcing_origin_trace,
+        } in hydrology_transfer_summaries
+        {
+            fields.push(transfer_trace);
+            fields.push(conservation_trace);
+            fields.extend(forcing_origin_trace);
+        }
+        for HydrologyConveyanceSummary {
+            edge_key: _,
+            storage: _,
+            capacity: _,
+            accepted_inflow: _,
+            accepted_release: _,
+            last_change_trace,
+            tick: _,
+        } in hydrology_conveyance_summaries
+        {
+            fields.push(last_change_trace);
+        }
+        fields
+    }
 }
 
 impl ObserverFieldRaster {

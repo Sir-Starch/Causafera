@@ -1384,6 +1384,94 @@ fn a_scoped_raster_is_the_legacy_raster_with_addresses() {
     assert!(drawn.values().all(|&events| events > 0), "{drawn:?}");
 }
 
+/// A V10 session projects the world a V9 one does, naming in an event table
+/// what V9 names by trace. Without an audit it keeps no record of what a tick
+/// moved, nor of the events a surface change was caused by, and says so instead
+/// of showing that nothing happened.
+#[test]
+fn a_scoped_world_is_the_legacy_world_with_addresses() {
+    let mut shown = BTreeSet::new();
+    for (config, tap) in [
+        sourced(production_loop_config(7)),
+        sourced(support_hydrology::wet_runtime_config()),
+    ]
+    .into_iter()
+    .flat_map(|config| [(config.clone(), AuditTap::Full), (config, AuditTap::None)])
+    {
+        let mut legacy = Runtime::new(config.clone()).expect("V9");
+        let mut continuation = Runtime::new_continuation(config, tap).expect("V10");
+        for _ in 0..6 {
+            legacy.advance_tick().expect("V9");
+            continuation.advance_tick().expect("V10");
+            let mut expected = legacy.observer_world_snapshot().expect("V9");
+            assert!(matches!(
+                continuation.observer_world_snapshot(),
+                Err(RuntimeError::ContinuationSession)
+            ));
+            let found = continuation.observer_scoped_world_snapshot().expect("V10");
+            assert!(found.events.windows(2).all(|pair| pair[0] < pair[1]));
+            assert_eq!(found.audited, matches!(tap, AuditTap::Full));
+            if !found.audited {
+                for delta in &mut expected.material_surface_deltas {
+                    delta.mana_transition_trace = None;
+                    delta.mana_before = None;
+                    delta.mana_after = None;
+                }
+                expected.thermal_delta_schema_version = 0;
+                expected.thermal_deltas.clear();
+                expected.material_surface_thermal_deltas.clear();
+                expected.hydrology_delta_schema_version = 0;
+                expected.hydrology_deltas.clear();
+                expected.hydrology_transfer_schema_version = 0;
+                expected.hydrology_transfer_summaries.clear();
+                expected.hydrology_conveyance_schema_version = 0;
+                expected.hydrology_conveyance_summaries.clear();
+                if expected.material_surface_deltas.is_empty()
+                    && expected.material_surface_gate_deltas.is_empty()
+                {
+                    expected.material_surface_delta_schema_version = 0;
+                }
+            }
+
+            // Trace numbers and addresses cannot be compared; their ticks can.
+            let state = legacy.lock_state().expect("state");
+            for field in expected.event_fields_mut() {
+                let event = state.traces.event(*field).expect("read").expect("recorded");
+                *field = TraceId::new(event.time().raw());
+            }
+            let mut world = found.world.clone();
+            let mut cited = BTreeSet::new();
+            for field in world.event_fields_mut() {
+                let event = found.event(*field).expect("listed");
+                cited.insert(event);
+                *field = TraceId::new(event.completed_tick);
+            }
+            assert_eq!(world, expected, "{tap:?}");
+            assert_eq!(cited.len(), found.events.len(), "every entry is cited");
+            for (section, empty) in [
+                ("chunks", world.chunks.is_empty()),
+                ("surfaces", world.material_surface_deltas.is_empty()),
+                (
+                    "exchanges",
+                    world.material_surface_thermal_deltas.is_empty(),
+                ),
+                ("heat", world.thermal_deltas.is_empty()),
+                ("cells", world.hydrology_deltas.is_empty()),
+                ("transfers", world.hydrology_transfer_summaries.is_empty()),
+                (
+                    "conveyance",
+                    world.hydrology_conveyance_summaries.is_empty(),
+                ),
+            ] {
+                if !empty {
+                    shown.insert(section);
+                }
+            }
+        }
+    }
+    assert_eq!(shown.len(), 7, "never compared: {shown:?}");
+}
+
 /// Every file below `root`, by relative path.
 fn files(root: &std::path::Path) -> BTreeMap<std::path::PathBuf, [u8; 32]> {
     let mut found = BTreeMap::new();

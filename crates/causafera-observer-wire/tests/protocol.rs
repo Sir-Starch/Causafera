@@ -1746,8 +1746,130 @@ mod scoped_field_raster {
             .expect("negotiated");
         assert_eq!(
             continuation.capabilities,
-            vec![QueryKind::ScopedFieldRaster as u32]
+            vec![
+                QueryKind::ScopedFieldRaster as u32,
+                QueryKind::ScopedWorldChunks as u32,
+            ]
         );
         assert_eq!(QueryKind::try_from(5), Ok(QueryKind::ScopedFieldRaster));
+    }
+}
+
+/// The V10 world projection: trace fields are positions in the event table.
+mod scoped_world {
+    use causafera_observer_api::{
+        EventReference, ObserverChunkSummary, ObserverQuery, ObserverWorldSnapshot, QueryKind,
+        QueryStatus, ScopedWorldSnapshot,
+    };
+    use causafera_observer_wire::{
+        ConnectRequest, ProtocolHandler, WireError, decode_response, decode_scoped_world_snapshot,
+        encode_query, encode_scoped_world_snapshot, encode_world_snapshot,
+    };
+    use causafera_types::{SimulationTime, TraceId};
+
+    fn event(tick: u64) -> EventReference {
+        EventReference {
+            completed_tick: tick,
+            stable_producer_id: 3,
+            operation_schema_id: 7,
+            stable_subject_id: u64::MAX,
+            operation_ordinal: 2,
+            substage: 1,
+        }
+    }
+
+    fn chunk(chunk_x: i32, latest: u64) -> ObserverChunkSummary {
+        ObserverChunkSummary {
+            chart_id: 1,
+            chunk_x,
+            chunk_y: 0,
+            chunk_z: 0,
+            minimum_elevation_mm: -5,
+            maximum_elevation_mm: 9,
+            mean_roughness_mm: 2,
+            mana_total: 11,
+            resolution_relevance: 13,
+            resolution_level: 1,
+            population_total: 4,
+            causal_event_count: 6,
+            latest_trace: TraceId::new(latest),
+        }
+    }
+
+    fn world(second_position: u64) -> ScopedWorldSnapshot {
+        ScopedWorldSnapshot {
+            world: ObserverWorldSnapshot {
+                time: SimulationTime::new(8),
+                chunks: vec![chunk(0, 1), chunk(1, second_position)],
+                material_surface_delta_schema_version: 0,
+                material_surface_deltas: Vec::new(),
+                material_surface_gate_deltas: Vec::new(),
+                material_surface_thermal_deltas: Vec::new(),
+                thermal_delta_schema_version: 0,
+                thermal_deltas: Vec::new(),
+                hydrology_deltas: Vec::new(),
+                hydrology_delta_schema_version: 0,
+                hydrology_transfer_summaries: Vec::new(),
+                hydrology_transfer_schema_version: 0,
+                hydrology_conveyance_summaries: Vec::new(),
+                hydrology_conveyance_schema_version: 0,
+            },
+            events: vec![event(0), event(8)],
+            audited: true,
+        }
+    }
+
+    #[test]
+    fn a_scoped_world_round_trips_and_its_positions_must_be_listed() {
+        for audited in [true, false] {
+            let expected = ScopedWorldSnapshot {
+                audited,
+                ..world(2)
+            };
+            let encoded = encode_scoped_world_snapshot(&expected);
+            let decoded = decode_scoped_world_snapshot(&encoded).expect("canonical");
+            assert_eq!(decoded, expected);
+            assert_eq!(encode_scoped_world_snapshot(&decoded), encoded);
+        }
+        for position in [0, 3] {
+            assert!(matches!(
+                decode_scoped_world_snapshot(&encode_scoped_world_snapshot(&world(position))),
+                Err(WireError::UnknownEventIndex(found)) if found == position
+            ));
+        }
+        // Neither decoder reads the other's payload.
+        assert!(decode_scoped_world_snapshot(&encode_world_snapshot(&world(2).world)).is_err());
+    }
+
+    #[test]
+    fn a_continuation_session_offers_the_scoped_world_and_no_legacy_one() {
+        let request = ConnectRequest {
+            supported_versions: vec![1],
+            locale: "en".into(),
+        };
+        let mut handler = ProtocolHandler::for_continuation(SimulationTime::new(3));
+        let capabilities = handler
+            .negotiate(&request)
+            .expect("negotiated")
+            .capabilities;
+        assert!(capabilities.contains(&(QueryKind::ScopedWorldChunks as u32)));
+        assert!(!capabilities.contains(&(QueryKind::WorldChunks as u32)));
+        assert_eq!(QueryKind::try_from(6), Ok(QueryKind::ScopedWorldChunks));
+        handler.set_scoped_world_snapshot(&world(2));
+        let query = ObserverQuery {
+            kind: QueryKind::ScopedWorldChunks,
+            ..ObserverQuery::world_chunks(17)
+        };
+        let response = decode_response(
+            &handler
+                .handle_query(&encode_query(&query))
+                .expect("answered"),
+        )
+        .expect("a response");
+        assert_eq!(response.status, QueryStatus::Ok);
+        assert_eq!(
+            decode_scoped_world_snapshot(&response.payload),
+            Ok(world(2))
+        );
     }
 }

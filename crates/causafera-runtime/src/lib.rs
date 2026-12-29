@@ -45,6 +45,7 @@ mod population;
 mod recipe_identity;
 mod resolution;
 pub mod runtime;
+mod scoped_views;
 pub mod snapshot_sections;
 mod snapshots;
 mod terrain_regions;

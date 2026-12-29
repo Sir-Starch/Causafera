@@ -1743,7 +1743,7 @@ demands it left out, which needs the faces or a cached count with its own invali
   (`2e83288`, kept conveyance graph and handle order), P7f (`7d725a7`, no allocation per resident
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
-- [ ] P6: in progress; P6a (`a59dc62`) added the V10 command line (see "P6a execution").
+- [ ] P6: in progress; P6f adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8: gate unresolved, workers off by default (see "P8 status"); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle
   commit and P8c (`069085f`) the conveyance and block lookups (see "P8a execution" to "P8c execution").
 - [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39). P9b adds
@@ -3037,3 +3037,24 @@ of 28,175 events took 1.09 s and held 16.9 MB; repeated, the witness page was p9
 0.50 ms, `event` 0.01 ms, `parents` 0.10 ms. **The cached historical page gate (p95 <= 50 ms)
 passes** for a whole tick's witnesses. Paging witnesses within a tick to 256 records is not
 implemented; neither is job deduplication.
+
+### P6f execution: the V10 world projection (2026-12-29)
+
+`observer_scoped_world_snapshot` (`runtime/src/scoped_views.rs`) is the legacy world projection with
+every trace field renamed to a one-based position in an ascending table of the events cited,
+`ScopedWorldSnapshot` under query kind 6 on the wire. The raster draws events from the same naming.
+The walk over trace fields destructures every item type without `..`, so a new field must be
+classified.
+
+A V10 tick without an audit takes the numeric path, which keeps no record of what moved. The answer
+says so with `audited: false`: the thermal, water and surface exchange lists are then absent, and a
+surface change names no mana transition. A durable session is such a session; `evidence` replays a
+tick. Filling the live projection by replay was rejected, because polling must not replay.
+
+Evidence: `a_scoped_world_is_the_legacy_world_with_addresses` compares it with V9 field by field over
+six ticks of a material-loop and a wet world, with and without an audit, events compared by tick;
+all seven lists are non-empty somewhere. Wire tests round-trip it and refuse a position outside the
+table.
+
+Still open in P6: the V10 summary and explanation views, the TypeScript codec and desktop
+application, summary provenance and `upgrade-to-v10` with its proof.

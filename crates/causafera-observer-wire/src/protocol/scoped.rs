@@ -5,11 +5,12 @@
 
 use std::collections::BTreeMap;
 
-use causafera_observer_api::{EventReference, ScopedFieldRaster};
+use causafera_observer_api::{EventReference, ScopedFieldRaster, ScopedWorldSnapshot};
+use causafera_types::TraceId;
 
 use super::{
-    Cursor, WIRE_LEN, WIRE_VARINT, WireError, decode_field_raster, encode_field_raster,
-    field_bytes, field_varint, to_u32, varint,
+    Cursor, WIRE_LEN, WIRE_VARINT, WireError, decode_field_raster, decode_world_snapshot,
+    encode_field_raster, encode_world_snapshot, field_bytes, field_varint, to_u32, varint,
 };
 
 fn encode_event(event: &EventReference) -> Vec<u8> {
@@ -142,5 +143,59 @@ pub fn decode_scoped_field_raster(bytes: &[u8]) -> Result<ScopedFieldRaster, Wir
         raster,
         cell_events,
         generation_event,
+    })
+}
+
+pub fn encode_scoped_world_snapshot(scoped: &ScopedWorldSnapshot) -> Vec<u8> {
+    let mut out = Vec::new();
+    field_bytes(&mut out, 1, &encode_world_snapshot(&scoped.world));
+    for event in &scoped.events {
+        field_bytes(&mut out, 2, &encode_event(event));
+    }
+    field_varint(&mut out, 3, u64::from(scoped.audited));
+    out
+}
+
+pub fn decode_scoped_world_snapshot(bytes: &[u8]) -> Result<ScopedWorldSnapshot, WireError> {
+    let mut cursor = Cursor::new(bytes);
+    let mut world = None;
+    let mut events = Vec::new();
+    let mut audited = None;
+    while !cursor.is_empty() {
+        let (number, wire) = cursor.key()?;
+        match (number, wire) {
+            (1, WIRE_LEN) => {
+                if world
+                    .replace(decode_world_snapshot(cursor.bytes()?)?)
+                    .is_some()
+                {
+                    return Err(WireError::DuplicateField(number));
+                }
+            }
+            (2, WIRE_LEN) => events.push(decode_event(cursor.bytes()?)?),
+            (3, WIRE_VARINT) => {
+                if audited.replace(cursor.varint()? != 0).is_some() {
+                    return Err(WireError::DuplicateField(number));
+                }
+            }
+            _ => cursor.skip(wire)?,
+        }
+    }
+    let mut world = world.ok_or(WireError::MissingField(1))?;
+    // Every trace field present names an entry of the table.
+    let listed = events.len() as u64;
+    for position in world
+        .event_fields_mut()
+        .into_iter()
+        .map(|field| TraceId::raw(*field))
+    {
+        if position == 0 || position > listed {
+            return Err(WireError::UnknownEventIndex(position));
+        }
+    }
+    Ok(ScopedWorldSnapshot {
+        world,
+        events,
+        audited: audited.unwrap_or(false),
     })
 }

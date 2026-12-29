@@ -11,6 +11,8 @@ enum QueryKind {
   QUERY_KIND_FIELD_RASTER = 4;
   // A field raster of a V10 session; see ScopedFieldRaster.
   QUERY_KIND_SCOPED_FIELD_RASTER = 5;
+  // The world projection of a V10 session; see ScopedWorldSnapshot.
+  QUERY_KIND_SCOPED_WORLD_CHUNKS = 6;
 }
 message QueryRequest {
   uint64 request_id = 1;
@@ -305,6 +307,17 @@ message ScopedFieldRaster {
   repeated uint32 cell_events = 3;
   // One-based position of the event that produced the field, zero for none.
   uint32 generation_event = 4;
+}
+
+// The answer to QUERY_KIND_SCOPED_WORLD_CHUNKS.
+message ScopedWorldSnapshot {
+  // Every trace field holds a one-based position in events, not a trace number.
+  WorldChunkSnapshot world = 1;
+  // Ascending, without repeats.
+  repeated EventReference events = 2;
+  // False when the session kept no audit: what the tick moved is then absent,
+  // not empty.
+  bool audited = 3;
 }
 
 message MaterialSurfaceDelta {

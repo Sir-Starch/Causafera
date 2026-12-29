@@ -338,6 +338,14 @@ impl DurableSession {
         self.runtime.observer_scoped_field_raster(request)
     }
 
+    /// The world at the last committed tick, its events named by address.
+    pub fn observer_scoped_world_snapshot(
+        &self,
+    ) -> Result<causafera_observer_api::ScopedWorldSnapshot, RuntimeError> {
+        self.check()?;
+        self.runtime.observer_scoped_world_snapshot()
+    }
+
     /// The identity of the continuation at the last committed tick.
     pub fn continuation_root(&self) -> Result<[u8; 32], RuntimeError> {
         self.check()?;

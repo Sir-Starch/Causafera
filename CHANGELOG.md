@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P6f V10 world projection
+
+- V10 sessions answer a world projection (`observer_scoped_world_snapshot`, wire query kind 6,
+  `ScopedWorldSnapshot`): trace fields hold positions in a listed table of event addresses. Without
+  an audit, `audited` is false and what the tick moved is absent. Legacy payloads are unchanged.
+
 ### Detailed Development: Performance redesign, P5g bounded replay cache
 
 - A durable session keeps the ticks it has replayed and verified, up to 256 MiB, and answers

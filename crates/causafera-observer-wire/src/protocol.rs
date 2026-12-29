@@ -18,15 +18,19 @@ use causafera_observer_api::{
     MaterialSurfaceGateDelta, MaterialSurfaceThermalDelta, OBSERVER_PROTOCOL_V1,
     ObserverBootstrapReceipt, ObserverBootstrapSummary, ObserverChunkSummary, ObserverFieldRaster,
     ObserverHydrologyForcing, ObserverHydrologySummary, ObserverQuery, ObserverResponse,
-    ObserverSnapshot, ObserverWorldSnapshot, QueryKind, QueryStatus, StreamEnvelope, StreamKind,
-    THERMAL_DELTA_SCHEMA_V1, ThermalFieldDelta, validate_hydrology_carrier_key,
+    ObserverSnapshot, ObserverWorldSnapshot, QueryKind, QueryStatus, ScopedWorldSnapshot,
+    StreamEnvelope, StreamKind, THERMAL_DELTA_SCHEMA_V1, ThermalFieldDelta,
+    validate_hydrology_carrier_key,
 };
 use causafera_types::{ChunkId, ExperimentId, SimulationTime, TraceId};
 use thiserror::Error;
 
 mod scoped;
 
-pub use scoped::{decode_scoped_field_raster, encode_scoped_field_raster};
+pub use scoped::{
+    decode_scoped_field_raster, decode_scoped_world_snapshot, encode_scoped_field_raster,
+    encode_scoped_world_snapshot,
+};
 
 const WIRE_VARINT: u8 = 0;
 const WIRE_LEN: u8 = 2;
@@ -92,6 +96,14 @@ impl ProtocolHandler {
             .insert(QueryKind::WorldChunks, encode_world_snapshot(snapshot));
     }
 
+    pub fn set_scoped_world_snapshot(&mut self, snapshot: &ScopedWorldSnapshot) {
+        self.current_time = snapshot.world.time;
+        self.payloads.insert(
+            QueryKind::ScopedWorldChunks,
+            encode_scoped_world_snapshot(snapshot),
+        );
+    }
+
     pub fn negotiate(&self, request: &ConnectRequest) -> Result<ConnectResponse, WireError> {
         if !request.supported_versions.contains(&OBSERVER_PROTOCOL_V1) {
             return Err(WireError::NoCompatibleProtocolVersion);
@@ -100,7 +112,10 @@ impl ProtocolHandler {
             selected_version: OBSERVER_PROTOCOL_V1,
             current_time: self.current_time,
             capabilities: if self.continuation {
-                vec![QueryKind::ScopedFieldRaster as u32]
+                vec![
+                    QueryKind::ScopedFieldRaster as u32,
+                    QueryKind::ScopedWorldChunks as u32,
+                ]
             } else {
                 vec![
                     QueryKind::RuntimeSummary as u32,

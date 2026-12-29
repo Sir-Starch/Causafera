@@ -13,11 +13,10 @@
 //! and it is order-independent and introduces no value the field does not
 //! contain.
 
-use causafera_core::EventAddressV1;
 use causafera_geography::TERRAIN_CELLS_PER_CHUNK;
 use causafera_observer_api::{
-    EventReference, FieldRasterKind, FieldRasterRequest, HYDROLOGY_RASTER_VALUES_SCHEMA_V1,
-    ObserverFieldRaster, ScopedFieldRaster,
+    FieldRasterKind, FieldRasterRequest, HYDROLOGY_RASTER_VALUES_SCHEMA_V1, ObserverFieldRaster,
+    ScopedFieldRaster,
 };
 use causafera_types::{CHUNK_SIZE, ChartChunkCoord, ChunkCoord, SpatialChartId, TraceId};
 
@@ -71,14 +70,7 @@ impl RuntimeState {
         let Some(drawn) = self.draw(request) else {
             return Ok(None);
         };
-        let named = |trace: TraceId| {
-            self.traces
-                .address(trace)
-                .map(reference)
-                .ok_or(RuntimeError::InvalidSnapshot(
-                    "a field names an event with no address",
-                ))
-        };
+        let named = |trace: TraceId| self.event_reference(trace);
         let cell_events = drawn
             .cells
             .iter()
@@ -256,18 +248,6 @@ impl RuntimeState {
             cells,
             generation: None,
         })
-    }
-}
-
-/// An address as the observer carries it.
-fn reference(address: EventAddressV1) -> EventReference {
-    EventReference {
-        completed_tick: address.completed_tick,
-        stable_producer_id: address.stable_producer_id,
-        operation_schema_id: address.operation_schema_id,
-        stable_subject_id: address.stable_subject_id,
-        operation_ordinal: address.operation_ordinal,
-        substage: address.substage,
     }
 }
 
