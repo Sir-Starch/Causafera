@@ -77,7 +77,7 @@ pub use event_order::{
 pub use experiment::*;
 pub use historical_replay::{
     ChildCursor, ChildPage, ChildStop, EventLookup, HistoricalEvidence, Parents, QueryBudget,
-    ReplayOutcome, ReplayStop, ReplayedTick, TickWitnesses,
+    ReplayJob, ReplayOutcome, ReplayStop, ReplayedTick, TickWitnesses,
 };
 pub use history_transaction::{HistoryCommitPhase, RuntimeHistoryResume};
 pub use hydrology::*;

@@ -307,11 +307,6 @@ impl DurableSession {
         self.commits()?.read(|journal| read(journal, &self.pages))?
     }
 
-    /// The immutable objects the journal's roots name.
-    pub(crate) fn pages(&self) -> &PageStore {
-        &self.pages
-    }
-
     fn commits(&self) -> Result<&Commits, RuntimeError> {
         self.commits.as_ref().ok_or(RuntimeError::DurabilityLost)
     }

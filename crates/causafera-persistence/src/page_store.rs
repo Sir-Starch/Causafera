@@ -72,7 +72,8 @@ pub struct PageWrite {
     pub written_bytes: u64,
 }
 
-#[derive(Debug)]
+/// A clone reads and writes the same directories.
+#[derive(Clone, Debug)]
 pub struct PageStore {
     pages: PathBuf,
     manifests: PathBuf,

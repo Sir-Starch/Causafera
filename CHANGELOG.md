@@ -28,6 +28,8 @@ This project follows a structured changelog format. Each entry includes:
 - CLI (experimental): `history evidence` prints the claims and balances of one committed tick.
 - RUNTIME (experimental): `DurableSession::replay` streams a range of committed ticks from one
   checkpoint and states the last tick it handed out.
+- RUNTIME (experimental): `DurableSession::replay_job` gives the same range as owned work that runs
+  on another thread while the session commits further ticks.
 - CLI (experimental): `create --history-format v10`, `open`, `resume`, `history` and
   `archive verify --full` for V10 histories.
 - GEOGRAPHY, CORE: a wet 9-chunk V10 tick went from about 17.2 to 13.6 ms by keeping the conveyance

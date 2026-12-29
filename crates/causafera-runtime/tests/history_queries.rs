@@ -9,8 +9,9 @@ use std::path::PathBuf;
 
 use causafera_core::EventAddressV1;
 use causafera_runtime::{
-    ActiveChunkShape, AuditTap, ChildStop, DurableSession, EventLookup, QueryBudget, ReplayStop,
-    ReplayedTick, Runtime, RuntimeConfig, RuntimeError, Witness, hydrology_benchmark_config,
+    ActiveChunkShape, AuditTap, ChildStop, DurableSession, EventLookup, QueryBudget, ReplayJob,
+    ReplayStop, ReplayedTick, Runtime, RuntimeConfig, RuntimeError, Witness,
+    hydrology_benchmark_config,
 };
 
 const INTERVAL: u64 = 3;
@@ -451,6 +452,44 @@ fn a_range_that_stops_early_says_how_far_it_went() {
                 session.replay(from, through, &mut || false, &mut |_| {
                     ControlFlow::Continue(())
                 }),
+                Err(RuntimeError::NoSuchTick { .. })
+            ),
+            "{from}..={through}"
+        );
+    }
+}
+
+/// A job owns what it reads, so the session goes on committing while it runs
+/// on another thread, and it answers for the range it was taken for.
+#[test]
+fn a_replay_job_runs_beside_a_session_that_keeps_going() {
+    fn owned<T: Send + 'static>(value: T) -> T {
+        value
+    }
+    let directory = Directory::new("job");
+    let mut session = session(&directory);
+    let job: ReplayJob = owned(session.replay_job(2, 8).unwrap());
+    let worker = std::thread::spawn(move || {
+        let mut ticks = Vec::new();
+        let outcome = job
+            .run(&mut || false, &mut |tick| {
+                ticks.push(tick);
+                ControlFlow::Continue(())
+            })
+            .unwrap();
+        (ticks, outcome)
+    });
+    for _ in 0..4 {
+        session.advance_tick().unwrap();
+    }
+    let (ticks, outcome) = worker.join().unwrap();
+
+    assert_eq!(outcome.stop, ReplayStop::Complete);
+    assert_eq!(ticks, replayed(&session, 2, 8, u64::MAX).0);
+    for (from, through) in [(0, 3), (5, 4), (3, TICKS + 5)] {
+        assert!(
+            matches!(
+                session.replay_job(from, through),
                 Err(RuntimeError::NoSuchTick { .. })
             ),
             "{from}..={through}"

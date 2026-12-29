@@ -2791,3 +2791,11 @@ runs.
 Evidence (`history_queries`): over a ten-tick session with a three-tick checkpoint interval, three
 ranges, within and across intervals, give what the per-tick queries give; early stops and
 cancellation report the last tick visited; ranges outside the journal are refused.
+
+### P6c execution (2026-12-29)
+
+`DurableSession::replay_job(from, through)` reads the journal entries of the range once and returns a
+`ReplayJob` that owns them and a handle to the page store; `run` needs neither the session nor the
+runtime lock, and `replay` is a job run at once. This is the job a V10 observer query is to be
+answered by. Evidence: a job taken at tick ten and run on a second thread while the session commits
+four more ticks gives what `replay` gives for its range.

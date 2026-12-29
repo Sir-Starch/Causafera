@@ -67,6 +67,60 @@ pub struct ReplayOutcome {
     pub replayed_ticks: u64,
 }
 
+/// A range of committed ticks waiting to be replayed. It holds the journal
+/// entries it was taken with, so it answers for that history whatever is
+/// committed later.
+pub struct ReplayJob {
+    /// The checkpoint first, then every tick up to `through`.
+    range: Vec<JournalEntry>,
+    pages: PageStore,
+    from: u64,
+    through: u64,
+}
+
+impl ReplayJob {
+    /// As [`DurableSession::replay`].
+    pub fn run(
+        &self,
+        cancel: &mut dyn FnMut() -> bool,
+        visit: &mut dyn FnMut(ReplayedTick) -> ControlFlow<()>,
+    ) -> Result<ReplayOutcome, RuntimeError> {
+        let mut replayed_ticks = 0;
+        let mut counted = || {
+            let cancelled = cancel();
+            replayed_ticks += u64::from(!cancelled);
+            cancelled
+        };
+        let mut searched_through = None;
+        let cancelled = walk_entries(
+            &self.range,
+            &self.pages,
+            (self.from, self.through),
+            &mut counted,
+            &mut |entry, observed| {
+                searched_through = Some(entry.record.tick);
+                visit(ReplayedTick {
+                    tick: entry.record.tick,
+                    commit_root: entry.commit_root,
+                    witnesses: observed.witnesses,
+                    evidence: observed.evidence,
+                })
+            },
+        )?;
+        Ok(ReplayOutcome {
+            searched_through,
+            stop: if cancelled {
+                ReplayStop::Cancelled
+            } else if searched_through == Some(self.through) {
+                ReplayStop::Complete
+            } else {
+                ReplayStop::Stopped
+            },
+            replayed_ticks,
+        })
+    }
+}
+
 /// What a replayed tick showed.
 struct Observed {
     witnesses: Vec<Witness>,
@@ -177,39 +231,23 @@ impl DurableSession {
         cancel: &mut dyn FnMut() -> bool,
         visit: &mut dyn FnMut(ReplayedTick) -> ControlFlow<()>,
     ) -> Result<ReplayOutcome, RuntimeError> {
-        let range = self.read_history(|journal, _| Ok(journal.replay_range(from, through)?))?;
-        let mut replayed_ticks = 0;
-        let mut counted = || {
-            let cancelled = cancel();
-            replayed_ticks += u64::from(!cancelled);
-            cancelled
-        };
-        let mut searched_through = None;
-        let cancelled = walk_entries(
-            &range,
-            self.pages(),
-            (from, through),
-            &mut counted,
-            &mut |entry, observed| {
-                searched_through = Some(entry.record.tick);
-                visit(ReplayedTick {
-                    tick: entry.record.tick,
-                    commit_root: entry.commit_root,
-                    witnesses: observed.witnesses,
-                    evidence: observed.evidence,
-                })
-            },
-        )?;
-        Ok(ReplayOutcome {
-            searched_through,
-            stop: if cancelled {
-                ReplayStop::Cancelled
-            } else if searched_through == Some(through) {
-                ReplayStop::Complete
-            } else {
-                ReplayStop::Stopped
-            },
-            replayed_ticks,
+        self.replay_job(from, through)?.run(cancel, visit)
+    }
+
+    /// The same range as work that owns what it reads, so that it can run on
+    /// another thread while this session goes on committing ticks.
+    pub fn replay_job(&self, from: u64, through: u64) -> Result<ReplayJob, RuntimeError> {
+        self.read_history(|journal, pages| {
+            let range = journal.replay_range(from, through)?;
+            if range.is_empty() {
+                return Err(RuntimeError::NoSuchTick { tick: through });
+            }
+            Ok(ReplayJob {
+                range,
+                pages: pages.clone(),
+                from,
+                through,
+            })
         })
     }
 
