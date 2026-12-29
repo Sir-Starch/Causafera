@@ -1636,6 +1636,16 @@ The same class of defect remains in V10 audit output: coarse witness fingerprint
 audit digests are committed to the journal (P4) or compared across resumes (P5), they must name
 addresses.
 
+### D37 — witnesses name events by address and hash no handle (2026-12-29)
+
+A witnessed V10 tick records, per event, its address, phase, kind, causes as addresses and effects.
+V9 aggregation events are replaced by their causes, as P5 requires ("aggregation nodes become cause
+sets"). The coarse input fingerprint hashes existing causes as sorted `EventAddressV1` values in V10
+(closing the second use of D36); V9 bytes are unchanged. A witnessed tick starts with no retained
+evidence and aggregation node number 1, and restores both afterwards: otherwise its targets depend
+on how many ticks had been witnessed before, and the next unwitnessed tick refuses the retained batch
+sequence.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1659,7 +1669,8 @@ addresses.
 - [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
   complete, P4c (`55ba0c3`, crash matrix) and P4d (save, open report, scrub) complete;
   `GroupCommit`, input admission and per-tick write counters remain.
-- [ ] P5–P11: not started; mandatory dependency gates retained.
+- [ ] P5: in progress; P5a (witnesses of one committed tick) complete (see "P5a execution").
+- [ ] P6–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
 
@@ -2363,3 +2374,20 @@ vectors; the page format is unchanged. Encoding with its root went from 13.4 to 
 tick from 65.0 to 58.1 ms against 47.1 ms in memory (wet 9-chunk, 100 ticks, one release run on a
 loaded machine; 1-chunk: 7.4 to 6.7 ms against 4.1 ms). Encoding, not `fsync`, was most of the
 durable overhead, so it came before `GroupCommit`.
+
+### P5a execution (2026-12-29)
+
+`Runtime::advance_tick_witnessed` commits one tick of an unaudited V10 session and returns its
+`Witness` values (`runtime/src/causal_ledger/witness.rs`). `DurableSession::witnesses(tick, cancel)`
+(`runtime/src/historical_replay.rs`, `Journal::replay_of`) restores the newest checkpoint before the
+tick, replays comparing every continuation root with the journal's, witnesses the tick and returns it
+bound to its commit root; the live session is not touched, and cancellation is asked per tick.
+
+Evidence: witnesses are equal whether the session ran from genesis or resumed at any tick (four
+worlds, six ticks; RED found the node numbering and the handle in the coarse fingerprint); witnessing
+changes no continuation root; kinds, flattened cause counts and effect targets equal the eager
+`AuditTap::Full` records; archive answers equal live witnesses.
+
+Still open in P5: parents and children queries, pagination, coverage claims, negative evaluations,
+typed evidence views, caching, budgets beyond per-tick cancellation, and the eager/lazy comparison of
+fingerprints (only kinds, cause counts and targets are compared with the eager records).

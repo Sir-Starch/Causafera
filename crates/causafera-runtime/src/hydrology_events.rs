@@ -15,6 +15,7 @@ use causafera_core::provenance::{
     CausalEffect, CausalEventDagCause, CausalEventDagProposal, CausalEventProposalKey,
     CausalTarget, StateFingerprint,
 };
+use causafera_core::{CausalAddressError, CausalHandleTable};
 use causafera_domains::{
     HYDROLOGY_AGGREGATION_ARITY, HydrologyCoarseProcess, HydrologyConservationReceipt,
     HydrologyEventKind, HydrologyEventPlan, HydrologyProperty, HydrologyTerminalLeaf, process,
@@ -356,23 +357,59 @@ fn node_fingerprint(domain: &[u8], level: u32, children: &[StateFingerprint]) ->
 /// That is deterministic before commit and strictly more specific than an ID,
 /// which depends on how much history the store already holds. See the Decision
 /// log.
-fn write_reference(hasher: &mut blake3::Hasher, reference: &CausalEventDagCause) {
-    match reference {
-        CausalEventDagCause::Existing(trace) => {
-            hasher.update(&[0]);
-            hasher.update(&trace.raw().to_be_bytes());
+/// The references of one member, in an order and a form that name the same
+/// events in every session. A V10 session's trace IDs are run-local handles, so
+/// there an existing event is written as its address.
+fn write_references(
+    hasher: &mut blake3::Hasher,
+    references: &[CausalEventDagCause],
+    handles: Option<&CausalHandleTable>,
+) -> Result<(), RuntimeError> {
+    let Some(table) = handles else {
+        for reference in references {
+            match reference {
+                CausalEventDagCause::Existing(trace) => {
+                    hasher.update(&[0]);
+                    hasher.update(&trace.raw().to_be_bytes());
+                }
+                CausalEventDagCause::Local(key) => {
+                    hasher.update(&[1]);
+                    write_prefixed(hasher, key.bytes());
+                }
+            }
         }
-        CausalEventDagCause::Local(key) => {
-            hasher.update(&[1]);
-            write_prefixed(hasher, key.bytes());
+        return Ok(());
+    };
+    let mut existing = Vec::new();
+    let mut local = Vec::new();
+    for reference in references {
+        match reference {
+            CausalEventDagCause::Existing(trace) => existing.push(
+                table
+                    .address(*trace)
+                    .ok_or(CausalAddressError::UnknownHandle(trace.raw()))?,
+            ),
+            CausalEventDagCause::Local(key) => local.push(key.bytes()),
         }
     }
+    existing.sort_unstable();
+    local.sort_unstable();
+    for address in existing {
+        hasher.update(&[2]);
+        hasher.update(&address.encode());
+    }
+    for key in local {
+        hasher.update(&[1]);
+        write_prefixed(hasher, key);
+    }
+    Ok(())
 }
 
 fn coarse_leaf_fingerprint(
     coarse: &HydrologyCoarseProcess,
     member: &causafera_domains::HydrologyCoarseMember,
-) -> StateFingerprint {
+    handles: Option<&CausalHandleTable>,
+) -> Result<StateFingerprint, RuntimeError> {
     let mut hasher = blake3::Hasher::new();
     write_prefixed(&mut hasher, DOMAIN_COARSE_INPUT_LEAF);
     hasher.update(&coarse.tick.to_be_bytes());
@@ -389,11 +426,9 @@ fn coarse_leaf_fingerprint(
     hasher.update(&(member.weight as u128).to_be_bytes());
     hasher.update(&(member.ceiling as u128).to_be_bytes());
     hasher.update(&(member.references.len() as u64).to_be_bytes());
-    for reference in &member.references {
-        write_reference(&mut hasher, reference);
-    }
+    write_references(&mut hasher, &member.references, handles)?;
     causafera_core::cost_profile::hashed(hasher.count());
-    StateFingerprint::new(*hasher.finalize().as_bytes())
+    Ok(StateFingerprint::new(*hasher.finalize().as_bytes()))
 }
 
 fn coarse_process_fingerprint(
@@ -468,6 +503,9 @@ pub(crate) struct HydrologyBatch {
 
 /// The inputs the runtime hands the batch builder.
 pub(crate) struct HydrologyBatchInputs<'a> {
+    /// The handle table of a V10 session; `None` in V9, whose trace IDs are
+    /// history identity.
+    pub handles: Option<&'a CausalHandleTable>,
     pub(crate) registry: &'a HydrologyObjectRegistry,
     pub(crate) events: &'a [HydrologyEventPlan],
     pub(crate) terminal_leaves: &'a [HydrologyTerminalLeaf],
@@ -636,7 +674,7 @@ pub(crate) fn build_hydrology_batch(
                 process::COARSE_INPUT_LEAF,
                 object_id,
             )?;
-            let fingerprint = coarse_leaf_fingerprint(coarse, member);
+            let fingerprint = coarse_leaf_fingerprint(coarse, member, inputs.handles)?;
             let mut causes = member.references.clone();
             causes.sort();
             causes.dedup();

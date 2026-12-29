@@ -24,6 +24,7 @@ mod durable;
 mod event_order;
 mod experiment;
 mod field_raster;
+mod historical_replay;
 #[cfg(test)]
 mod history_digest_tests;
 mod history_reader;
@@ -61,7 +62,7 @@ pub use bootstrap::*;
 pub use bounded_snapshot::*;
 pub use bundle::{BundleOptions, BundleRecovery, BundleSave, CheckpointCadence, LostLogicalRange};
 pub use carrier::*;
-pub use causal_ledger::AuditTap;
+pub use causal_ledger::{AuditTap, Witness};
 mod continuation_pages;
 pub use config::*;
 pub use digests::*;
@@ -71,6 +72,7 @@ pub use event_order::{
     HYDROLOGY_PROCESS_RANKED_EVENT_KINDS, v10_ordering_table,
 };
 pub use experiment::*;
+pub use historical_replay::TickWitnesses;
 pub use history_transaction::{HistoryCommitPhase, RuntimeHistoryResume};
 pub use hydrology::*;
 pub use hydrology_config::*;

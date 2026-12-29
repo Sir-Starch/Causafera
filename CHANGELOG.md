@@ -30,6 +30,8 @@ This project follows a structured changelog format. Each entry includes:
 - PERSISTENCE: test-only failpoints and a crash matrix for durable V10 sessions. A directory left
   before its genesis commit now reports that there is no journal.
 - RUNTIME, PERSISTENCE: `DurableSession::save`, `open_report` and `scrub`.
+- RUNTIME (experimental): `DurableSession::witnesses` rebuilds why a committed tick happened by
+  replaying it from a checkpoint; `Runtime::advance_tick_witnessed` does the same for a live tick.
 
 ### Detailed Development: Performance redesign, P2a and P2b witness boundaries
 

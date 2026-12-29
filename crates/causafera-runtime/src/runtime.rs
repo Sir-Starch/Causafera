@@ -379,6 +379,24 @@ impl Runtime {
         })
     }
 
+    /// Commits one tick of an unaudited V10 session and returns why each of its
+    /// events happened. The committed state is that of [`Self::advance_tick`].
+    pub fn advance_tick_witnessed(&mut self) -> Result<Vec<crate::Witness>, RuntimeError> {
+        let held = {
+            let mut state = self.lock_state()?;
+            state.traces.capture_witnesses()?;
+            state.hold_evidence()
+        };
+        let committed = self.advance_tick();
+        let witnesses = {
+            let mut state = self.lock_state()?;
+            state.put_back_evidence(held);
+            state.traces.take_witnesses()
+        };
+        committed?;
+        Ok(witnesses)
+    }
+
     fn commit_next_tick(&mut self) -> Result<(), RuntimeError> {
         if self.scheduler.current_time().raw() >= MAX_RUNTIME_TICKS {
             return Err(RuntimeError::TickLimitExceeded);
@@ -1269,6 +1287,8 @@ pub enum RuntimeError {
     IncompatibleJournal(&'static str),
     #[error("replaying tick {tick} from the checkpoint did not reproduce its commit")]
     CommitReplayDiverged { tick: u64 },
+    #[error("tick {tick} is not a committed tick that can be replayed")]
+    NoSuchTick { tick: u64 },
     #[error("a tick was not made durable; reopen the session")]
     DurabilityLost,
     #[error("mana physical effect refers to unknown cause {cause}")]

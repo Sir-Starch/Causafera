@@ -258,6 +258,7 @@ prefix.
 | Crash matrix | Process abort and I/O error at sixteen points; power loss not covered |
 | Scrub | Chain from genesis and every checkpoint page; no external witness of the head |
 | `GroupCommit`, input admission | Not written (P4) |
+| Historical witnesses | One committed tick by replay; no parent/child queries, coverage or cache (P5) |
 | Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |
 
 ## Non-goals

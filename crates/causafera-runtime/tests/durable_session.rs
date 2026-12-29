@@ -264,3 +264,31 @@ fn a_scrub_finds_damage_to_an_old_checkpoint() {
         Err(ScrubError::Pages { tick: 0, .. })
     ));
 }
+
+/// Why a committed tick happened is rebuilt from the nearest checkpoint, and
+/// is what a session watching that tick live would have seen.
+#[test]
+fn a_committed_tick_can_be_explained_from_the_archive() {
+    let directory = Directory::new("explain");
+    let mut session = created(&directory, 8);
+    let mut live = Runtime::new_continuation(config(), AuditTap::None).unwrap();
+    for tick in 1..=8 {
+        let expected = live.advance_tick_witnessed().unwrap();
+        let answer = session.witnesses(tick, &mut || false).unwrap().unwrap();
+        assert_eq!(answer.tick, tick);
+        assert_eq!(answer.witnesses, expected, "tick {tick}");
+        assert!(answer.replayed_ticks <= INTERVAL, "tick {tick}");
+    }
+    for tick in [0, 9] {
+        assert!(matches!(
+            session.witnesses(tick, &mut || false),
+            Err(RuntimeError::NoSuchTick { .. })
+        ));
+    }
+    assert!(session.witnesses(8, &mut || true).unwrap().is_none());
+
+    // Looking back moved nothing.
+    assert_eq!(session.continuation_root().unwrap(), uninterrupted(8));
+    session.advance_tick().unwrap();
+    assert_eq!(session.continuation_root().unwrap(), uninterrupted(9));
+}

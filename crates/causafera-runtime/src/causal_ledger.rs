@@ -15,9 +15,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use causafera_core::{
-    CausalCommitError, CausalDagBatchLimits, CausalEventDagCause, CausalEventDagProposal,
-    CausalEventProposal, CausalEventProposalKey, CausalHandleTable, CausalTraceStore,
-    EventAddressV1, Phase, SubjectRegistry,
+    CausalCommitError, CausalDagBatchLimits, CausalEffect, CausalEventDagCause,
+    CausalEventDagProposal, CausalEventProposal, CausalEventProposalKey, CausalHandleTable,
+    CausalTraceStore, EventAddressV1, Phase, SubjectRegistry,
 };
 use causafera_geography::{HydrologyCarrierKey, HydrologyCellKey};
 use causafera_types::{EventKindId, SimulationTime, TraceId};
@@ -27,6 +27,9 @@ use crate::event_order::{
 };
 use crate::pattern_history::trace_descends_from;
 use crate::{RuntimeError, RuntimeState};
+
+mod witness;
+pub use witness::Witness;
 
 /// The namespace of the registry that numbers hydrology's carriers.
 const HYDROLOGY_SUBJECT_NAMESPACE: u32 = HYDROLOGY_PRODUCER_ID;
@@ -49,6 +52,8 @@ type OrdinalScope = (u32, u32, u16, u64);
 #[derive(Clone, Debug)]
 struct Continuation {
     tap: AuditTap,
+    /// Set for one witnessed tick of an unaudited session.
+    capture: Option<witness::Capture>,
     table: CausalHandleTable,
     subjects: SubjectRegistry,
     ordinal_tick: u64,
@@ -255,7 +260,29 @@ impl CausalLedger {
     pub(crate) fn unaudited(&self) -> bool {
         self.continuation
             .as_ref()
-            .is_some_and(|state| state.tap == AuditTap::None)
+            .is_some_and(|state| state.tap == AuditTap::None && state.capture.is_none())
+    }
+
+    /// Makes the ticks until [`Self::take_witnesses`] build witnesses.
+    pub(crate) fn capture_witnesses(&mut self) -> Result<(), RuntimeError> {
+        let Some(state) = self
+            .continuation
+            .as_mut()
+            .filter(|state| state.tap == AuditTap::None)
+        else {
+            return Err(RuntimeError::InvalidSnapshot(
+                "only an unaudited V10 session witnesses a tick on request",
+            ));
+        };
+        state.capture = Some(witness::Capture::default());
+        Ok(())
+    }
+
+    pub(crate) fn take_witnesses(&mut self) -> Vec<Witness> {
+        self.continuation
+            .as_mut()
+            .and_then(|state| state.capture.take())
+            .map_or_else(Vec::new, witness::Capture::finish)
     }
 
     /// Commits events of a numeric tick, which have no parent lists, in the
@@ -341,6 +368,17 @@ impl CausalLedger {
                 ))
             })
             .collect::<Result<Vec<_>, RuntimeError>>()?;
+        let witnessed = state.capture.is_some().then(|| {
+            events
+                .iter()
+                .map(|event| witness::Recorded {
+                    phase,
+                    kind: event.kind(),
+                    causes: event.causes().to_vec(),
+                    effects: event.effects().to_vec(),
+                })
+                .collect::<Vec<_>>()
+        });
         let recorded = match state.tap {
             AuditTap::Full => Some(self.store.commit_batch(time, phase, events)?),
             AuditTap::None => None,
@@ -349,6 +387,11 @@ impl CausalLedger {
             .into_iter()
             .map(|(address, causes)| state.table.commit(address, &causes))
             .collect::<Result<Vec<_>, _>>()?;
+        if let (Some(capture), Some(witnessed)) = (&mut state.capture, witnessed) {
+            for (handle, event) in handles.iter().zip(witnessed) {
+                capture.record(&state.table, *handle, event)?;
+            }
+        }
         if recorded.is_some_and(|recorded| recorded != handles) {
             return Err(RuntimeError::InvalidSnapshot(
                 "records and handles were numbered differently",
@@ -388,6 +431,19 @@ impl CausalLedger {
                 ));
             }
         }
+        let witnessed = state.capture.is_some().then(|| {
+            events
+                .iter()
+                .map(|event| {
+                    (
+                        event.key().clone(),
+                        event.kind(),
+                        event.causes().to_vec(),
+                        event.effects().to_vec(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
         let recorded = match state.tap {
             AuditTap::Full => Some(
                 self.store
@@ -396,6 +452,9 @@ impl CausalLedger {
             AuditTap::None => None,
         };
         let handles = commit_in_key_order(&mut state.table, pending)?;
+        if let (Some(capture), Some(witnessed)) = (&mut state.capture, witnessed) {
+            record_dag(capture, &state.table, phase, &handles, witnessed)?;
+        }
         if recorded.is_some_and(|recorded| recorded != handles) {
             return Err(RuntimeError::InvalidSnapshot(
                 "records and handles were numbered differently",
@@ -492,6 +551,7 @@ impl Continuation {
     ) -> Result<Self, RuntimeError> {
         Ok(Self {
             tap,
+            capture: None,
             table,
             subjects: SubjectRegistry::bootstrap(HYDROLOGY_SUBJECT_NAMESPACE, hydrology_carriers)?,
             ordinal_tick: 0,
@@ -548,6 +608,58 @@ impl RuntimeState {
 }
 
 /// Commits a batch with local causes in the store's order.
+type DagRecord = (
+    CausalEventProposalKey,
+    EventKindId,
+    Vec<CausalEventDagCause>,
+    Vec<CausalEffect>,
+);
+
+/// Records a committed batch parents first, which is the order its handles were
+/// issued in.
+fn record_dag(
+    capture: &mut witness::Capture,
+    table: &CausalHandleTable,
+    phase: Phase,
+    handles: &BTreeMap<CausalEventProposalKey, TraceId>,
+    events: Vec<DagRecord>,
+) -> Result<(), RuntimeError> {
+    let handle_of = |key: &CausalEventProposalKey| {
+        handles
+            .get(key)
+            .copied()
+            .ok_or(RuntimeError::InvalidSnapshot(
+                "a batch names an event it does not hold",
+            ))
+    };
+    let mut ordered = events
+        .into_iter()
+        .map(|(key, kind, causes, effects)| {
+            let causes = causes
+                .iter()
+                .map(|cause| match cause {
+                    CausalEventDagCause::Existing(trace) => Ok(*trace),
+                    CausalEventDagCause::Local(parent) => handle_of(parent),
+                })
+                .collect::<Result<Vec<_>, RuntimeError>>()?;
+            Ok((
+                handle_of(&key)?,
+                witness::Recorded {
+                    phase,
+                    kind,
+                    causes,
+                    effects,
+                },
+            ))
+        })
+        .collect::<Result<Vec<_>, RuntimeError>>()?;
+    ordered.sort_by_key(|(handle, _)| handle.raw());
+    for (handle, event) in ordered {
+        capture.record(table, handle, event)?;
+    }
+    Ok(())
+}
+
 fn commit_in_key_order(
     table: &mut CausalHandleTable,
     mut pending: BTreeMap<CausalEventProposalKey, (EventAddressV1, Vec<CausalEventDagCause>)>,

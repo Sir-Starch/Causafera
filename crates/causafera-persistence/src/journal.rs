@@ -362,6 +362,20 @@ impl Journal {
         Ok(entry)
     }
 
+    /// The commits that rebuild `tick`: the newest checkpoint before it and
+    /// every commit after that one up to `tick`, with the chain between them
+    /// checked. Empty if `tick` has no checkpoint before it.
+    pub fn replay_of(&self, tick: u64) -> Result<Vec<JournalEntry>, JournalError> {
+        if tick > self.head.record.tick {
+            return Ok(Vec::new());
+        }
+        self.range(
+            "tick >= (SELECT MAX(tick) FROM commits WHERE checkpoint = 1 AND tick < ?1)
+             AND tick <= ?1",
+            params![tick as i64],
+        )
+    }
+
     /// Records that the head's page set is durable, so that a resume may start
     /// from it.
     pub fn checkpoint_head(&mut self) -> Result<(), JournalError> {
@@ -414,31 +428,44 @@ impl Journal {
     /// The newest checkpointed tick followed by every tick after it, with the
     /// chain between them checked.
     pub fn since_checkpoint(&self) -> Result<Vec<JournalEntry>, JournalError> {
+        let entries = self.range(
+            "tick >= (SELECT MAX(tick) FROM commits WHERE checkpoint = 1)",
+            [],
+        )?;
+        if entries.is_empty() {
+            return Err(JournalError::BrokenChain { tick: 0 });
+        }
+        Ok(entries)
+    }
+
+    /// The commits `condition` selects, which must be consecutive.
+    fn range(
+        &self,
+        condition: &str,
+        parameters: impl rusqlite::Params,
+    ) -> Result<Vec<JournalEntry>, JournalError> {
         let mut statement = self
             .connection
             .prepare(&format!(
-                "SELECT {COLUMNS} FROM commits
-                 WHERE tick >= (SELECT MAX(tick) FROM commits WHERE checkpoint = 1)
-                 ORDER BY tick"
+                "SELECT {COLUMNS} FROM commits WHERE {condition} ORDER BY tick"
             ))
-            .map_err(database("read the tail"))?;
+            .map_err(database("read commits"))?;
         let entries = statement
-            .query_map([], row)
+            .query_map(parameters, row)
             .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
-            .map_err(database("read the tail"))?;
-        let first = entries
-            .first()
-            .ok_or(JournalError::BrokenChain { tick: 0 })?;
-        let mut previous = (first.record.tick, first.predecessor);
-        for (position, entry) in entries.iter().enumerate() {
-            let follows = position == 0
-                || (entry.record.tick == previous.0 + 1 && entry.predecessor == previous.1);
+            .map_err(database("read commits"))?;
+        let mut previous: Option<&JournalEntry> = None;
+        for entry in &entries {
+            let follows = previous.is_none_or(|previous| {
+                entry.record.tick == previous.record.tick + 1
+                    && entry.predecessor == previous.commit_root
+            });
             if !follows || self.identity.entry(entry.predecessor, entry.record) != *entry {
                 return Err(JournalError::BrokenChain {
                     tick: entry.record.tick,
                 });
             }
-            previous = (entry.record.tick, entry.commit_root);
+            previous = Some(entry);
         }
         Ok(entries)
     }

@@ -282,6 +282,7 @@ impl HydrologyRuntimeSystem {
         }
 
         let batch = build_hydrology_batch(HydrologyBatchInputs {
+            handles: state.traces.table(),
             registry: &state.hydrology.registry,
             events: &events,
             terminal_leaves: &terminal_leaves,

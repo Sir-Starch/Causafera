@@ -8,11 +8,11 @@
 use std::path::Path;
 
 use causafera_persistence::{
-    Journal, JournalIdentity, JournalTick, Page, PageStore, PageStoreError, ScrubError,
-    ScrubReport, failpoint, page_tree_root,
+    Journal, JournalEntry, JournalIdentity, JournalTick, Page, PageStore, PageStoreError,
+    ScrubError, ScrubReport, failpoint, page_tree_root,
 };
 
-use crate::{AuditTap, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary};
+use crate::{AuditTap, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary, TickWitnesses};
 
 /// Ticks between checkpoints unless the creator chooses otherwise.
 pub const DEFAULT_CHECKPOINT_INTERVAL: u64 = 64;
@@ -83,13 +83,7 @@ impl DurableSession {
             ));
         }
         let tail = journal.since_checkpoint()?;
-        let applies =
-            |record: &JournalTick| *record == self::record(record.tick, record.continuation_root);
-        if !tail.iter().all(|entry| applies(&entry.record)) {
-            return Err(RuntimeError::IncompatibleJournal(
-                "a commit has inputs or audit this build does not apply",
-            ));
-        }
+        require_applicable(&tail)?;
         let Some((checkpoint, replayed)) = tail.split_first() else {
             return Err(RuntimeError::IncompatibleJournal("it has no checkpoint"));
         };
@@ -147,6 +141,16 @@ impl DurableSession {
         Ok(())
     }
 
+    /// Why the committed `tick` happened, rebuilt by replaying it. The live
+    /// session is not touched. `None` if `cancel` answered `true`.
+    pub fn witnesses(
+        &self,
+        tick: u64,
+        cancel: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<TickWitnesses>, RuntimeError> {
+        crate::historical_replay::witnesses(&self.journal, &self.pages, tick, cancel)
+    }
+
     /// Checks everything this directory's commits can reach.
     pub fn scrub(&self, cancel: &mut dyn FnMut() -> bool) -> Result<ScrubReport, ScrubError> {
         causafera_persistence::scrub(&self.journal, &self.pages, cancel)
@@ -197,6 +201,18 @@ impl DurableSession {
         };
         self.journal.append(record(tick, root), checkpoint)?;
         Ok(())
+    }
+}
+
+/// Refuses commits that this build cannot recompute.
+pub(crate) fn require_applicable(entries: &[JournalEntry]) -> Result<(), RuntimeError> {
+    let applies = |held: &JournalTick| *held == record(held.tick, held.continuation_root);
+    if entries.iter().all(|entry| applies(&entry.record)) {
+        Ok(())
+    } else {
+        Err(RuntimeError::IncompatibleJournal(
+            "a commit has inputs or audit this build does not apply",
+        ))
     }
 }
 

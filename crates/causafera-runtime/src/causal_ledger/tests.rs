@@ -895,3 +895,140 @@ fn a_page_set_without_one_chunk_or_its_edges_is_refused() {
         }
     }
 }
+
+/// A witness names events by address only, so it cannot depend on where the
+/// session that built it started.
+#[test]
+fn witnesses_of_a_tick_do_not_depend_on_where_the_session_resumed() {
+    const TICKS: u64 = 6;
+    for (name, config) in [
+        ("production loop", sourced(production_loop_config(7))),
+        ("wet", sourced(support_hydrology::wet_runtime_config())),
+        ("rain", support_hydrology::enabled_runtime_config()),
+        (
+            "benchmark",
+            crate::hydrology_benchmark_config(0, crate::ActiveChunkShape::Line, true, true),
+        ),
+    ] {
+        let mut whole = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+        let mut pages = vec![whole.continuation_pages().expect("pages")];
+        let mut witnesses = Vec::new();
+        for _ in 0..TICKS {
+            witnesses.push(whole.advance_tick_witnessed().expect("witnessed"));
+            pages.push(whole.continuation_pages().expect("pages"));
+        }
+        assert!(witnesses.iter().all(|tick| !tick.is_empty()), "{name}");
+        for from in 0..TICKS as usize {
+            let mut resumed = Runtime::from_continuation_pages(&pages[from]).expect("resumes");
+            let replayed = resumed.advance_tick_witnessed().expect("witnessed");
+            assert_eq!(replayed.len(), witnesses[from].len(), "{name} from {from}");
+            for (found, expected) in replayed.iter().zip(&witnesses[from]) {
+                assert_eq!(found, expected, "{name} from {from}");
+            }
+            assert_eq!(
+                resumed.continuation_pages().expect("pages"),
+                pages[from + 1],
+                "{name}: witnessing changed what was committed"
+            );
+        }
+    }
+}
+
+/// Witnessing a tick is a way of looking at it.
+#[test]
+fn a_witnessed_tick_commits_what_an_unwitnessed_one_does() {
+    let config = sourced(support_hydrology::wet_runtime_config());
+    let mut plain = Runtime::new_continuation(config.clone(), AuditTap::None).expect("V10");
+    let mut watched = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+    for tick in 1..=6_u64 {
+        plain.advance_tick().expect("plain");
+        if tick % 2 == 0 {
+            watched.advance_tick_witnessed().expect("witnessed");
+        } else {
+            watched.advance_tick().expect("plain");
+        }
+        assert_eq!(
+            watched.continuation_root().expect("root"),
+            plain.continuation_root().expect("root"),
+            "tick {tick}"
+        );
+    }
+}
+
+/// The eagerly recorded history, with aggregation events replaced by what they
+/// aggregate, names the same events for the same reasons as the witnesses.
+#[test]
+fn witnesses_are_the_events_the_full_audit_records() {
+    fn behind(state: &RuntimeState, trace: TraceId, out: &mut BTreeSet<TraceId>) {
+        let record = state
+            .traces
+            .event(trace)
+            .expect("read")
+            .expect("an audited session keeps every record");
+        if crate::event_order::DERIVED_EVENT_KINDS.contains(&record.kind().raw()) {
+            for &cause in record.causes() {
+                behind(state, cause, out);
+            }
+        } else {
+            out.insert(trace);
+        }
+    }
+
+    for (name, config) in [
+        ("production loop", sourced(production_loop_config(7))),
+        ("wet", sourced(support_hydrology::wet_runtime_config())),
+        ("rain", support_hydrology::enabled_runtime_config()),
+    ] {
+        let mut full = Runtime::new_continuation(config.clone(), AuditTap::Full).expect("full");
+        let mut watched = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+        for tick in 1..=6_u64 {
+            let first = full.state.lock().expect("state").traces.next_trace_id();
+            full.advance_tick().expect("full");
+            let witnesses = watched.advance_tick_witnessed().expect("witnessed");
+            let state = full.state.lock().expect("state");
+            let mut expected = Vec::new();
+            for raw in first..state.traces.next_trace_id() {
+                let record = state
+                    .traces
+                    .event(TraceId::new(raw))
+                    .expect("read")
+                    .expect("recorded");
+                if crate::event_order::DERIVED_EVENT_KINDS.contains(&record.kind().raw()) {
+                    continue;
+                }
+                let mut causes = BTreeSet::new();
+                for &cause in record.causes() {
+                    behind(&state, cause, &mut causes);
+                }
+                let mut targets = record
+                    .effects()
+                    .iter()
+                    .map(|effect| {
+                        let target = effect.target();
+                        format!("{:?} {:?}", target.object_kind(), target.property())
+                    })
+                    .collect::<Vec<_>>();
+                targets.sort();
+                expected.push((record.kind().raw(), causes.len(), targets));
+            }
+            let mut found = witnesses
+                .iter()
+                .map(|witness| {
+                    let mut targets = witness
+                        .effects
+                        .iter()
+                        .map(|effect| {
+                            let target = effect.target();
+                            format!("{:?} {:?}", target.object_kind(), target.property())
+                        })
+                        .collect::<Vec<_>>();
+                    targets.sort();
+                    (witness.kind.raw(), witness.causes.len(), targets)
+                })
+                .collect::<Vec<_>>();
+            expected.sort();
+            found.sort();
+            assert_eq!(found, expected, "{name} tick {tick}");
+        }
+    }
+}
