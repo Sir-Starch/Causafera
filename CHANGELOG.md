@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P7a dense lateral routing
+
+- DOMAINS: hydrology's surface and groundwater routing keep per-cell values in flat arrays instead
+  of ordered maps. Outputs are unchanged; a numeric routing pass no longer allocates per cell. On
+  the wet 9-chunk benchmark a tick went from 42.2 to 29.2 ms (one machine, release build).
+
 ### Detailed Development: Performance redesign, P4a and P4b durable V10 sessions
 
 - PERSISTENCE: `Journal` records one `CommitRoot` row per tick in SQLite (WAL, full

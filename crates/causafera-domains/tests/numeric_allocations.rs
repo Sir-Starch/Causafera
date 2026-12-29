@@ -112,6 +112,39 @@ fn a_forced_cell_costs_the_numeric_tick_only_its_settlement() {
     assert!(large * 10 < witnessed, "{large} against {witnessed}");
 }
 
+/// `count` chunks in a row, every cell ponded to its own depth and conducting.
+fn flowing_lattice(count: i32) -> (HydrologyFieldSet, Scenario) {
+    let ground = Ground {
+        surface_conductance: 50_000,
+        groundwater_conductance: 20_000,
+        ..Ground::default()
+    };
+    let chunks: Vec<i32> = (0..count).collect();
+    let fields = chunks
+        .iter()
+        .map(|&x| {
+            let mut chunk = ChunkBuilder::new(x);
+            for ordinal in 0..1_024_u16 {
+                let surface = 1_000 + u64::from(ordinal % 7) * 500;
+                chunk = chunk.with(ordinal, ground.build(), storage(surface, 500, 500));
+            }
+            chunk.build()
+        })
+        .collect();
+    (field_set(fields), Scenario::new(&chunks))
+}
+
+#[test]
+fn a_resident_cell_costs_the_numeric_tick_no_allocation() {
+    let (state, scenario) = flowing_lattice(1);
+    let (_, _, one) = measure(&state, &scenario);
+    let (state, scenario) = flowing_lattice(4);
+    let (transfers, _, four) = measure(&state, &scenario);
+    assert!(transfers > 4_000, "{transfers} transfers");
+    // What grows is per chunk and the doubling of a few shared buffers.
+    assert!(four <= one + 3 * 32, "{one} then {four} allocations");
+}
+
 /// Two 1,000-cell chunks, each cell holding `energy_of(cell)`.
 fn thermal(energy_of: impl Fn(i64) -> i64) -> ThermalFieldSet {
     let fields = (0..2)

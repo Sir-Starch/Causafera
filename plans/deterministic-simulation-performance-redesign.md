@@ -1669,8 +1669,11 @@ sequence.
 - [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
   complete, P4c (`55ba0c3`, crash matrix) and P4d (save, open report, scrub) complete;
   `GroupCommit`, input admission and per-tick write counters remain.
-- [ ] P5: in progress; P5a (witnesses of one committed tick) complete (see "P5a execution").
-- [ ] P6–P11: not started; mandatory dependency gates retained.
+- [ ] P5: in progress; P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
+  execution").
+- [ ] P7: in progress; P7a (dense lateral routing) complete (see "P7a execution"). Taken before P6:
+  it depends on P2–P3 contracts and not on the API work.
+- [ ] P6, P8–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
 
@@ -2391,3 +2394,25 @@ changes no continuation root; kinds, flattened cause counts and effect targets e
 Still open in P5: parents and children queries, pagination, coverage claims, negative evaluations,
 typed evidence views, caching, budgets beyond per-tick cancellation, and the eager/lazy comparison of
 fingerprints (only kinds, cause counts and targets are compared with the eager records).
+
+### P7a execution (2026-12-29)
+
+Lateral routing (substages 5 and 6) moved to `hydrology/evolution/routing.rs` and keeps per-cell
+values in flat arrays addressed by canonical position, with sorted vectors for receiver grouping and
+one set of buffers for both passes. Largest-remainder allocation has one implementation that can keep
+its buffers. No formula, order or output changed.
+
+Reference (`domains/tests/hydrology_routing_reference.rs`, written and passing on the old executor,
+`fd794d8`): a plain ordered-map solver over public types reproduces both routing substages on eight
+generated three-chunk worlds, and pinned digests cover the whole proposal and numeric tick of four of
+them. The digests caught a planted change of the demand tie-break; the reference solver alone did not.
+
+Evidence, one release build against the previous commit on the same machine (`--all-features`,
+`AuditTap::None`, median of five batches of 40 ticks, two alternating runs): wet 9-chunk 42.2 to
+29.2 ms per tick, wet 1-chunk 3.59 to 2.46 ms. Heap allocations of one numeric hydrology tick over a
+flowing lattice: 704 (1 chunk) and 2,755 (4 chunks) before, 43 and 58 after. Byte-copy counts were
+not measured.
+
+Still open in P7: vertical passes, conveyance and forcing still use maps (conveyance allocates per
+edge, forced cells per settlement); `numeric.rs` commit and install; redundant whole-state clones;
+thermal and mana paths; cached topology across ticks.

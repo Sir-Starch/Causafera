@@ -1,13 +1,17 @@
+mod routing;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 
+use routing::{FlowTarget, GROUNDWATER_CHANNEL, RoutingWorkspace, SURFACE_CHANNEL, route};
+
 use causafera_core::{CausalEventDagCause, CausalEventProposalKey, StateFingerprint};
 use causafera_geography::{
-    FaceDirection, FluxBoundary, HydraulicFraction, HydraulicSubstrateCell,
-    HydrologyBoundaryCondition, HydrologyCarrierKey, HydrologyCellKey, HydrologyCellState,
-    HydrologyCellStorage, HydrologyConveyanceEdge, HydrologyConveyanceGraph, HydrologyEdgeKey,
-    HydrologyExteriorFaceKey, HydrologyField, HydrologyFieldSet, HydrologyForcingRecord,
-    HydrologyGridMetric, HydrologyGridMetrics, SURFACE_CELL_COUNT, TERRAIN_CELLS_PER_CHUNK,
+    HydraulicFraction, HydraulicSubstrateCell, HydrologyCarrierKey, HydrologyCellKey,
+    HydrologyCellState, HydrologyCellStorage, HydrologyConveyanceEdge, HydrologyConveyanceGraph,
+    HydrologyEdgeKey, HydrologyExteriorFaceKey, HydrologyField, HydrologyFieldSet,
+    HydrologyForcingRecord, HydrologyGridMetric, HydrologyGridMetrics, SURFACE_CELL_COUNT,
+    TERRAIN_CELLS_PER_CHUNK,
 };
 use causafera_types::{
     ChartChunkCoord, TraceId, WaterAccumulator, WaterVolume, WaterVolumeError, checked_water_mul,
@@ -82,59 +86,83 @@ pub fn allocate_largest_remainder(
     total: u128,
     weights: &[u128],
 ) -> Result<Vec<u128>, HydrologyError> {
-    if weights.is_empty() {
+    let mut apportionment = Apportionment::default();
+    apportionment.apportion(total, weights)?;
+    Ok(apportionment.shares)
+}
+
+/// The buffers of [`allocate_largest_remainder`], for a caller that repeats it.
+#[derive(Default)]
+struct Apportionment {
+    shares: Vec<u128>,
+    remainders: Vec<u128>,
+    order: Vec<usize>,
+}
+
+impl Apportionment {
+    fn apportion(&mut self, total: u128, weights: &[u128]) -> Result<&[u128], HydrologyError> {
+        let Self {
+            shares,
+            remainders,
+            order,
+        } = self;
+        shares.clear();
+        if weights.is_empty() {
+            if total == 0 {
+                return Ok(shares);
+            }
+            return Err(HydrologyError::UnallocatableTotal);
+        }
         if total == 0 {
-            return Ok(Vec::new());
+            shares.resize(weights.len(), 0);
+            return Ok(shares);
         }
-        return Err(HydrologyError::UnallocatableTotal);
-    }
-    if total == 0 {
-        return Ok(vec![0; weights.len()]);
-    }
 
-    let mut sum = 0_u128;
-    for weight in weights {
-        sum = sum.checked_add(*weight).ok_or(WaterVolumeError::Overflow)?;
-    }
-    if sum == 0 {
-        return Err(HydrologyError::UnallocatableTotal);
-    }
-
-    let mut shares = Vec::with_capacity(weights.len());
-    let mut remainders = Vec::with_capacity(weights.len());
-    let mut assigned = 0_u128;
-    for weight in weights {
-        let product = weight
-            .checked_mul(total)
-            .ok_or(WaterVolumeError::Overflow)?;
-        let share = product / sum;
-        remainders.push(product % sum);
-        assigned = assigned
-            .checked_add(share)
-            .ok_or(WaterVolumeError::Overflow)?;
-        shares.push(share);
-    }
-
-    // `assigned` is a sum of floors, so the shortfall is strictly less than the
-    // number of members and every unit of it lands on a distinct member.
-    let mut shortfall = total
-        .checked_sub(assigned)
-        .ok_or(WaterVolumeError::Underflow)?;
-    let mut order: Vec<usize> = (0..weights.len()).collect();
-    order.sort_by(|&left, &right| {
-        remainders[right]
-            .cmp(&remainders[left])
-            .then_with(|| left.cmp(&right))
-    });
-    for index in order {
-        if shortfall == 0 {
-            break;
+        let mut sum = 0_u128;
+        for weight in weights {
+            sum = sum.checked_add(*weight).ok_or(WaterVolumeError::Overflow)?;
         }
-        shares[index] += 1;
-        shortfall -= 1;
+        if sum == 0 {
+            return Err(HydrologyError::UnallocatableTotal);
+        }
+
+        remainders.clear();
+        let mut assigned = 0_u128;
+        for weight in weights {
+            let product = weight
+                .checked_mul(total)
+                .ok_or(WaterVolumeError::Overflow)?;
+            let share = product / sum;
+            remainders.push(product % sum);
+            assigned = assigned
+                .checked_add(share)
+                .ok_or(WaterVolumeError::Overflow)?;
+            shares.push(share);
+        }
+
+        // `assigned` is a sum of floors, so the shortfall is strictly less than
+        // the number of members and every unit of it lands on a distinct member.
+        let mut shortfall = total
+            .checked_sub(assigned)
+            .ok_or(WaterVolumeError::Underflow)?;
+        order.clear();
+        order.extend(0..weights.len());
+        // Total over distinct indices, so an unstable sort has one result.
+        order.sort_unstable_by(|&left, &right| {
+            remainders[right]
+                .cmp(&remainders[left])
+                .then_with(|| left.cmp(&right))
+        });
+        for &index in order.iter() {
+            if shortfall == 0 {
+                break;
+            }
+            shares[index] += 1;
+            shortfall -= 1;
+        }
+        debug_assert_eq!(shares.iter().sum::<u128>(), total);
+        Ok(shares)
     }
-    debug_assert_eq!(shares.iter().sum::<u128>(), total);
-    Ok(shares)
 }
 
 /// The running causal references and pre-tick values of one cell.
@@ -569,6 +597,7 @@ fn run<W: Witnessing>(
         &edges,
         &batch,
     );
+    let mut routing = RoutingWorkspace::default();
     route(
         &mut batch,
         &mut work,
@@ -577,6 +606,7 @@ fn run<W: Witnessing>(
         &request,
         &plan,
         &SURFACE_CHANNEL,
+        &mut routing,
     )?;
     observe(
         &mut observer,
@@ -593,6 +623,7 @@ fn run<W: Witnessing>(
         &request,
         &plan,
         &GROUNDWATER_CHANNEL,
+        &mut routing,
     )?;
     observe(
         &mut observer,
@@ -2367,130 +2398,8 @@ fn bucket_effect(
 }
 
 // ---------------------------------------------------------------------------
-// Substages 5-8 — lateral routing, conveyance, and boundary export
+// Substages 5-8 — lateral routing (in `routing`), conveyance, and boundary export
 // ---------------------------------------------------------------------------
-
-/// Where an accepted lateral transfer lands.
-///
-/// Ordered, because the receiver reduction groups by destination and the plan's
-/// tie-break is `(receiver_key, donor_key, edge_key)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum FlowTarget {
-    /// The neighbour's own bucket of the same kind.
-    Cell(HydrologyCellKey),
-    /// A conveyance edge's storage.
-    Edge(HydrologyEdgeKey),
-    /// Outside the modelled world, through an open boundary channel.
-    Boundary(HydrologyExteriorFaceKey),
-}
-
-/// One directed demand across one face, from raw demand to applied transfer.
-#[derive(Clone, Debug)]
-struct Outflow {
-    donor: HydrologyCellKey,
-    /// The face crossed. Interior faces sort before exterior ones because the
-    /// carrier variants do, and within each group the order is the plan's
-    /// ascending canonical key.
-    face: HydrologyCarrierKey,
-    target: FlowTarget,
-    process_kind: u32,
-    raw: u128,
-    accepted: u128,
-    source_before: WaterVolume,
-    source_after: WaterVolume,
-    target_before: WaterVolume,
-    target_after: WaterVolume,
-}
-
-impl Outflow {
-    /// The canonical order competing demands are reduced and applied in.
-    ///
-    /// `(donor, face)` is the plan's rule. `process_kind` breaks the one tie it
-    /// leaves open: a cell's groundwater lateral outflow and its baseflow can
-    /// cross the same face, and two demands with one name would make their
-    /// reduction order an accident of insertion.
-    fn order(&self) -> (HydrologyCellKey, HydrologyCarrierKey, u32) {
-        (self.donor, self.face, self.process_kind)
-    }
-}
-
-/// Which of the two lateral channels one routing pass moves.
-struct RoutingChannel {
-    substage_ordinal: u8,
-    /// The per-cell settlement event's process identity.
-    settlement_process: u32,
-    /// A cell-to-cell transfer of this channel's bucket.
-    lateral_process: u32,
-    /// A transfer of this channel's bucket into a conveyance edge.
-    edge_process: u32,
-    /// An export through this channel of an open boundary face.
-    boundary_process: u32,
-    property: HydrologyProperty,
-    /// Whether this channel also offers water to a cell's outgoing edge
-    /// independently of head, which is what baseflow is.
-    baseflow: bool,
-}
-
-const SURFACE_CHANNEL: RoutingChannel = RoutingChannel {
-    substage_ordinal: substage::SURFACE_ROUTING,
-    settlement_process: process::SURFACE_ROUTING,
-    lateral_process: process::SURFACE_LATERAL,
-    edge_process: process::CONVEYANCE_INFLOW,
-    boundary_process: process::SURFACE_BOUNDARY_EXPORT,
-    property: HydrologyProperty::Surface,
-    baseflow: false,
-};
-
-const GROUNDWATER_CHANNEL: RoutingChannel = RoutingChannel {
-    substage_ordinal: substage::GROUNDWATER_ROUTING,
-    settlement_process: process::GROUNDWATER_ROUTING,
-    lateral_process: process::GROUNDWATER_LATERAL,
-    edge_process: process::BASEFLOW,
-    boundary_process: process::GROUNDWATER_BOUNDARY_EXPORT,
-    property: HydrologyProperty::Groundwater,
-    baseflow: true,
-};
-
-impl RoutingChannel {
-    const fn bucket(&self) -> HydrologyBucket {
-        self.property.bucket()
-    }
-
-    const fn conductance(&self, ground: &HydraulicSubstrateCell) -> u64 {
-        match self.property {
-            HydrologyProperty::Groundwater => ground.groundwater_conductance_mm2_per_tick(),
-            _ => ground.surface_conductance_mm2_per_tick(),
-        }
-    }
-
-    const fn boundary(&self, condition: &HydrologyBoundaryCondition) -> FluxBoundary {
-        match self.property {
-            HydrologyProperty::Groundwater => condition.groundwater,
-            _ => condition.surface,
-        }
-    }
-
-    /// The head this channel drives flow with, in millimetres.
-    ///
-    /// Surface head is the ponded water's own top surface; groundwater head is
-    /// the water table implied by the stored volume and the specific yield. Both
-    /// are measured against the same absolute reference as terrain, so a face
-    /// between them is a comparison of two elevations and not of two volumes.
-    fn head(
-        &self,
-        metric: HydrologyGridMetric,
-        ground: &HydraulicSubstrateCell,
-        elevation_mm: i32,
-        value: WaterVolume,
-    ) -> Result<i128, HydrologyError> {
-        match self.property {
-            HydrologyProperty::Groundwater => groundwater_head_mm(metric, ground, value),
-            _ => Ok(WaterAccumulator::new(i128::from(elevation_mm))
-                .add(metric.depth_of(value)?.as_i128())?
-                .get()),
-        }
-    }
-}
 
 /// The water table implied by a stored groundwater volume, in millimetres.
 ///
@@ -2534,22 +2443,6 @@ pub fn groundwater_head_mm(
     )
 }
 
-/// `floor(2 * a * b / (a + b))`, and zero when either endpoint cannot conduct.
-///
-/// Symmetric, so a face has one conductance whichever side asks. A zero endpoint
-/// gives zero rather than the harmonic limit, because ground that cannot pass
-/// water does not become passable by being next to ground that can.
-fn harmonic_face_conductance(a: u64, b: u64) -> Result<i128, HydrologyError> {
-    if a == 0 || b == 0 {
-        return Ok(0);
-    }
-    let product = checked_water_mul(2, checked_water_mul(i128::from(a), i128::from(b))?)?;
-    let sum = WaterAccumulator::new(i128::from(a))
-        .add(i128::from(b))?
-        .get();
-    Ok(causafera_types::checked_water_div_floor(product, sum)?)
-}
-
 const fn bucket_slot(
     storage: &mut HydrologyCellStorage,
     property: HydrologyProperty,
@@ -2578,628 +2471,6 @@ fn cell_bucket_reference(entry: &CellWork, property: HydrologyProperty) -> Causa
         HydrologyProperty::Groundwater => entry.groundwater_ref.clone(),
         _ => entry.surface_ref.clone(),
     }
-}
-
-/// One lateral routing pass: substage 5 for surface water, substage 6 for
-/// groundwater and baseflow.
-///
-/// Every demand is computed from one frozen state before any of it is applied,
-/// so no cell observes another cell's write within the pass. That single property
-/// is what makes a chunk seam an ordinary face, a three-cell chain unable to move
-/// one unit through two faces, and the result independent of the order the cells
-/// happen to be visited in.
-#[allow(clippy::too_many_arguments)]
-fn route<W: Witnessing>(
-    batch: &mut Batch<W>,
-    work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
-    edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
-    state: &HydrologyFieldSet,
-    request: &HydrologyEvolutionRequest<'_>,
-    plan: &HydrologyResolutionPlan,
-    channel: &RoutingChannel,
-) -> Result<(), HydrologyError> {
-    let _cost = causafera_core::cost_profile::span("legacy.hydrology.route");
-
-    let mut heads: BTreeMap<HydrologyCellKey, i128> = BTreeMap::new();
-    let mut frozen: BTreeMap<HydrologyCellKey, WaterVolume> = BTreeMap::new();
-    for (chunk, field) in state.fields() {
-        let metric = request.metrics.get(chunk.chart)?;
-        let terrain = request
-            .terrain
-            .get(chunk)
-            .ok_or(HydrologyError::TerrainMissing)?;
-        let entries = &work[chunk];
-        for (ordinal, ground) in field.substrate().iter().enumerate() {
-            let cell = HydrologyCellKey::new(*chunk, ordinal as u16)?;
-            let value = bucket_value(&entries[ordinal].storage, channel.property);
-            frozen.insert(cell, value);
-            heads.insert(
-                cell,
-                channel.head(
-                    metric,
-                    ground,
-                    terrain.elevations()[ordinal].millimetres(),
-                    value,
-                )?,
-            );
-        }
-    }
-
-    let mut outflows = collect_demands(state, request, plan, channel, &heads, &frozen, edges)?;
-    outflows.sort_by_key(Outflow::order);
-    reduce_donors(&mut outflows, &frozen)?;
-    reduce_receivers(&mut outflows, state, edges, channel, &frozen)?;
-    apply_transfers(batch, work, edges, &mut outflows, channel)?;
-    emit_routing_events(batch, work, edges, request, channel, &outflows, &frozen)?;
-    Ok(())
-}
-
-/// Every raw demand of one channel, computed from the frozen state.
-#[allow(clippy::too_many_arguments)]
-fn collect_demands(
-    state: &HydrologyFieldSet,
-    request: &HydrologyEvolutionRequest<'_>,
-    plan: &HydrologyResolutionPlan,
-    channel: &RoutingChannel,
-    heads: &BTreeMap<HydrologyCellKey, i128>,
-    frozen: &BTreeMap<HydrologyCellKey, WaterVolume>,
-    edges: &BTreeMap<HydrologyEdgeKey, EdgeWork>,
-) -> Result<Vec<Outflow>, HydrologyError> {
-    let mut outflows = Vec::new();
-    for (chunk, field) in state.fields() {
-        for (ordinal, ground) in field.substrate().iter().enumerate() {
-            let cell = HydrologyCellKey::new(*chunk, ordinal as u16)?;
-            let head = heads[&cell];
-            for direction in FaceDirection::ALL {
-                match cell.neighbor(direction) {
-                    Some(neighbor) if state.is_resident(neighbor) => {
-                        let edge_key = HydrologyEdgeKey::new(cell, neighbor)?;
-                        // The canonical pair is processed exactly once, from its
-                        // low endpoint. Visiting it from both sides would give
-                        // one face two demands and move the water twice.
-                        if cell != edge_key.low() {
-                            continue;
-                        }
-                        // A face internal to one coarse block is not evaluated:
-                        // that is where the work reduction comes from. Every
-                        // other face — including every block boundary and every
-                        // face touching a level-zero cell — stays authoritative
-                        // and is computed from its own fine endpoints, so
-                        // heterogeneous boundary conductance is never averaged.
-                        if plan.is_internal_face(cell, neighbor)? {
-                            continue;
-                        }
-                        let neighbor_head = heads[&neighbor];
-                        if neighbor_head == head {
-                            continue;
-                        }
-                        let (donor, receiver) = if head > neighbor_head {
-                            (cell, neighbor)
-                        } else {
-                            (neighbor, cell)
-                        };
-                        let neighbor_ground = state
-                            .ground(neighbor)
-                            .ok_or(HydrologyError::ForcingTargetNotResident)?;
-                        let conductance = harmonic_face_conductance(
-                            channel.conductance(ground),
-                            channel.conductance(neighbor_ground),
-                        )?;
-                        if conductance == 0 {
-                            continue;
-                        }
-                        let drop = WaterAccumulator::new(heads[&donor])
-                            .sub(heads[&receiver])?
-                            .get();
-                        let raw = u128::try_from(checked_water_mul(conductance, drop)?)
-                            .map_err(|_| WaterVolumeError::Overflow)?;
-                        if raw == 0 {
-                            continue;
-                        }
-                        // Surface water enters the face's conveyance edge only
-                        // when that edge is directed the way the head already
-                        // points. A reverse-head transfer takes the ordinary
-                        // surface path rather than reversing a directed channel.
-                        let target = match edges.get(&edge_key) {
-                            Some(edge) if !channel.baseflow && edge.source == donor => {
-                                FlowTarget::Edge(edge_key)
-                            }
-                            _ => FlowTarget::Cell(receiver),
-                        };
-                        let process_kind = match target {
-                            FlowTarget::Edge(_) => channel.edge_process,
-                            _ => channel.lateral_process,
-                        };
-                        outflows.push(Outflow {
-                            donor,
-                            face: HydrologyCarrierKey::Edge(edge_key),
-                            target,
-                            process_kind,
-                            raw,
-                            accepted: 0,
-                            source_before: WaterVolume::ZERO,
-                            source_after: WaterVolume::ZERO,
-                            target_before: WaterVolume::ZERO,
-                            target_after: WaterVolume::ZERO,
-                        });
-                    }
-                    // No resident neighbour: an exterior face, which must carry
-                    // an explicit boundary record. Neither exporting nor
-                    // blocking may be assumed here (V13).
-                    _ => {
-                        let face = HydrologyExteriorFaceKey::new(cell, direction);
-                        let condition = request
-                            .boundaries
-                            .get(face)
-                            .ok_or(HydrologyError::UnspecifiedBoundaryFace)?;
-                        let FluxBoundary::Open {
-                            external_head_mm,
-                            conductance_mm2_per_tick,
-                        } = channel.boundary(&condition)
-                        else {
-                            continue;
-                        };
-                        if conductance_mm2_per_tick == 0 {
-                            continue;
-                        }
-                        let drop = WaterAccumulator::new(head)
-                            .sub(i128::from(external_head_mm))?
-                            .get();
-                        if drop <= 0 {
-                            continue;
-                        }
-                        let raw = u128::try_from(checked_water_mul(
-                            i128::from(conductance_mm2_per_tick),
-                            drop,
-                        )?)
-                        .map_err(|_| WaterVolumeError::Overflow)?;
-                        if raw == 0 {
-                            continue;
-                        }
-                        outflows.push(Outflow {
-                            donor: cell,
-                            face: HydrologyCarrierKey::ExteriorFace(face),
-                            target: FlowTarget::Boundary(face),
-                            process_kind: channel.boundary_process,
-                            raw,
-                            accepted: 0,
-                            source_before: WaterVolume::ZERO,
-                            source_after: WaterVolume::ZERO,
-                            target_before: WaterVolume::ZERO,
-                            target_after: WaterVolume::ZERO,
-                        });
-                    }
-                }
-            }
-
-            if !channel.baseflow {
-                continue;
-            }
-            // Baseflow does not read head: it is the aquifer draining into the
-            // one channel that leaves the cell. A cell with no outgoing edge
-            // retains its groundwater.
-            let stored = frozen[&cell];
-            let threshold = ground.baseflow_threshold();
-            let excess = if stored > threshold {
-                stored.checked_sub(threshold)?
-            } else {
-                WaterVolume::ZERO
-            };
-            let requested = ground.baseflow_fraction().apply_to_volume(excess)?;
-            if requested.is_zero() {
-                continue;
-            }
-            let Some(edge) = request.conveyance.outgoing(cell) else {
-                continue;
-            };
-            outflows.push(Outflow {
-                donor: cell,
-                face: HydrologyCarrierKey::Edge(edge.key()),
-                target: FlowTarget::Edge(edge.key()),
-                process_kind: channel.edge_process,
-                raw: u128::from(requested.get()),
-                accepted: 0,
-                source_before: WaterVolume::ZERO,
-                source_after: WaterVolume::ZERO,
-                target_before: WaterVolume::ZERO,
-                target_after: WaterVolume::ZERO,
-            });
-        }
-    }
-    Ok(outflows)
-}
-
-/// Scale every donor's demands down to what the donor actually owns.
-///
-/// A donor whose faces jointly ask for more than it holds cannot pay them all.
-/// Reducing them proportionally by the largest-remainder rule makes the accepted
-/// total exactly the available volume — not one unit more, which would be a
-/// source, and not one less, which would be a quantisation sink.
-fn reduce_donors(
-    outflows: &mut [Outflow],
-    frozen: &BTreeMap<HydrologyCellKey, WaterVolume>,
-) -> Result<(), HydrologyError> {
-    let mut index = 0;
-    while index < outflows.len() {
-        let donor = outflows[index].donor;
-        let end = index + outflows[index..].partition_point(|flow| flow.donor == donor);
-        let available = u128::from(frozen[&donor].get());
-        let raws: Vec<u128> = outflows[index..end].iter().map(|flow| flow.raw).collect();
-        let mut total = 0_u128;
-        for raw in &raws {
-            total = total.checked_add(*raw).ok_or(WaterVolumeError::Overflow)?;
-        }
-        if total > available {
-            let shares = allocate_largest_remainder(available, &raws)?;
-            for (flow, share) in outflows[index..end].iter_mut().zip(shares) {
-                flow.accepted = share;
-            }
-        } else {
-            for flow in outflows[index..end].iter_mut() {
-                flow.accepted = flow.raw;
-            }
-        }
-        index = end;
-    }
-    Ok(())
-}
-
-/// Scale every receiver's already donor-limited inflows down to what it can hold.
-///
-/// Receiver capacity is read from the frozen state, not from the receiver's
-/// post-outflow volume: a receiver that also donates would otherwise accept more
-/// or less depending on whether its own outflow had been applied yet, which is
-/// exactly the order dependence the frozen substage exists to prevent. Because
-/// this pass only lowers already-bounded numbers, one donor pass and one receiver
-/// pass satisfy both constraints without iterating.
-fn reduce_receivers(
-    outflows: &mut [Outflow],
-    state: &HydrologyFieldSet,
-    edges: &BTreeMap<HydrologyEdgeKey, EdgeWork>,
-    channel: &RoutingChannel,
-    frozen: &BTreeMap<HydrologyCellKey, WaterVolume>,
-) -> Result<(), HydrologyError> {
-    let mut grouped: BTreeMap<FlowTarget, Vec<usize>> = BTreeMap::new();
-    for (index, flow) in outflows.iter().enumerate() {
-        if matches!(flow.target, FlowTarget::Boundary(_)) {
-            continue;
-        }
-        grouped.entry(flow.target).or_default().push(index);
-    }
-
-    for (target, indices) in grouped {
-        let room = match target {
-            FlowTarget::Cell(cell) => {
-                let ground = state
-                    .ground(cell)
-                    .ok_or(HydrologyError::ForcingTargetNotResident)?;
-                u128::from(
-                    frozen[&cell]
-                        .remaining_below(bucket_capacity(ground, channel.property))
-                        .get(),
-                )
-            }
-            FlowTarget::Edge(key) => {
-                let edge = &edges[&key];
-                u128::from(
-                    edge.storage
-                        .remaining_below(edge.capacity)
-                        .min(edge.inlet_remaining)
-                        .get(),
-                )
-            }
-            FlowTarget::Boundary(_) => continue,
-        };
-        let demands: Vec<u128> = indices
-            .iter()
-            .map(|&index| outflows[index].accepted)
-            .collect();
-        let mut total = 0_u128;
-        for demand in &demands {
-            total = total
-                .checked_add(*demand)
-                .ok_or(WaterVolumeError::Overflow)?;
-        }
-        if total <= room {
-            continue;
-        }
-        let shares = allocate_largest_remainder(room, &demands)?;
-        for (&index, share) in indices.iter().zip(shares) {
-            outflows[index].accepted = share;
-        }
-    }
-    Ok(())
-}
-
-/// Debit every donor, credit every receiver, and record what each transfer did.
-///
-/// The two passes run in different canonical orders — donors in `(donor, face,
-/// process)` order, receivers grouped by destination — so each receipt's
-/// before/after pair is the exact step that transfer took, and a receipt whose
-/// withdrawal and deposit disagree cannot be produced.
-fn apply_transfers<W: Witnessing>(
-    batch: &mut Batch<W>,
-    work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
-    edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
-    outflows: &mut [Outflow],
-    channel: &RoutingChannel,
-) -> Result<(), HydrologyError> {
-    for flow in outflows.iter_mut() {
-        let accepted = share_volume(flow.accepted)?;
-        let entry = cell_work(work, flow.donor).expect("a donor is resident");
-        let slot = bucket_slot(&mut entry.storage, channel.property);
-        flow.source_before = *slot;
-        flow.source_after = slot.checked_sub(accepted)?;
-        *slot = flow.source_after;
-    }
-
-    let mut grouped: BTreeMap<FlowTarget, Vec<usize>> = BTreeMap::new();
-    for (index, flow) in outflows.iter().enumerate() {
-        grouped.entry(flow.target).or_default().push(index);
-    }
-    for (target, indices) in grouped {
-        for index in indices {
-            let accepted = share_volume(outflows[index].accepted)?;
-            let (before, after) = match target {
-                FlowTarget::Cell(cell) => {
-                    let entry = cell_work(work, cell).expect("a receiver is resident");
-                    let slot = bucket_slot(&mut entry.storage, channel.property);
-                    let before = *slot;
-                    *slot = before.checked_add(accepted)?;
-                    (before, *slot)
-                }
-                FlowTarget::Edge(key) => {
-                    let edge = edges.get_mut(&key).expect("the edge was found by key");
-                    let before = edge.storage;
-                    edge.storage = before.checked_add(accepted)?;
-                    edge.inlet_remaining = edge.inlet_remaining.checked_sub(accepted)?;
-                    (before, edge.storage)
-                }
-                // An export leaves the world. Its sink receipt is materialized in
-                // substage 8; nothing further is removed there.
-                FlowTarget::Boundary(_) => (WaterVolume::ZERO, WaterVolume::ZERO),
-            };
-            outflows[index].target_before = before;
-            outflows[index].target_after = after;
-            if matches!(target, FlowTarget::Boundary(_)) {
-                batch.boundary_exports = batch.boundary_exports.add_volume(accepted)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Emit one settlement event per changed cell, one inflow event per receiving
-/// edge, and every transfer receipt of one routing pass.
-#[allow(clippy::too_many_arguments)]
-fn emit_routing_events<W: Witnessing>(
-    batch: &mut Batch<W>,
-    work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
-    edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
-    request: &HydrologyEvolutionRequest<'_>,
-    channel: &RoutingChannel,
-    outflows: &[Outflow],
-    frozen: &BTreeMap<HydrologyCellKey, WaterVolume>,
-) -> Result<(), HydrologyError> {
-    // Every cause is taken from this snapshot, so a sibling settlement in the
-    // same substage is never cited: each of them was computed from the frozen
-    // state, and citing one another would claim a dependency that the frozen
-    // substage specifically does not have.
-    let mut references: BTreeMap<HydrologyCellKey, CausalEventDagCause> = BTreeMap::new();
-    for (chunk, entries) in work.iter().filter(|_| W::ON) {
-        for (ordinal, entry) in entries.iter().enumerate() {
-            let cell = HydrologyCellKey::new(*chunk, ordinal as u16)?;
-            references.insert(cell, cell_bucket_reference(entry, channel.property));
-        }
-    }
-    let edge_references: BTreeMap<HydrologyEdgeKey, CausalEventDagCause> = edges
-        .iter()
-        .filter(|_| W::ON)
-        .map(|(key, edge)| (*key, edge.reference.clone()))
-        .collect();
-
-    // Only cells whose bucket actually moved settle. A cell that passed ten units
-    // through — ten in, ten out — holds what it started with, so it has no state
-    // change to anchor and `CausalEffect` refuses an effect that claims one. Its
-    // two transfers are still attributable: the inbound one names the donor's
-    // event and the outbound one names the receiver's, so neither is an orphan,
-    // and the cell's `last_change` correctly still points at whenever its stored
-    // volume last differed.
-    let mut changed: BTreeMap<HydrologyCellKey, (WaterVolume, WaterVolume)> = BTreeMap::new();
-    for (chunk, entries) in work.iter() {
-        for (ordinal, entry) in entries.iter().enumerate() {
-            let cell = HydrologyCellKey::new(*chunk, ordinal as u16)?;
-            let after = bucket_value(&entry.storage, channel.property);
-            let before = frozen[&cell];
-            if before != after {
-                changed.insert(cell, (before, after));
-            }
-        }
-    }
-
-    // One inflow per edge that actually received.
-    let mut edge_inflows: BTreeMap<HydrologyEdgeKey, WaterVolume> = BTreeMap::new();
-    for flow in outflows {
-        if let FlowTarget::Edge(key) = flow.target {
-            let accepted = share_volume(flow.accepted)?;
-            let total = edge_inflows.entry(key).or_insert(WaterVolume::ZERO);
-            *total = total.checked_add(accepted)?;
-        }
-    }
-    edge_inflows.retain(|_, total| !total.is_zero());
-
-    for cell in changed.keys() {
-        let entry = cell_work(work, *cell).expect("a changed cell is resident");
-        entry.mark(
-            channel.bucket(),
-            channel.substage_ordinal,
-            channel.settlement_process,
-        );
-    }
-    for edge_key in edge_inflows.keys() {
-        let edge = edges.get_mut(edge_key).expect("the edge received water");
-        edge.origin = Some(HydrologyOrigin {
-            substage: channel.substage_ordinal,
-            process_kind: channel.edge_process,
-        });
-    }
-    for flow in outflows {
-        let requested = share_volume(flow.raw)?;
-        let accepted = share_volume(flow.accepted)?;
-        if let FlowTarget::Boundary(face) = flow.target {
-            // Counted when substage 8 records the sink.
-            batch.pending_exports.push(PendingExport {
-                donor: flow.donor,
-                face,
-                bucket: channel.bucket(),
-                process_kind: flow.process_kind,
-                requested,
-                accepted,
-                source_before: flow.source_before,
-                source_after: flow.source_after,
-                event: W::ON
-                    .then(|| {
-                        vertical_key(
-                            channel.substage_ordinal,
-                            channel.settlement_process,
-                            flow.donor,
-                        )
-                    })
-                    .transpose()?,
-            });
-        } else {
-            batch.evaluate(requested, accepted)?;
-        }
-    }
-    if !W::ON {
-        return Ok(());
-    }
-
-    let mut emitted: BTreeMap<HydrologyCellKey, CausalEventProposalKey> = BTreeMap::new();
-    for (cell, (before, after)) in &changed {
-        let key = vertical_key(channel.substage_ordinal, channel.settlement_process, *cell)?;
-        let mut causes: BTreeSet<CausalEventDagCause> = BTreeSet::new();
-        causes.insert(references[cell].clone());
-        for direction in FaceDirection::ALL {
-            if let Some(neighbor) = cell.neighbor(direction)
-                && let Some(reference) = references.get(&neighbor)
-            {
-                causes.insert(reference.clone());
-            }
-        }
-        if let Some(edge) = request.conveyance.outgoing(*cell) {
-            causes.insert(CausalEventDagCause::Existing(edge.last_change()));
-        }
-        batch.events.push(HydrologyEventPlan {
-            key: key.clone(),
-            kind: HydrologyEventKind::CellChange,
-            coarse_process: None,
-            causes: causes.into_iter().collect(),
-            effects: vec![bucket_effect(*cell, channel.property, *before, *after)],
-        });
-        batch.cell_changes.push(HydrologyCellChange {
-            cell: *cell,
-            bucket: channel.bucket(),
-            before: *before,
-            after: *after,
-            settlement_event: key.clone(),
-        });
-        let entry = cell_work(work, *cell).expect("a changed cell is resident");
-        set_reference(entry, channel.property, key.clone());
-        emitted.insert(*cell, key);
-    }
-
-    // Each inflow cites the edge's own reference plus the local routing event
-    // of the cell the water came from.
-    for (edge_key, total) in edge_inflows {
-        let edge = edges.get_mut(&edge_key).expect("the edge received water");
-        let before = edge.storage.checked_sub(total)?;
-        let after = edge.storage;
-        let key = CausalEventProposalKey::new(
-            channel.substage_ordinal,
-            channel.edge_process,
-            &HydrologyCarrierKey::Edge(edge_key).encode(),
-            0,
-        )?;
-        let mut causes: BTreeSet<CausalEventDagCause> = BTreeSet::new();
-        causes.insert(edge_references[&edge_key].clone());
-        if let Some(source_event) = emitted.get(&edge.source) {
-            causes.insert(CausalEventDagCause::Local(source_event.clone()));
-        }
-        batch.events.push(HydrologyEventPlan {
-            key: key.clone(),
-            kind: HydrologyEventKind::EdgeTransfer,
-            coarse_process: None,
-            causes: causes.into_iter().collect(),
-            effects: vec![edge_effect(edge_key, before, after)],
-        });
-        batch.edge_changes.push(HydrologyEdgeChange {
-            edge: edge_key,
-            before,
-            after,
-            settlement_event: key.clone(),
-        });
-        edge.reference = CausalEventDagCause::Local(key.clone());
-        edge.terminal = Some(key);
-    }
-
-    for flow in outflows {
-        let requested = share_volume(flow.raw)?;
-        let accepted = share_volume(flow.accepted)?;
-        let donor_event = emitted.get(&flow.donor).cloned();
-        match flow.target {
-            FlowTarget::Boundary(_) => {}
-            FlowTarget::Cell(receiver) => {
-                let receiver_event = emitted.get(&receiver).cloned();
-                batch
-                    .receipts
-                    .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
-                        batch_sequence: batch.batch_sequence,
-                        tick: batch.tick,
-                        process_kind: flow.process_kind,
-                        source: HydrologyCarrierKey::Cell(flow.donor),
-                        source_bucket: channel.bucket(),
-                        target: HydrologyCarrierKey::Cell(receiver),
-                        target_bucket: channel.bucket(),
-                        requested,
-                        accepted,
-                        source_before: flow.source_before,
-                        source_after: flow.source_after,
-                        target_before: flow.target_before,
-                        target_after: flow.target_after,
-                        causal_parents: Vec::new(),
-                        forcing_origin: None,
-                        transfer_event: donor_event,
-                        storage_event: receiver_event,
-                    })?);
-            }
-            FlowTarget::Edge(edge_key) => {
-                let edge_event = edges[&edge_key].terminal.clone();
-                batch
-                    .receipts
-                    .push(HydrologyTransferReceipt::new(HydrologyTransferParts {
-                        batch_sequence: batch.batch_sequence,
-                        tick: batch.tick,
-                        process_kind: flow.process_kind,
-                        source: HydrologyCarrierKey::Cell(flow.donor),
-                        source_bucket: channel.bucket(),
-                        target: HydrologyCarrierKey::Edge(edge_key),
-                        target_bucket: HydrologyBucket::Conveyance,
-                        requested,
-                        accepted,
-                        source_before: flow.source_before,
-                        source_after: flow.source_after,
-                        target_before: flow.target_before,
-                        target_after: flow.target_after,
-                        causal_parents: Vec::new(),
-                        forcing_origin: None,
-                        transfer_event: donor_event,
-                        storage_event: edge_event,
-                    })?);
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Substage 7 — release stored conveyance water toward each edge's outlet.

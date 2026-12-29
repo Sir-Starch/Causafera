@@ -27,6 +27,7 @@ const PRODUCTION = [
   "crates/causafera-domains/src/hydrology/mod.rs",
   "crates/causafera-domains/src/hydrology/parameters.rs",
   "crates/causafera-domains/src/hydrology/evolution.rs",
+  "crates/causafera-domains/src/hydrology/evolution/routing.rs",
   "crates/causafera-domains/src/hydrology/proposal.rs",
   "crates/causafera-domains/src/hydrology/records.rs",
   "crates/causafera-domains/src/hydrology/receipts.rs",
