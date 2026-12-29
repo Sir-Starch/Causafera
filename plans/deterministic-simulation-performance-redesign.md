@@ -2220,3 +2220,15 @@ Checks, in release: the whole workspace with all features and targets, 1262 pass
 guard failed on an unwired file of the next wave; with that file fixed the guard passes. 6 ignored,
 `a_thousand_tick` skipped, every V9 golden unchanged; workspace clippy with `-D warnings`;
 `cargo fmt --check`; `git diff --check`. Not run: as listed under P2e.
+
+### P3d execution (2026-12-29)
+
+`PageStore` (`persistence/src/page_store.rs`) keeps pages as immutable objects named by key and
+digest and manifests named by their page-tree root. Objects are written, synced and renamed before
+the manifest that names them, and unchanged pages are not rewritten. A damaged, missing or oversized
+object and every single-byte damage or truncation of a manifest are refused; a manifest listing
+less than its root commits to is refused, and disabling the root check fails that test. It records
+no current head; that belongs to the P4 catalog.
+
+Checks, in release: `causafera-persistence`, all features and targets, passed; clippy on that crate
+with `-D warnings`.
