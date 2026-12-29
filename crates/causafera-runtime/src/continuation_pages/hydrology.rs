@@ -167,7 +167,7 @@ pub(super) fn visit_references(state: &HydrologyRuntimeState, visit: &mut dyn Fn
             visit(cell.forcing_last_change());
         }
     }
-    for edge in conveyance.edges().values() {
+    for edge in conveyance.edges().iter() {
         visit(edge.last_change());
     }
 }
@@ -255,7 +255,8 @@ pub(super) fn encode(
     }
 
     let mut edges = BTreeMap::<ChartChunkCoord, Vec<&HydrologyConveyanceEdge>>::new();
-    for (key, edge) in conveyance.edges() {
+    for edge in conveyance.edges() {
+        let key = edge.key();
         edges.entry(key.low().chunk()).or_default().push(edge);
     }
     for (chunk, edges) in edges {

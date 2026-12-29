@@ -3967,7 +3967,8 @@ pub fn encode_hydrology_section(state: &HydrologyRuntimeState) -> Vec<u8> {
     }
 
     enc.write_u64(state.conveyance.len() as u64);
-    for (key, edge) in state.conveyance.edges() {
+    for edge in state.conveyance.edges() {
+        let key = edge.key();
         encode_hydrology_cell(&mut enc, key.low());
         encode_hydrology_cell(&mut enc, key.high());
         encode_hydrology_cell(&mut enc, edge.outlet());

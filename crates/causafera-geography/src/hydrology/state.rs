@@ -922,19 +922,42 @@ impl HydrologyConveyanceEdge {
 }
 
 /// Every conveyance edge, plus the per-cell outgoing index the solver needs.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct HydrologyConveyanceGraph {
-    edges: BTreeMap<HydrologyEdgeKey, HydrologyConveyanceEdge>,
+    /// In edge-key order. A vector, because no edge is added or removed after
+    /// construction and a tick copies every one of them.
+    edges: Vec<HydrologyConveyanceEdge>,
     /// Fixed by the faces and outlets, so graphs that differ only in water
     /// share it.
     outgoing: Arc<BTreeMap<HydrologyCellKey, HydrologyEdgeKey>>,
+}
+
+/// Rendered as the map from face to edge that it is, however it is held: the
+/// pinned digests of whole proposals read this.
+impl std::fmt::Debug for HydrologyConveyanceGraph {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        struct ByFace<'a>(&'a [HydrologyConveyanceEdge]);
+        impl std::fmt::Debug for ByFace<'_> {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter
+                    .debug_map()
+                    .entries(self.0.iter().map(|edge| (edge.key, edge)))
+                    .finish()
+            }
+        }
+        formatter
+            .debug_struct("HydrologyConveyanceGraph")
+            .field("edges", &ByFace(&self.edges))
+            .field("outgoing", &self.outgoing)
+            .finish()
+    }
 }
 
 impl HydrologyConveyanceGraph {
     /// Visits every causal reference the edges hold, in edge-key order.
     pub fn visit_traces(&mut self, visit: &mut dyn FnMut(&mut TraceId)) {
         let Self { edges, outgoing: _ } = self;
-        for edge in edges.values_mut() {
+        for edge in edges {
             let HydrologyConveyanceEdge {
                 key: _,
                 outlet: _,
@@ -972,7 +995,7 @@ impl HydrologyConveyanceGraph {
             }
         }
         Ok(Self {
-            edges: by_key,
+            edges: by_key.into_values().collect(),
             outgoing: Arc::new(outgoing),
         })
     }
@@ -985,7 +1008,7 @@ impl HydrologyConveyanceGraph {
         settled: impl IntoIterator<Item = (HydrologyEdgeKey, WaterVolume, WaterVolume)>,
     ) -> Result<Self, HydrologyStateError> {
         let mut edges = self.edges.clone();
-        let mut held = edges.values_mut();
+        let mut held = edges.iter_mut();
         for (key, storage, last_change_before) in settled {
             let edge = held
                 .next()
@@ -1006,18 +1029,23 @@ impl HydrologyConveyanceGraph {
         })
     }
 
-    pub fn edges(&self) -> &BTreeMap<HydrologyEdgeKey, HydrologyConveyanceEdge> {
+    /// Every edge, in edge-key order.
+    pub fn edges(&self) -> &[HydrologyConveyanceEdge] {
         &self.edges
     }
 
     pub fn edge(&self, key: HydrologyEdgeKey) -> Option<&HydrologyConveyanceEdge> {
-        self.edges.get(&key)
+        self.position(key).map(|at| &self.edges[at])
+    }
+
+    fn position(&self, key: HydrologyEdgeKey) -> Option<usize> {
+        self.edges.binary_search_by_key(&key, |edge| edge.key).ok()
     }
 
     /// The one edge water leaves `cell` through, if it has one. A local minimum
     /// has none and retains its water.
     pub fn outgoing(&self, cell: HydrologyCellKey) -> Option<&HydrologyConveyanceEdge> {
-        self.outgoing.get(&cell).and_then(|key| self.edges.get(key))
+        self.outgoing.get(&cell).and_then(|key| self.edge(*key))
     }
 
     pub fn len(&self) -> usize {
@@ -1030,7 +1058,7 @@ impl HydrologyConveyanceGraph {
 
     pub fn total_storage(&self) -> Result<WaterAccumulator, HydrologyStateError> {
         let mut total = WaterAccumulator::ZERO;
-        for edge in self.edges.values() {
+        for edge in &self.edges {
             total = total.add_volume(edge.storage())?;
         }
         Ok(total)
@@ -1042,10 +1070,10 @@ impl HydrologyConveyanceGraph {
         edge: HydrologyEdgeKey,
         trace: TraceId,
     ) -> Result<(), HydrologyStateError> {
-        self.edges
-            .get_mut(&edge)
-            .ok_or(HydrologyStateError::UnknownEdge)?
-            .last_change = trace;
+        let at = self
+            .position(edge)
+            .ok_or(HydrologyStateError::UnknownEdge)?;
+        self.edges[at].last_change = trace;
         Ok(())
     }
 }
@@ -1879,7 +1907,7 @@ mod tests {
             ]
         };
         let graph = HydrologyConveyanceGraph::new(held(4, 9)).unwrap();
-        let [low, high] = [0, 1].map(|i| *graph.edges().keys().nth(i).unwrap());
+        let [low, high] = [0, 1].map(|at| graph.edges()[at].key());
         let volume = WaterVolume::new;
 
         let mut expected = held(7, 0);

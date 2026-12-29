@@ -118,7 +118,7 @@ fn total_water(state: &causafera_runtime::HydrologyRuntimeState) -> i128 {
     let edges: i128 = state
         .conveyance
         .edges()
-        .values()
+        .iter()
         .map(|edge| edge.storage().as_i128())
         .sum();
     cells + edges
@@ -596,7 +596,8 @@ fn conveyance_edges_run_strictly_downhill_and_leave_local_minima_alone() {
         "real terrain has to produce some outlets"
     );
 
-    for (key, edge) in state.conveyance.edges() {
+    for edge in state.conveyance.edges() {
+        let key = edge.key();
         let source = edge.source();
         let outlet = edge.outlet();
         assert!(key.contains(source) && key.contains(outlet));
@@ -615,7 +616,7 @@ fn conveyance_edges_run_strictly_downhill_and_leave_local_minima_alone() {
     let mut sources: Vec<_> = state
         .conveyance
         .edges()
-        .values()
+        .iter()
         .map(|edge| edge.source())
         .collect();
     let total = sources.len();
@@ -965,7 +966,7 @@ fn every_initialized_carrier_is_anchored_to_the_origin_event() {
             assert_eq!(cell.forcing_last_change(), origin);
         }
     }
-    for edge in state.conveyance.edges().values() {
+    for edge in state.conveyance.edges().iter() {
         assert_eq!(edge.last_change(), origin);
     }
     for entry in state.resolution.values() {

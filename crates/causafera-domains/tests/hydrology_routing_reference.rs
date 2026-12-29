@@ -336,8 +336,7 @@ fn reference_pass(
                     let into_edge = channel == Channel::Surface
                         && scenario
                             .conveyance
-                            .edges()
-                            .get(&key)
+                            .edge(key)
                             .is_some_and(|edge| edge.source() == donor);
                     let (target, kind) = if into_edge {
                         (Target::Edge(key), process::CONVEYANCE_INFLOW)
@@ -448,7 +447,7 @@ fn reference_pass(
                 .saturating_sub(channel.value(frozen[cell])),
             Target::Edge(key) => {
                 let (stored, inlet) = edge_before[key];
-                let capacity = scenario.conveyance.edges()[key].capacity().get();
+                let capacity = scenario.conveyance.edge(*key).unwrap().capacity().get();
                 capacity.saturating_sub(stored).min(inlet)
             }
             Target::Outside(_) => continue,
@@ -514,7 +513,7 @@ fn reference_release(
     // In source-edge order, which is the tie-break.
     let mut releases: Vec<(HydrologyEdgeKey, Target, u128)> = Vec::new();
     for (&key, &(stored, _)) in &edges {
-        let edge = &graph.edges()[&key];
+        let edge = graph.edge(key).unwrap();
         let raw = edge
             .release()
             .apply_to_volume(WaterVolume::new(stored))
@@ -539,7 +538,9 @@ fn reference_release(
         let room = match target {
             Target::Edge(key) => {
                 let (stored, inlet) = edges[key];
-                graph.edges()[key]
+                graph
+                    .edge(*key)
+                    .unwrap()
                     .capacity()
                     .get()
                     .saturating_sub(stored)

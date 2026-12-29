@@ -274,7 +274,7 @@ pub(crate) fn validate_hydrology_state(
     // the field set is not an edge to somewhere far away — it is a write with
     // nowhere to land, and the solver's residency expectation would abort the
     // process on the first tick that released through it.
-    for edge in state.conveyance.edges().values() {
+    for edge in state.conveyance.edges().iter() {
         let key = edge.key();
         if !state.fields.is_resident(key.low())
             || !state.fields.is_resident(key.high())
@@ -434,7 +434,7 @@ pub(crate) fn validate_imported_hydrology(
             require_trace(traces, cell.forcing_last_change())?;
         }
     }
-    for edge in state.conveyance.edges().values() {
+    for edge in state.conveyance.edges().iter() {
         require_trace(traces, edge.last_change())?;
     }
     for entry in state.resolution.values() {

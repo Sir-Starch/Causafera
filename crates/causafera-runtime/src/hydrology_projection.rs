@@ -72,7 +72,7 @@ impl HydrologyRuntimeState {
                 summary.total_groundwater += u128::from(cell.groundwater().get());
             }
         }
-        for edge in self.conveyance.edges().values() {
+        for edge in self.conveyance.edges().iter() {
             summary.total_conveyance += u128::from(edge.storage().get());
         }
         summary.active_chunk_count =
@@ -340,7 +340,7 @@ impl HydrologyRuntimeState {
         let mut summaries = exchange
             .into_iter()
             .filter_map(|(key, (accepted_inflow, accepted_release))| {
-                let edge = self.conveyance.edges().get(&key)?;
+                let edge = self.conveyance.edge(key)?;
                 Some(HydrologyConveyanceSummary {
                     edge_key: HydrologyCarrierKey::Edge(key).encode(),
                     // Current storage, not the batch's opening balance: the

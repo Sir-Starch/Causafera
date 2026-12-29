@@ -18,7 +18,7 @@ use causafera_types::{
 };
 
 use super::{
-    Apportionment, Batch, CellWork, EdgeWork, PendingExport, Witnessing, bucket_capacity,
+    Apportionment, Batch, CellWork, EdgeWorks, PendingExport, Witnessing, bucket_capacity,
     bucket_effect, bucket_slot, bucket_value, cell_bucket_reference, cell_work, edge_effect,
     groundwater_head_mm, set_reference, share_volume, vertical_key,
 };
@@ -260,7 +260,7 @@ pub(super) struct RoutingWorkspace {
 pub(super) fn route<W: Witnessing>(
     batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
-    edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    edges: &mut EdgeWorks,
     state: &HydrologyFieldSet,
     request: &HydrologyEvolutionRequest<'_>,
     plan: &HydrologyResolutionPlan,
@@ -323,7 +323,7 @@ fn collect_demands(
     request: &HydrologyEvolutionRequest<'_>,
     plan: &HydrologyResolutionPlan,
     channel: &RoutingChannel,
-    edges: &BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    edges: &EdgeWorks,
     workspace: &mut RoutingWorkspace,
 ) -> Result<(), HydrologyError> {
     let RoutingWorkspace {
@@ -532,7 +532,7 @@ fn reduce_donors(workspace: &mut RoutingWorkspace) -> Result<(), HydrologyError>
 /// pass satisfy both constraints without iterating.
 fn reduce_receivers(
     lattice: &Lattice<'_>,
-    edges: &BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    edges: &EdgeWorks,
     channel: &RoutingChannel,
     workspace: &mut RoutingWorkspace,
 ) -> Result<(), HydrologyError> {
@@ -594,7 +594,7 @@ fn reduce_receivers(
 fn apply_transfers<W: Witnessing>(
     batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
-    edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    edges: &mut EdgeWorks,
     channel: &RoutingChannel,
     workspace: &mut RoutingWorkspace,
 ) -> Result<(), HydrologyError> {
@@ -648,7 +648,7 @@ fn apply_transfers<W: Witnessing>(
 fn emit_routing_events<W: Witnessing>(
     batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
-    edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    edges: &mut EdgeWorks,
     request: &HydrologyEvolutionRequest<'_>,
     channel: &RoutingChannel,
     lattice: &Lattice<'_>,

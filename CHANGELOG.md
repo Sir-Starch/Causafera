@@ -29,6 +29,8 @@ This project follows a structured changelog format. Each entry includes:
   graph and the handle table's order instead of rebuilding and searching trees.
 - DOMAINS, GEOGRAPHY, RUNTIME: a steady V10 hydrology tick with no audit tap no longer allocates for
   each resident cell (wet 9-chunk: 110799 to 6638 allocations per tick).
+- GEOGRAPHY, DOMAINS: conveyance edges are held in key-ordered vectors instead of trees.
+  `HydrologyConveyanceGraph::edges` now returns a slice.
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 

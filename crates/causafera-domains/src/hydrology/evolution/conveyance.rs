@@ -10,8 +10,8 @@ use causafera_types::{ChartChunkCoord, WaterVolume, WaterVolumeError};
 
 use super::routing::FlowTarget;
 use super::{
-    Apportionment, Batch, CellWork, EdgeWork, Witnessing, bucket_effect, cell_work, edge_effect,
-    set_reference, share_volume,
+    Apportionment, Batch, CellWork, EdgeWork, EdgeWorks, Witnessing, bucket_effect, cell_work,
+    edge_effect, set_reference, share_volume,
 };
 use crate::hydrology::{
     HydrologyBucket, HydrologyCellChange, HydrologyEdgeChange, HydrologyError, HydrologyEventKind,
@@ -27,7 +27,7 @@ use crate::hydrology::{
 pub(super) fn substage_conveyance<W: Witnessing>(
     batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
-    edges: &mut BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    edges: &mut EdgeWorks,
     state: &HydrologyFieldSet,
     request: &HydrologyEvolutionRequest<'_>,
 ) -> Result<(), HydrologyError> {

@@ -361,7 +361,7 @@ fn a_conveyance_edge_outside_the_field_set_is_refused() {
         .hydrology
         .conveyance
         .edges()
-        .values()
+        .iter()
         .next()
         .expect("the fixture builds conveyance");
     let offmap = causafera_geography::HydrologyConveyanceEdge::new(

@@ -134,7 +134,7 @@ fn projection(data: &RuntimeSnapshotData) -> Value {
             "water": data.hydrology.fields.fields().iter().map(|(c,f)|json!({"chunk":chunk(*c),"storage":f.cells().iter().map(|c| {
                 let s=c.storage(); [s.surface.get(),s.soil.get(),s.groundwater.get()]
             }).collect::<Vec<_>>() })).collect::<Vec<_>>(),
-            "conveyance": data.hydrology.conveyance.edges().iter().map(|(key,e)|json!({"key":format!("{key:?}"),"storage":e.storage().get()})).collect::<Vec<_>>(),
+            "conveyance": data.hydrology.conveyance.edges().iter().map(|e|json!({"key":format!("{:?}",e.key()),"storage":e.storage().get()})).collect::<Vec<_>>(),
             "mana": data.mana.fields.iter().map(|f|json!({"chunk":chunk(f.chunk),"intensity":f.intensity})).collect::<Vec<_>>(),
             "thermal": data.thermal.field_set.fields.iter().map(|f|json!({"chunk":chunk(f.chunk),"energy":f.energy})).collect::<Vec<_>>(),
             "reservoirs": data.thermal.reservoirs.iter().map(|r|json!([r.id.raw(),r.budget])).collect::<Vec<_>>(),

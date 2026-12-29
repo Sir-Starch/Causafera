@@ -1676,8 +1676,8 @@ sequence.
 - [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (`7c58ed4`, anchor commit without maps)
   P7c (`8c9a8e0`, kept resolution plan and
   terrain), P7d (conveyance without per-edge maps), P7e (`2e83288`, kept conveyance graph and
-  handle order) and P7f (no allocation per resident cell) complete (see "P7a execution" to "P7f
-  execution"). Taken before P6:
+  handle order), P7f (`7d725a7`, no allocation per resident cell) and P7g (edges held in vectors) complete
+  (see "P7a execution" to "P7g execution"). Taken before P6:
   it depends on P2–P3 contracts and not on the API work.
 - [ ] P6: in progress; P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8–P11: not started; mandatory dependency gates retained.
@@ -2607,3 +2607,21 @@ per chunk, per node of the maps keyed by conveyance edge and in the mana field, 
 allocations" is not yet shown for conveyance. Time, same method as P7e, three alternating runs
 against the P7e build: wet 9-chunk 13.57 to 13.61 before and 13.34 to 13.36 after; wet 1-chunk 1.19
 before and 1.13 to 1.15 after, in milliseconds per tick.
+
+### P7g execution (2026-12-29)
+
+No conveyance edge is added or removed once the graph is built, but the graph held its edges in a
+tree that `settled` copied node by node every tick, and the solver built a second tree of its own
+working state over the same keys. Both are now vectors in edge-key order, found by binary search
+(`evolution/edge_works.rs` in the solver). `HydrologyConveyanceGraph::edges` returns a slice.
+Iteration order, encodings, digests, numeric results and roots are unchanged
+(`hydrology_routing_reference`, `v10_reference`). The graph's `Debug` still renders the map from face
+to edge, so the pinned digests of whole proposals stand as they were.
+
+Evidence: `conveyance_allocations` counts what `settled` costs the allocator: 5 allocations for 31
+edges and 166 for 992 before, the same count for both after. One tick 30 of the wet 9-chunk V10
+session with no audit tap went from 6626 allocations of 39.1 MB in all to 4600 of 33.3 MB. The
+`numeric_allocations` averages went from 863 to 637 (wet 1-chunk) and 6638 to 4612 (wet 9-chunk).
+Time, same method as P7e, three alternating runs against the P7f build: wet 9-chunk 13.15 to 13.35
+before and 13.00 to 13.05 after; wet 1-chunk 1.13 to 1.14 before and 1.07 to 1.08 after, in
+milliseconds per tick.

@@ -409,8 +409,9 @@ pub(crate) fn write_hydrology_state(
     }
 
     digest.write(hydrology.conveyance.len() as u64);
-    for (key, edge) in hydrology.conveyance.edges() {
-        digest.write_slice(&causafera_geography::HydrologyCarrierKey::Edge(*key).encode());
+    for edge in hydrology.conveyance.edges() {
+        let key = edge.key();
+        digest.write_slice(&causafera_geography::HydrologyCarrierKey::Edge(key).encode());
         digest.write(edge.storage().get());
         digest.write(edge.capacity().get());
         digest.write(edge.last_change().raw());

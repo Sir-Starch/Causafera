@@ -63,7 +63,7 @@ fn the_summary_totals_match_the_authoritative_field_set() {
     let conveyance: u128 = state
         .conveyance
         .edges()
-        .values()
+        .iter()
         .map(|edge| u128::from(edge.storage().get()))
         .sum();
     assert_eq!(summary.schema_version, HYDROLOGY_SUMMARY_SCHEMA_V1);

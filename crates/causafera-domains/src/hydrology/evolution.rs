@@ -1,4 +1,5 @@
 mod conveyance;
+mod edge_works;
 mod routing;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +19,7 @@ use causafera_types::{
     ChartChunkCoord, TraceId, WaterAccumulator, WaterVolume, WaterVolumeError, checked_water_mul,
 };
 
+use self::edge_works::EdgeWorks;
 use super::resolution::CappedAllocation;
 use super::{
     ForcingOriginIdentity, HydrologyBucket, HydrologyCellChange, HydrologyConservationParts,
@@ -289,29 +291,25 @@ struct EdgeWork {
     origin: Option<HydrologyOrigin>,
 }
 
-fn build_edge_work(graph: &HydrologyConveyanceGraph) -> BTreeMap<HydrologyEdgeKey, EdgeWork> {
-    graph
-        .edges()
-        .iter()
-        .map(|(key, edge)| {
-            (
-                *key,
-                EdgeWork {
-                    source: edge.source(),
-                    outlet: edge.outlet(),
-                    before: edge.storage(),
-                    storage: edge.storage(),
-                    capacity: edge.capacity(),
-                    release: edge.release(),
-                    inlet_remaining: edge.inlet_capacity_per_tick(),
-                    last_change_before: edge.last_change_before(),
-                    reference: CausalEventDagCause::Existing(edge.last_change()),
-                    terminal: None,
-                    origin: None,
-                },
-            )
-        })
-        .collect()
+fn build_edge_work(graph: &HydrologyConveyanceGraph) -> EdgeWorks {
+    EdgeWorks::new(graph.edges().iter().map(|edge| {
+        (
+            edge.key(),
+            EdgeWork {
+                source: edge.source(),
+                outlet: edge.outlet(),
+                before: edge.storage(),
+                storage: edge.storage(),
+                capacity: edge.capacity(),
+                release: edge.release(),
+                inlet_remaining: edge.inlet_capacity_per_tick(),
+                last_change_before: edge.last_change_before(),
+                reference: CausalEventDagCause::Existing(edge.last_change()),
+                terminal: None,
+                origin: None,
+            },
+        )
+    }))
 }
 
 impl HydrologyEvolutionModel {
@@ -484,7 +482,7 @@ impl HydrologyEvolutionModel {
 struct Run<W> {
     batch: Batch<W>,
     work: BTreeMap<ChartChunkCoord, Vec<CellWork>>,
-    edges: BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    edges: EdgeWorks,
     applied_forcing: Vec<(u64, u64)>,
     accounts: Vec<HydrologyForcingAccount>,
     coarse_processes: Vec<HydrologyCoarseProcess>,
@@ -740,7 +738,7 @@ fn observe<W: Witnessing>(
     observer: &mut Option<&mut dyn FnMut(HydrologySubstageProjection)>,
     substage: u8,
     work: &BTreeMap<ChartChunkCoord, Vec<CellWork>>,
-    edges: &BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    edges: &EdgeWorks,
     batch: &Batch<W>,
 ) {
     let Some(observer) = observer.as_mut() else {
@@ -2567,7 +2565,7 @@ fn edge_effect(
 
 fn build_after_conveyance(
     source: &HydrologyConveyanceGraph,
-    edges: &BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    edges: &EdgeWorks,
 ) -> Result<HydrologyConveyanceGraph, HydrologyError> {
     Ok(source.settled(edges.iter().map(|(key, edge)| {
         let before = if edge.storage == edge.before {
@@ -2685,7 +2683,7 @@ fn bucket_totals(state: &HydrologyFieldSet) -> Result<(i128, i128, i128), Hydrol
 /// leaf order `(carrier bytes, bucket tag, proposal key bytes)`.
 fn collect_terminal_leaves(
     work: &BTreeMap<ChartChunkCoord, Vec<CellWork>>,
-    edges: &BTreeMap<HydrologyEdgeKey, EdgeWork>,
+    edges: &EdgeWorks,
     events: &[HydrologyEventPlan],
 ) -> Vec<HydrologyTerminalLeaf> {
     let mut leaves = Vec::new();
@@ -2705,7 +2703,7 @@ fn collect_terminal_leaves(
             });
         }
     }
-    for (key, edge) in edges {
+    for (key, edge) in edges.iter() {
         if let Some(event) = &edge.terminal {
             leaves.push(HydrologyTerminalLeaf {
                 carrier_bytes: HydrologyCarrierKey::Edge(*key).encode(),

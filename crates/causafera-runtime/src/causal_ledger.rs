@@ -642,8 +642,9 @@ impl RuntimeState {
             self.hydrology
                 .conveyance
                 .edges()
-                .keys()
-                .map(|edge| HydrologyCarrierKey::Edge(*edge).encode()),
+                .iter()
+                .map(|edge| edge.key())
+                .map(|edge| HydrologyCarrierKey::Edge(edge).encode()),
         );
         Ok(carriers)
     }

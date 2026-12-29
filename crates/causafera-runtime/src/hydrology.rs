@@ -1068,7 +1068,7 @@ pub(crate) fn build_hydrology_state(
 
     state.registry = HydrologyObjectRegistry::assign(
         registry_cells(&fields),
-        conveyance.edges().keys().copied(),
+        conveyance.edges().iter().map(|edge| edge.key()),
         config
             .forcing_schedule
             .iter()
@@ -1303,10 +1303,11 @@ fn bootstrap_payloads(
     let mut edges = blake3::Hasher::new();
     hash_prefixed(&mut edges, DOMAIN_BOOTSTRAP_EDGES);
     edges.update(&(state.conveyance.len() as u64).to_be_bytes());
-    for (key, edge) in state.conveyance.edges() {
+    for edge in state.conveyance.edges() {
+        let key = edge.key();
         hash_prefixed(
             &mut edges,
-            &causafera_geography::HydrologyCarrierKey::Edge(*key).encode(),
+            &causafera_geography::HydrologyCarrierKey::Edge(key).encode(),
         );
         hash_prefixed(
             &mut edges,
@@ -1471,7 +1472,7 @@ impl HydrologyBootstrapStage {
         let mut hydrology = build_hydrology_state(&config, world_seed, &active, cause)?;
         hydrology.registry = HydrologyObjectRegistry::assign(
             registry_cells(&hydrology.fields),
-            hydrology.conveyance.edges().keys().copied(),
+            hydrology.conveyance.edges().iter().map(|edge| edge.key()),
             config
                 .forcing_schedule
                 .iter()
@@ -1572,8 +1573,12 @@ fn reanchor(state: &mut HydrologyRuntimeState, origin: TraceId) -> Result<(), Ru
         state.fields.install_forcing_trace(cell, origin)?;
     }
     state.fields.install_conservation_trace(origin);
-    let edges: Vec<causafera_geography::HydrologyEdgeKey> =
-        state.conveyance.edges().keys().copied().collect();
+    let edges: Vec<causafera_geography::HydrologyEdgeKey> = state
+        .conveyance
+        .edges()
+        .iter()
+        .map(|edge| edge.key())
+        .collect();
     for edge in edges {
         state.conveyance.install_edge_trace(edge, origin)?;
     }

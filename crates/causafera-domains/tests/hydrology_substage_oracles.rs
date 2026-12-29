@@ -40,7 +40,7 @@ fn render(state: &HydrologyFieldSet, scenario: &Scenario) -> String {
     for edge in &rows[8].edges {
         assert_eq!(
             edge.storage,
-            actual.after_conveyance().edges()[&edge.key].storage()
+            actual.after_conveyance().edge(edge.key).unwrap().storage()
         );
     }
     let initial: i128 = state
@@ -55,7 +55,7 @@ fn render(state: &HydrologyFieldSet, scenario: &Scenario) -> String {
         + scenario
             .conveyance
             .edges()
-            .values()
+            .iter()
             .map(|e| i128::from(e.storage().get()))
             .sum::<i128>();
     let mut text = String::from("legacy-hydrology-numeric-v1\n");
