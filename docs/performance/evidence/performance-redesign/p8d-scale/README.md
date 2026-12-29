@@ -54,3 +54,14 @@ and its V10 branch removed; extract it with `git archive` and build it into its 
 directory. `control_cost.py` runs control, the V9 path and V10 in separate processes, nine
 alternating rounds; `control_cost.txt`. Budget: no more than 10% slower than the control. The V9
 path is 3.0% (W0) and 1.3% (WA) slower; V10 takes 2% and 4% of the control's time.
+
+## Live heap per cell
+
+`heap_probe.rs` counts live bytes with its own global allocator on 16x16 wet chunks and names what
+holds the allocations of 1 MiB and more. Copy it to `crates/causafera-runtime/tests/`, run it as
+below and remove it; `heap_probe.txt`. Budget: 1 KiB per cell, not met.
+
+```bash
+CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+  cargo test --release -p causafera-runtime --test heap_probe -- --nocapture
+```

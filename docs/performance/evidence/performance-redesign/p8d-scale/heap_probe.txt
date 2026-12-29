@@ -1,0 +1,9 @@
+after bootstrap: live 178 MiB, 712 B per cell
+after 16 ticks: live 740 MiB, 2960 B per cell
+after 24 ticks: live 740 MiB, 2960 B per cell
+peak over ticks 17 to 24: 4691 B per cell
+448 MiB: 10: grow_one<(causafera_types::ids::TraceId, causafera_core::causal_address::handles::HandleEntry), alloc::alloc::Global> <- 11: push_mut<(causafera_types::ids::TraceId, causafera_core::causal_address
+64 MiB: 3: with_capacity_in<causafera_domains::hydrology::resolution::HydrologyConstitutiveKey, alloc::alloc::Global> <- 4: with_capacity_in<causafera_domains::hydrology::resolution::HydrologyConstitutiveKey,
+31 MiB: 3: with_capacity_in<causafera_geography::hydrology::state::HydrologyConveyanceEdge, alloc::alloc::Global> <- 4: with_capacity_in<causafera_geography::hydrology::state::HydrologyConveyanceEdge, alloc::
+9 MiB: 10: shrink_to_fit<causafera_domains::hydrology::resolution::Group, alloc::alloc::Global> <- 11: shrink_to_fit<causafera_domains::hydrology::resolution::Group, alloc::alloc::Global> <- 14: run<causafer
+8 MiB: 3: with_capacity_in<causafera_geography::hydrology::state::HydrologyCellKey, alloc::alloc::Global> <- 4: with_capacity_in<causafera_geography::hydrology::state::HydrologyCellKey, alloc::alloc::Global>

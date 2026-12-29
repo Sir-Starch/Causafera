@@ -1716,6 +1716,23 @@ machine runs at once, at most 8, both new and resumed (`field_workers.rs`). Smal
 nothing to cut apart and keep one. No result depends on the number. A machine that refuses the
 threads computes on the calling one. 8 rather than 16: the second eight bought 9% on the median and
 took the peak over the memory limit.
+### D45 — the per-cell memory clause is not met and is not pursued here (2026-12-29)
+
+The W1M working-memory row asks for two things. Peak under 4 GiB holds on 8 workers (3.67 GiB).
+Steady continuation and numeric workspace of at most 1 KiB per hydrology cell does not: on 16x16
+wet chunks the live heap after 16 and after 24 ticks is 2,960 B per cell, 712 B of them there after
+bootstrap, and the peak within a tick is 4,691 B
+([heap probe](../docs/performance/evidence/performance-redesign/p8d-scale/heap_probe.txt)). The
+largest holder is the handle table, 448 MiB of capacity: it is collected when it passes four times
+what was named, about 3.5 handles per cell, and reaches about 16 per cell between collections. The
+resolution plan's constitutive keys take 64 MiB and conveyance edges 31 MiB.
+
+Collecting sooner and reserving less would shrink the table at the cost of tick time, and would not
+reach the limit: 712 B of state, the named handles alone, the plan and the carrier registry already
+pass 1 KiB. Meeting it needs the trace of a value kept with the value instead of in a handle table,
+and carrier numbers computed instead of registered. Both change how V10 names events, so they are a
+format decision of their own and are not made as a tuning step. The row stays unmet and this plan is
+not completed while it does.
 
 ## Progress
 
@@ -1755,7 +1772,7 @@ took the peak over the memory limit.
 - [ ] P6: in progress; P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
   adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8: the million-cell gate is met on 8 workers since P8d (`0825dc5`, see "P8d execution"), and
-  large worlds start with them (D44); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
+  large worlds start with them (D44); the per-cell clause of the memory row is not met (D45); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
   conveyance and block lookups. Still open: the items "P8d execution" lists.
 - [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39). P9b adds
   rectangle active regions up to 32 by 32 chunks (D42); P9c the zero-state skips and activity
