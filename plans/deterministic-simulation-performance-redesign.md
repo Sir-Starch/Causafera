@@ -1695,6 +1695,19 @@ chunk, cell and edge bounds and the bootstrap stage target bound were raised to 
 they are allocation bounds under the same limits schema, and a legacy world cannot exceed 81 chunks.
 The genesis check that a world fits a V9 snapshot is skipped for a rectangle only.
 
+### D43 — the zero-state certificate is read from the pass it serves (2026-12-29)
+
+A dry donor is still asked for water: routing demands come from head differences, and the witnessed
+tick records each as a refused transfer that counts against the transfer limit. So nothing is
+skipped where witnesses are kept, and the witnessed path is the dense reference. Without witnesses,
+a demand of an empty donor on a neighbour is counted and not listed, and a coarse block with nothing
+in its source bucket is not evaluated. Both are read from the frozen state of that very pass. No
+dormant flag is stored, so there is no wake-up list to keep or to miss: water that arrives is seen by
+the next pass. Demands through exterior faces are still listed; there are only a perimeter of them.
+
+Refused and not taken: a whole-chunk skip of face evaluation. It would have to know how many
+demands it left out, which needs the faces or a cached count with its own invalidation.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1732,7 +1745,8 @@ The genesis check that a world fits a V9 snapshot is skipped for a rectangle onl
 - [ ] P8: gate unresolved, workers off by default (see "P8 status"); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle
   commit and P8c (`069085f`) the conveyance and block lookups (see "P8a execution" to "P8c execution").
 - [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39). P9b adds
-  rectangle active regions up to 32 by 32 chunks (D42).
+  rectangle active regions up to 32 by 32 chunks (D42); P9c the zero-state skips and activity
+  counters (D43).
 - [ ] P10–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2736,6 +2750,9 @@ wet 81-chunk ticks of 175 ms with 1 worker and 137 ms with 8, about 1.27x, again
 on 16 cores; more workers than 8 add nothing. The measurement the gate names, a world of a million
 cells, needs P9's limits and has not been taken.
 
+Taken after P9b: on the 1,048,576-cell world eight workers give 1.2x to 1.3x and sixteen no more
+(P9c execution). The gate fails there too.
+
 Done of P8's text: independent demands and sorts in parallel with results taken in canonical order,
 equal continuation roots for 1, 2, 3, 4, 8, 16 and 32 workers, and a first-error rule that does not
 depend on the threads. Not done: a single simulation executor owning the runtime, parallel
@@ -2884,4 +2901,23 @@ suite, `xtask ci`, pnpm checks, `cargo deny`.
 
 Still open in P9: activity counters and workloads, the zero-state certificate and wake-ups, region
 growth (a rectangle is fixed for the life of a world).
+
+### P9c execution (2026-12-29)
+
+Dry and sparse cases on sloping ground with an open perimeter, fine and coarse, were added to the
+numeric/witnessed oracle and passed before the change. The substage oracle then caught a first
+version that also dropped empty exterior-face demands from the pending exports. Not counting the
+refused demands turns three oracle tests red; reading the wrong bucket in the block check turns
+`v10_dry_wake` red at the tick the forcing arrives.
+
+A V10 tick reports `hydrology.cells`, `hydrology.demands_on_empty_donors`,
+`hydrology.blocks_skipped_empty` and `hydrology.transfers_moved` through the cost counters.
+
+Measured once each, release, 256 chunks, one worker, steady ticks: dry about 276 ms before and 180
+after (`route` 147 to 71 ms, `coarse_vertical_pass` 80 to 58); wet not slower. Workers on the
+1,048,576-cell wet world, ticks three to six, twice each for 1 and 8: 3.1 to 4.2 s with one, 2.4 to
+3.5 s with eight, sixteen about as eight.
+
+Full release workspace suite (skipping the thousand-tick case): 1367 passed, 0 failed, 6 ignored;
+hydrology boundary audit 6 pass; workspace clippy with `-D warnings` clean.
 

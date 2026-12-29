@@ -13,8 +13,8 @@ use causafera_domains::{
 };
 use causafera_geography::{HydrologyCarrierKey, HydrologyFieldSet};
 use support::{
-    ChunkBuilder, Forcing, Ground, Scenario, cell, conveyance, edge, field_set, oracle_cases,
-    storage, terrain_from,
+    ChunkBuilder, Forcing, Ground, Scenario, boundary_map, cell, conveyance, edge, field_set,
+    open_both, oracle_cases, storage, terrain_from,
 };
 
 /// An edge that never releases, so that what fills it stays its last change:
@@ -57,9 +57,55 @@ fn sealed_edge_cases() -> Vec<(&'static str, HydrologyFieldSet, Scenario)> {
         .collect()
 }
 
+/// Sloping ground that holds little or nothing, open at its edge: heads ask for
+/// water from cells that have none, which the witnessed tick records as refused
+/// transfers and the numeric tick only has to count.
+fn dry_cases() -> Vec<(&'static str, HydrologyFieldSet, Scenario)> {
+    let ground = Ground {
+        surface_capacity: 10_000_000,
+        soil_capacity: 10_000_000,
+        groundwater_capacity: 10_000_000,
+        surface_conductance: 50_000,
+        groundwater_conductance: 20_000,
+        ..Ground::default()
+    };
+    let slope = || {
+        terrain_from(&[0, 1], |x, ordinal| {
+            ((x * 32 + i32::from(ordinal % 32)) % 7) * 10
+        })
+    };
+    let chunks = |wet: u64| {
+        field_set(vec![
+            ChunkBuilder::new(0)
+                .with(31, ground.build(), storage(wet, wet / 2, wet / 3))
+                .build(),
+            ChunkBuilder::new(1)
+                .with(0, ground.build(), storage(0, 0, 0))
+                .build(),
+        ])
+    };
+    let mut cases = Vec::new();
+    for (name, wet, level) in [
+        ("dry", 0, 0),
+        ("one-wet-cell", 3_000_000, 0),
+        ("dry-coarse", 0, 2),
+        ("one-wet-cell-coarse", 3_000_000, 2),
+    ] {
+        let mut scenario = Scenario::new(&[0, 1])
+            .with_terrain(slope())
+            .with_boundaries(boundary_map(&[0, 1], |_| open_both(-1_000, 100)));
+        if level > 0 {
+            scenario = scenario.at_level(&[0, 1], level);
+        }
+        cases.push((name, chunks(wet), scenario));
+    }
+    cases
+}
+
 fn cases() -> Vec<(&'static str, HydrologyFieldSet, Scenario)> {
     let mut cases = oracle_cases();
     cases.extend(sealed_edge_cases());
+    cases.extend(dry_cases());
     cases
 }
 
@@ -347,4 +393,20 @@ fn the_scenarios_reach_every_path_that_changes_a_value() {
     ];
     expected.sort_unstable();
     assert_eq!(found, expected);
+}
+
+/// The dry cases are worth nothing unless the witnessed tick really does refuse
+/// transfers there.
+#[test]
+fn dry_ground_is_asked_for_water_and_gives_none() {
+    for (name, state, scenario) in dry_cases() {
+        let witnessed =
+            HydrologyEvolutionModel::propose(&state, scenario.request(1)).expect("witnessed");
+        let refused = witnessed
+            .transfer_receipts()
+            .iter()
+            .filter(|receipt| !receipt.requested().is_zero() && receipt.accepted().is_zero())
+            .count();
+        assert!(refused > 100, "{name}: {refused}");
+    }
 }

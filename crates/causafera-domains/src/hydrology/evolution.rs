@@ -596,6 +596,10 @@ fn run<W: Witnessing>(
     };
 
     let mut work = build_work(state);
+    causafera_core::cost_profile::count(
+        "hydrology.cells",
+        work.values().map(|cells| cells.len() as u64).sum(),
+    );
     let mut edges = build_edge_work(request.conveyance);
     let mut applied_forcing = Vec::new();
     let mut coarse_processes = Vec::new();
@@ -1533,6 +1537,18 @@ fn coarse_vertical_pass<W: Witnessing>(
             return Err(HydrologyError::ForcingTargetNotResident);
         };
 
+        // A block holding nothing to move grants nothing and evaluates nothing.
+        // Only the witnessed tick records that it was looked at.
+        if !W::ON
+            && members.iter().all(|member| {
+                let entry = &entries[usize::from(member.cell_ordinal())];
+                bucket_value(&entry.storage, spec.from).is_zero()
+            })
+        {
+            causafera_core::cost_profile::count("hydrology.blocks_skipped_empty", 1);
+            continue;
+        }
+
         for member in members {
             debug_assert_eq!(Some(member.chunk()), chunk);
             let ground = field
@@ -1602,6 +1618,10 @@ fn coarse_vertical_pass<W: Witnessing>(
                 continue;
             }
             batch.evaluate(requested, granted)?;
+            causafera_core::cost_profile::count(
+                "hydrology.transfers_moved",
+                u64::from(!granted.is_zero()),
+            );
             if !W::ON {
                 if !granted.is_zero() {
                     for bucket in [spec.from.bucket(), spec.to.bucket()] {

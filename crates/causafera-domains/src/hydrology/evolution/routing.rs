@@ -300,7 +300,10 @@ pub(super) fn route<W: Witnessing>(
         }
     }
 
-    collect_demands(&lattice, request, plan, workers, channel, edges, workspace)?;
+    let refused =
+        collect_demands::<W>(&lattice, request, plan, workers, channel, edges, workspace)?;
+    batch.transfers += refused;
+    causafera_core::cost_profile::count("hydrology.demands_on_empty_donors", refused as u64);
     // The key is unique, so an unstable sort has one possible result.
     workers.sort_unstable_by(&mut workspace.outflows, |left, right| {
         left.order().cmp(&right.order())
@@ -317,12 +320,20 @@ pub(super) fn route<W: Witnessing>(
     workers.sort_unstable_by(&mut workspace.by_target, Ord::cmp);
     reduce_receivers(&lattice, edges, channel, workspace)?;
     apply_transfers(batch, work, edges, channel, workspace)?;
+    let moved = workspace.outflows.iter().filter(|flow| flow.accepted > 0);
+    causafera_core::cost_profile::count("hydrology.transfers_moved", moved.count() as u64);
     emit_routing_events(batch, work, edges, request, channel, &lattice, workspace)?;
     Ok(())
 }
 
 /// Every raw demand of one channel, computed from the frozen state.
-fn collect_demands(
+///
+/// A donor holding nothing can give nothing, so its demands on its neighbours
+/// move no water and change no one else's share. The witnessed tick records each as a refused
+/// transfer; without witnesses only their number is returned, and they are
+/// neither listed nor sorted. This is read from the frozen state of this very
+/// pass, so water that arrives is seen by the next one.
+fn collect_demands<W: Witnessing>(
     lattice: &Lattice<'_>,
     request: &HydrologyEvolutionRequest<'_>,
     plan: &HydrologyResolutionPlan,
@@ -330,7 +341,7 @@ fn collect_demands(
     channel: &RoutingChannel,
     edges: &EdgeWorks,
     workspace: &mut RoutingWorkspace,
-) -> Result<(), HydrologyError> {
+) -> Result<usize, HydrologyError> {
     let RoutingWorkspace {
         frozen,
         heads,
@@ -347,25 +358,28 @@ fn collect_demands(
         frozen,
         heads,
         drains,
+        list_empty_donors: W::ON,
     };
     outflows.clear();
+    let mut refused = 0;
     // A chunk reads the frozen state and writes nothing but its own list, so
     // the lists are independent and taken back in chunk order.
     if workers.is_sequential() {
         for chunk_at in 0..lattice.chunks.len() {
-            pass.chunk(chunk_at, outflows)?;
+            refused += pass.chunk(chunk_at, outflows)?;
         }
     } else {
         let parts = workers.map(&lattice.chunks, |chunk_at, _| {
             let mut part = Vec::new();
-            pass.chunk(chunk_at, &mut part)?;
-            Ok::<_, HydrologyError>(part)
+            let refused = pass.chunk(chunk_at, &mut part)?;
+            Ok::<_, HydrologyError>((part, refused))
         })?;
-        for mut part in parts {
+        for (mut part, part_refused) in parts {
             outflows.append(&mut part);
+            refused += part_refused;
         }
     }
-    Ok(())
+    Ok(refused)
 }
 
 /// What the demands of a pass are computed from.
@@ -378,11 +392,13 @@ struct DemandPass<'a> {
     frozen: &'a [WaterVolume],
     heads: &'a [i128],
     drains: &'a [bool],
+    list_empty_donors: bool,
 }
 
 impl DemandPass<'_> {
-    /// Appends the demands of one chunk's cells, in cell order.
-    fn chunk(&self, chunk_at: usize, outflows: &mut Vec<Outflow>) -> Result<(), HydrologyError> {
+    /// Appends the demands of one chunk's cells, in cell order, and returns how
+    /// many demands on empty donors it left out.
+    fn chunk(&self, chunk_at: usize, outflows: &mut Vec<Outflow>) -> Result<usize, HydrologyError> {
         let &Self {
             lattice,
             request,
@@ -392,7 +408,9 @@ impl DemandPass<'_> {
             frozen,
             heads,
             drains,
+            list_empty_donors,
         } = self;
+        let mut refused = 0;
         let chunk = lattice.chunks[chunk_at];
         let field = lattice.fields[chunk_at];
         let coarse = plan.level(chunk) != 0;
@@ -445,6 +463,12 @@ impl DemandPass<'_> {
                         let raw = u128::try_from(checked_water_mul(conductance, drop)?)
                             .map_err(|_| WaterVolumeError::Overflow)?;
                         if raw == 0 {
+                            continue;
+                        }
+                        if !list_empty_donors && frozen[donor.1].is_zero() {
+                            // The same refusal of an unrepresentable volume.
+                            share_volume(raw)?;
+                            refused += 1;
                             continue;
                         }
                         let edge_key = HydrologyEdgeKey::new(cell, neighbor)?;
@@ -542,7 +566,7 @@ impl DemandPass<'_> {
                 u128::from(requested.get()),
             ));
         }
-        Ok(())
+        Ok(refused)
     }
 }
 

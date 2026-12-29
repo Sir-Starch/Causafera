@@ -15,6 +15,14 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P9c dry ground
+
+- An unaudited V10 tick no longer lists or sorts demands on cells that hold no water, nor evaluates
+  coarse blocks with nothing to move. The state it reaches is unchanged. Steady ticks of a dry
+  256-chunk world took about 180 ms against 276 before.
+- The cost counters report cells, demands on empty donors, skipped blocks and transfers that moved
+  water.
+
 ### Detailed Development: Performance redesign, P9b rectangle active regions
 
 - A V10 world may name its chunks as a rectangle of its chart (`ActiveChunkShape::Rectangle`), up to
