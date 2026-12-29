@@ -170,7 +170,7 @@ fn validate_hydrology_evidence_payload(
 /// checked on its own.
 /// Whether the state is expected to hold the receipts of its latest ticks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BatchWindow {
+pub(crate) enum Witnesses {
     /// V9: a world that has committed batches retains at least the newest.
     Retained,
     /// V10 without audit: a tick keeps no receipts.
@@ -182,7 +182,7 @@ pub(crate) fn validate_hydrology_state(
     state: &HydrologyRuntimeState,
     configured: bool,
     runtime_time: u64,
-    window: BatchWindow,
+    window: Witnesses,
 ) -> Result<(), RuntimeError> {
     // The recipe and the section have to agree about whether this world has water.
     // If they disagree one of them is lying and import cannot tell which, so it
@@ -367,7 +367,7 @@ pub(crate) fn validate_hydrology_state(
         Some((sequence, _)) if sequence != state.fields.batch_sequence() => {
             return Err(RuntimeError::HydrologyBatchSequenceNotContinuous);
         }
-        None if state.fields.batch_sequence() != 0 && window == BatchWindow::Retained => {
+        None if state.fields.batch_sequence() != 0 && window == Witnesses::Retained => {
             return Err(RuntimeError::HydrologyBatchSequenceNotContinuous);
         }
         _ => {}
@@ -403,62 +403,12 @@ pub(crate) fn validate_imported_hydrology(
     // nothing on the import path ever asked the schedule constructor's
     // questions: ordering, the aggregate member cap, and the two origin fan-in
     // bounds that keep the terminal conservation event inside its cause limit.
-    causafera_geography::validate_forcing_records(&state.forcing)?;
+    validate_hydrology_against_configuration(state, config)?;
 
     // The grid metric decides what every volume in the section means as a depth.
     // A section carrying its own metric alongside a recipe that declares another
     // is a section that would evaluate a different world than the one this
     // configuration bootstrapped, using the numbers of the one it did not.
-    if state.metrics.entries() != &config.grid_metrics {
-        return Err(RuntimeError::HydrologyStateDisagreesWithConfiguration {
-            what: "grid metrics",
-        });
-    }
-
-    // The resolution policy is what every imported level is checked against, so
-    // a section carrying its own would be the only thing deciding whether its
-    // own detail is acceptable. The contract is that a level above the policy
-    // refuses the tick rather than being clamped; a section that raises the
-    // policy to fit is the same clamp, done one layer earlier.
-    if state.resolution_policy != config.resolution_policy {
-        return Err(RuntimeError::HydrologyStateDisagreesWithConfiguration {
-            what: "resolution policy",
-        });
-    }
-
-    // Records are installed one-for-one from the configured specs, in order, so
-    // the correspondence is exact. `applied_at` is deliberately not compared:
-    // that is the one field a run is supposed to change.
-    if state.forcing.len() != config.forcing_schedule.len() {
-        return Err(RuntimeError::HydrologyStateDisagreesWithConfiguration {
-            what: "forcing schedule length",
-        });
-    }
-    for (record, spec) in state.forcing.iter().zip(&config.forcing_schedule) {
-        let targets_agree = record.targets().len() == spec.targets.len()
-            && record
-                .targets()
-                .iter()
-                .zip(&spec.targets)
-                .all(|(member, (cell, weight))| member.cell == *cell && member.weight == *weight);
-        if record.forcing_id() != spec.forcing_id
-            || record.scheduled_tick() != spec.scheduled_tick
-            || record.precipitation_volume() != spec.precipitation_volume
-            || record.potential_et_volume() != spec.potential_et_volume
-            || record.external_inflow_volume() != spec.external_inflow_volume
-            || !targets_agree
-        {
-            return Err(RuntimeError::HydrologyStateDisagreesWithConfiguration {
-                what: "forcing records",
-            });
-        }
-    }
-
-    // Ancestry is not a record's to declare. Configuration cannot name a trace,
-    // and the producer policy is the bootstrap stage's, so a record naming any
-    // other origin or any other policy is asserting an authority it was not
-    // given — which is exactly what a forged section would do to make its water
-    // look attributable.
     for record in &state.forcing {
         let event = traces
             .event(record.origin_trace())?
@@ -520,6 +470,69 @@ pub(crate) fn validate_imported_hydrology(
             }
         }
     }
+    Ok(())
+}
+
+/// The part of an imported hydrology state that needs no history: it must be
+/// the state of the configured world.
+pub(crate) fn validate_hydrology_against_configuration(
+    state: &HydrologyRuntimeState,
+    config: &HydrologyConfig,
+) -> Result<(), RuntimeError> {
+    if !state.enabled {
+        return Ok(());
+    }
+    causafera_geography::validate_forcing_records(&state.forcing)?;
+    if state.metrics.entries() != &config.grid_metrics {
+        return Err(RuntimeError::HydrologyStateDisagreesWithConfiguration {
+            what: "grid metrics",
+        });
+    }
+
+    // The resolution policy is what every imported level is checked against, so
+    // a section carrying its own would be the only thing deciding whether its
+    // own detail is acceptable. The contract is that a level above the policy
+    // refuses the tick rather than being clamped; a section that raises the
+    // policy to fit is the same clamp, done one layer earlier.
+    if state.resolution_policy != config.resolution_policy {
+        return Err(RuntimeError::HydrologyStateDisagreesWithConfiguration {
+            what: "resolution policy",
+        });
+    }
+
+    // Records are installed one-for-one from the configured specs, in order, so
+    // the correspondence is exact. `applied_at` is deliberately not compared:
+    // that is the one field a run is supposed to change.
+    if state.forcing.len() != config.forcing_schedule.len() {
+        return Err(RuntimeError::HydrologyStateDisagreesWithConfiguration {
+            what: "forcing schedule length",
+        });
+    }
+    for (record, spec) in state.forcing.iter().zip(&config.forcing_schedule) {
+        let targets_agree = record.targets().len() == spec.targets.len()
+            && record
+                .targets()
+                .iter()
+                .zip(&spec.targets)
+                .all(|(member, (cell, weight))| member.cell == *cell && member.weight == *weight);
+        if record.forcing_id() != spec.forcing_id
+            || record.scheduled_tick() != spec.scheduled_tick
+            || record.precipitation_volume() != spec.precipitation_volume
+            || record.potential_et_volume() != spec.potential_et_volume
+            || record.external_inflow_volume() != spec.external_inflow_volume
+            || !targets_agree
+        {
+            return Err(RuntimeError::HydrologyStateDisagreesWithConfiguration {
+                what: "forcing records",
+            });
+        }
+    }
+
+    // Ancestry is not a record's to declare. Configuration cannot name a trace,
+    // and the producer policy is the bootstrap stage's, so a record naming any
+    // other origin or any other policy is asserting an authority it was not
+    // given — which is exactly what a forged section would do to make its water
+    // look attributable.
     Ok(())
 }
 

@@ -1606,6 +1606,21 @@ audit it builds no evidence. These parts of its text are not done and move with 
   proposal key and a handle entry until P3 and P7 replace them.
 - `SelectedAudit` has no consumer before P5 and is not built.
 
+### D35 — V10 pages are V9 sections with address references (2026-12-29)
+
+A continuation page set is the V9 sections of the state without history, evidence or telemetry,
+each prefixed by a dictionary of the event addresses it refers to; inside the section a reference is
+an index into that dictionary. Alternatives were new per-field codecs, which would duplicate every
+domain codec, and 30-byte addresses written inline, which would fork them. The bytes do not depend
+on handle numbering, so the root is the same under both audit taps and after a resume.
+
+Importing V10 pages cannot verify what a referenced event changed: there are no records. It runs
+the checks that need none (constructors, configuration and topology agreement, counters, bootstrap
+plan, event kinds read from addresses), requires the pages to be exactly what the loaded state
+writes, and leaves record checks to replay (P5). Thermal aggregate conservation against receipts is
+likewise unavailable until the journal carries compact obligations (P4). This is a weaker trust
+boundary than V9 import and is stated as such.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1624,7 +1639,8 @@ audit it builds no evidence. These parts of its text are not done and move with 
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
   P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e (`0abf5ff`) complete; P2 is closed
   with the carry-overs of D34.
-- [ ] P3: in progress; page tree and page codec complete (see "P3a and P3b execution").
+- [ ] P3: in progress; page tree, page codec and V10 save/resume complete (see "P3a and P3b
+  execution" and "P3c execution").
 - [ ] P4–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2181,3 +2197,26 @@ P3e.
 
 Checks, in release: `causafera-persistence`, all features and targets, passed; clippy on that crate
 with `-D warnings`. Not run: other crates, which these files do not change.
+
+### P3c execution (2026-12-29)
+
+`Runtime::continuation_pages`, `continuation_root` and `from_continuation_pages`
+(`runtime/src/continuation_pages.rs`) implement D35; `CausalHandleTable::restore` rebuilds the
+handle table from the dictionaries. A walk over every reference of the snapshot types destructures
+them exhaustively.
+
+A session resumed from its pages alone equals the uninterrupted one in every continuation field and
+page after every tick, on the production loop, the wet world, a world saved before its rain falls
+and genesis. Full-audit and unaudited sessions write identical pages at every tick, which closes the
+equal-continuation-root criterion carried from P2. Missing, repeated, moved, revised or truncated
+pages are refused, and about sixty single-bit damages per page are each refused or load as exactly
+the damaged set.
+
+Not yet done: each section is encoded whole in memory and split into 1 MiB pages, so there is no
+partition by chunk, no separation of substrate from dynamic values and no dirty-page reuse; pages
+are not written to a store; compression is absent.
+
+Checks, in release: the whole workspace with all features and targets, 1262 passed and one source
+guard failed on an unwired file of the next wave; with that file fixed the guard passes. 6 ignored,
+`a_thousand_tick` skipped, every V9 golden unchanged; workspace clippy with `-D warnings`;
+`cargo fmt --check`; `git diff --check`. Not run: as listed under P2e.

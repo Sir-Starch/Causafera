@@ -59,6 +59,53 @@ impl CausalHandleTable {
         Self::default()
     }
 
+    /// Rebuilds a table from its persisted entries, `(address, descends from
+    /// the anchor)`. Handles are issued in the order given and `anchor` is a
+    /// position in it.
+    ///
+    /// Whether an entry was already cited is not persisted: the anchor only ever
+    /// moves to an event of the tick in progress.
+    pub fn restore(
+        entries: impl IntoIterator<Item = (EventAddressV1, bool)>,
+        anchor: Option<usize>,
+    ) -> Result<Self, CausalAddressError> {
+        let mut table = Self::new();
+        let mut seen = BTreeSet::new();
+        for (address, descends) in entries {
+            if !seen.insert(address) {
+                return Err(CausalAddressError::DuplicateEntry);
+            }
+            if descends && anchor.is_none() {
+                return Err(CausalAddressError::InvalidAnchor);
+            }
+            table.entries.insert(
+                TraceId::new(table.issued),
+                HandleEntry {
+                    address,
+                    anchor_epoch: u64::from(descends),
+                    cited: false,
+                },
+            );
+            table.issued = table
+                .issued
+                .checked_add(1)
+                .ok_or(CausalAddressError::HandlesExhausted)?;
+        }
+        if let Some(position) = anchor {
+            let handle = TraceId::new(position as u64);
+            // The anchor is its own descendant.
+            if table
+                .entry(handle)
+                .map_or(true, |entry| entry.anchor_epoch != 1)
+            {
+                return Err(CausalAddressError::InvalidAnchor);
+            }
+            table.anchor = Some(handle);
+            table.anchor_epoch = 1;
+        }
+        Ok(table)
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

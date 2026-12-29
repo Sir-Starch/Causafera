@@ -75,4 +75,8 @@ pub enum CausalAddressError {
     HandlesExhausted,
     #[error("the handle table is not in the transaction state this needs")]
     Transaction,
+    #[error("two persisted handle entries have the same address")]
+    DuplicateEntry,
+    #[error("the persisted anchor does not agree with its entries")]
+    InvalidAnchor,
 }

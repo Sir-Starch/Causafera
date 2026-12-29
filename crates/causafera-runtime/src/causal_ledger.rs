@@ -166,6 +166,30 @@ impl CausalLedger {
         self.continuation.is_some()
     }
 
+    /// The handle table of a V10 session.
+    pub(crate) fn table(&self) -> Option<&CausalHandleTable> {
+        self.continuation.as_ref().map(|state| &state.table)
+    }
+
+    /// Makes an imported session an unaudited V10 one over `table`.
+    pub(crate) fn resume_continuation(
+        &mut self,
+        table: CausalHandleTable,
+        hydrology_carriers: Vec<Vec<u8>>,
+    ) -> Result<(), RuntimeError> {
+        if self.continuation.is_some() {
+            return Err(RuntimeError::InvalidSnapshot(
+                "the session already runs the V10 ledger",
+            ));
+        }
+        self.continuation = Some(Box::new(Continuation::new(
+            AuditTap::None,
+            table,
+            hydrology_carriers,
+        )?));
+        Ok(())
+    }
+
     /// The address a V10 handle stands for.
     #[cfg(test)]
     pub(crate) fn address(&self, handle: TraceId) -> Option<EventAddressV1> {
@@ -194,13 +218,7 @@ impl CausalLedger {
                 "the session already runs the V10 ledger",
             ));
         }
-        let mut state = Continuation {
-            tap,
-            table: CausalHandleTable::new(),
-            subjects: SubjectRegistry::bootstrap(HYDROLOGY_SUBJECT_NAMESPACE, hydrology_carriers)?,
-            ordinal_tick: 0,
-            ordinals: BTreeMap::new(),
-        };
+        let mut state = Continuation::new(tap, CausalHandleTable::new(), hydrology_carriers)?;
         for raw in 0..self.store.next_trace_id() {
             let event =
                 self.store
@@ -456,6 +474,22 @@ impl CausalLedger {
     }
 }
 
+impl Continuation {
+    fn new(
+        tap: AuditTap,
+        table: CausalHandleTable,
+        hydrology_carriers: Vec<Vec<u8>>,
+    ) -> Result<Self, RuntimeError> {
+        Ok(Self {
+            tap,
+            table,
+            subjects: SubjectRegistry::bootstrap(HYDROLOGY_SUBJECT_NAMESPACE, hydrology_carriers)?,
+            ordinal_tick: 0,
+            ordinals: BTreeMap::new(),
+        })
+    }
+}
+
 impl RuntimeState {
     /// Switches a freshly bootstrapped state to the V10 ledger.
     pub(crate) fn enter_continuation(&mut self, tap: AuditTap) -> Result<(), RuntimeError> {
@@ -464,7 +498,22 @@ impl RuntimeState {
                 "only a fresh world can enter the V10 ledger",
             ));
         }
-        // Every carrier a continuation value can be anchored to.
+        let carriers = self.hydrology_carriers()?;
+        self.traces
+            .enter_continuation(tap, carriers, self.latest_mana_trace)
+    }
+
+    /// Takes over an imported state as an unaudited V10 session over `table`.
+    pub(crate) fn resume_continuation(
+        &mut self,
+        table: CausalHandleTable,
+    ) -> Result<(), RuntimeError> {
+        let carriers = self.hydrology_carriers()?;
+        self.traces.resume_continuation(table, carriers)
+    }
+
+    /// Every carrier a continuation value can be anchored to.
+    fn hydrology_carriers(&self) -> Result<Vec<Vec<u8>>, RuntimeError> {
         let mut carriers = Vec::new();
         for (chunk, field) in self.hydrology.fields.fields() {
             carriers.push(HydrologyCarrierKey::ResolutionChunk(*chunk).encode());
@@ -484,8 +533,7 @@ impl RuntimeState {
                 .keys()
                 .map(|edge| HydrologyCarrierKey::Edge(*edge).encode()),
         );
-        self.traces
-            .enter_continuation(tap, carriers, self.latest_mana_trace)
+        Ok(carriers)
     }
 }
 

@@ -993,6 +993,12 @@ impl Runtime {
         Self::from_snapshot_with_history(data, target_generation, None)
     }
 
+    /// Puts the scheduler at the last tick an imported state completed.
+    pub(crate) fn restore_time(&mut self, completed: SimulationTime) {
+        self.scheduler.set_current_time(completed);
+        self.scheduler.restore_system_times(completed.tick());
+    }
+
     pub(crate) fn from_snapshot_with_history(
         data: RuntimeSnapshotData,
         target_generation: Option<u64>,
@@ -2047,6 +2053,42 @@ impl RuntimeState {
         target_generation: Option<u64>,
         history_resume: Option<RuntimeHistoryResume>,
     ) -> Result<Self, RuntimeError> {
+        let (state, thermal_receipt_totals) = Self::materialize_snapshot(
+            data,
+            target_generation,
+            history_resume,
+            crate::hydrology_validation::Witnesses::Retained,
+        )?;
+        state.validate_snapshot_references(&thermal_receipt_totals)?;
+        Ok(state)
+    }
+
+    /// Imports the continuation of a V10 session, which carries no history, as
+    /// an unaudited session over `table`.
+    pub(crate) fn import_continuation(
+        data: RuntimeSnapshotData,
+        table: causafera_core::CausalHandleTable,
+    ) -> Result<Self, RuntimeError> {
+        let (mut state, _) = Self::materialize_snapshot(
+            data,
+            None,
+            None,
+            crate::hydrology_validation::Witnesses::Absent,
+        )?;
+        state.resume_continuation(table)?;
+        state.validate_continuation_references()?;
+        Ok(state)
+    }
+
+    /// Constructs a state from snapshot data. The caller still has to validate
+    /// its references.
+    #[allow(clippy::type_complexity)]
+    fn materialize_snapshot(
+        data: RuntimeSnapshotData,
+        target_generation: Option<u64>,
+        history_resume: Option<RuntimeHistoryResume>,
+        witnesses: crate::hydrology_validation::Witnesses,
+    ) -> Result<(Self, BTreeMap<TraceId, ThermalBatchReceiptTotals>), RuntimeError> {
         let config = data.recipe.config.validate()?;
         let imported_receipts = import_experiment_recipe_mana_source_receipts(
             data.experiment_recipe_mana_source_receipts,
@@ -2068,7 +2110,7 @@ impl RuntimeState {
             thermal_receipts,
             thermal_conservation_receipts,
             thermal_receipt_totals,
-        ) = import_thermal_snapshot(data.thermal, config.chunk_extent, &active_chunks)?;
+        ) = import_thermal_snapshot(data.thermal, config.chunk_extent, &active_chunks, witnesses)?;
 
         let pattern_history = PhysicalPatternHistory::import_snapshot(data.pattern_history);
         let subjective_count = data.actors_subjective.actors.len();
@@ -2210,8 +2252,7 @@ impl RuntimeState {
             physical_scan_count: 0,
             failure: None,
         };
-        state.validate_snapshot_references(&thermal_receipt_totals)?;
-        Ok(state)
+        Ok((state, thermal_receipt_totals))
     }
 
     /// The detail-resolution policy this build defines. Named rather than
@@ -2230,12 +2271,98 @@ impl RuntimeState {
         )?)
     }
 
-    fn validate_snapshot_references(
-        &self,
-        thermal_receipt_totals: &BTreeMap<TraceId, ThermalBatchReceiptTotals>,
-    ) -> Result<(), RuntimeError> {
-        self.validate_experiment_recipe_mana_source_receipts()?;
+    /// The checks a V10 import can make. There are no records, so what a
+    /// referenced event changed cannot be verified; what kind of event it is
+    /// comes from its address.
+    fn validate_continuation_references(&self) -> Result<(), RuntimeError> {
+        self.validate_owned_values()?;
+        for receipt in &self.executed_experiment_recipe_mana_sources {
+            self.validate_experiment_receipt_against_recipe(receipt)?;
+            self.require_kind(
+                receipt.source_trace,
+                &[EXPERIMENT_RECIPE_MANA_SOURCE_EVENT_KIND],
+                "source receipt source trace is not a source event",
+            )?;
+        }
+        for field in self.thermal_fields.fields().values() {
+            for trace in field.last_change() {
+                self.require_kind(
+                    *trace,
+                    &[
+                        THERMAL_FIELD_BOOTSTRAP_EVENT_KIND,
+                        THERMAL_CELL_CHANGE_EVENT_KIND,
+                        THERMAL_RESERVOIR_TRANSFER_EVENT_KIND,
+                    ],
+                    "thermal field has mismatched trace anchor",
+                )?;
+            }
+        }
+        self.require_kind(
+            self.thermal_fields.conservation_last_change(),
+            &[if self.thermal_fields.batch_sequence() == 0 {
+                THERMAL_FIELD_BOOTSTRAP_EVENT_KIND
+            } else {
+                THERMAL_CONSERVATION_EVENT_KIND
+            }],
+            "thermal conservation anchor has mismatched event kind",
+        )?;
+        for reservoir in self.thermal_reservoirs.values() {
+            self.require_kind(
+                reservoir.bootstrap_trace,
+                &[THERMAL_RESERVOIR_BOOTSTRAP_EVENT_KIND],
+                "thermal reservoir bootstrap anchor is invalid",
+            )?;
+            self.require_kind(
+                reservoir.last_change,
+                &[
+                    THERMAL_RESERVOIR_BOOTSTRAP_EVENT_KIND,
+                    THERMAL_RESERVOIR_TRANSFER_EVENT_KIND,
+                ],
+                "thermal reservoir has mismatched trace anchor",
+            )?;
+        }
+        self.validate_bootstrap_plan()?;
+        crate::hydrology_validation::validate_hydrology_state(
+            &self.hydrology,
+            self.config.hydrology.enabled,
+            self.advanced_through.raw(),
+            crate::hydrology_validation::Witnesses::Absent,
+        )?;
+        crate::hydrology_validation::validate_hydrology_against_configuration(
+            &self.hydrology,
+            &self.config.hydrology,
+        )?;
+        for record in &self.hydrology.forcing {
+            self.require_kind(
+                record.origin_trace(),
+                &[HYDROLOGY_BOOTSTRAP_EVENT_KIND],
+                "hydrology forcing origin is not the hydrology bootstrap",
+            )?;
+        }
+        Ok(())
+    }
 
+    /// Refuses a reference whose address names another kind of event.
+    fn require_kind(
+        &self,
+        trace: TraceId,
+        kinds: &[u64],
+        refusal: &'static str,
+    ) -> Result<(), RuntimeError> {
+        let operation = self
+            .traces
+            .table()
+            .and_then(|table| table.address(trace))
+            .map(|address| u64::from(address.operation_schema_id));
+        match operation {
+            Some(operation) if kinds.contains(&operation) => Ok(()),
+            _ => Err(RuntimeError::InvalidSnapshot(refusal)),
+        }
+    }
+
+    /// Fields a snapshot supplies that the rest of it lets import re-derive or
+    /// bound.
+    fn validate_owned_values(&self) -> Result<(), RuntimeError> {
         // Two fields the snapshot supplies that the same snapshot lets us
         // re-derive, and that silently override what they are derived from.
         //
@@ -2271,6 +2398,30 @@ impl RuntimeState {
                 "next actor identifier is not above every live actor",
             ));
         }
+        for id in self.material_surfaces.keys() {
+            if !self.active_chunks.contains_key(&id.chunk) {
+                return Err(RuntimeError::InvalidSnapshot(
+                    "material surface outside active chunks",
+                ));
+            }
+        }
+        for id in &self.pending_material_surface_changes {
+            if !self.material_surfaces.contains_key(id) {
+                return Err(RuntimeError::InvalidSnapshot(
+                    "missing changed material surface",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_snapshot_references(
+        &self,
+        thermal_receipt_totals: &BTreeMap<TraceId, ThermalBatchReceiptTotals>,
+    ) -> Result<(), RuntimeError> {
+        self.validate_experiment_recipe_mana_source_receipts()?;
+
+        self.validate_owned_values()?;
 
         validate_trace_exists(&self.traces, self.latest_physical_trace)?;
         if let Some(trace) = self.latest_mana_trace {
@@ -2293,18 +2444,6 @@ impl RuntimeState {
                 *surface,
                 self.thermal_parameters.material_thermal_capacity,
             )?;
-            if !self.active_chunks.contains_key(&id.chunk) {
-                return Err(RuntimeError::InvalidSnapshot(
-                    "material surface outside active chunks",
-                ));
-            }
-        }
-        for id in &self.pending_material_surface_changes {
-            if !self.material_surfaces.contains_key(id) {
-                return Err(RuntimeError::InvalidSnapshot(
-                    "missing changed material surface",
-                ));
-            }
         }
         for transition in &self.material_surface_transitions {
             validate_material_surface_transition(&self.traces, transition)?;
@@ -2478,7 +2617,7 @@ impl RuntimeState {
             &self.hydrology,
             self.config.hydrology.enabled,
             self.advanced_through.raw(),
-            crate::hydrology_validation::BatchWindow::Retained,
+            crate::hydrology_validation::Witnesses::Retained,
         )?;
         crate::hydrology_validation::validate_imported_hydrology(
             &self.hydrology,
@@ -2488,14 +2627,9 @@ impl RuntimeState {
         Ok(())
     }
 
-    /// Fail-closed validation of the canonical production bootstrap record.
-    ///
-    /// A snapshot carries the plan, the per-stage result state, and the receipts
-    /// as data, so none of it may be believed on sight. Everything here is
-    /// re-derived or re-read from state the same snapshot also carries: the plan
-    /// from the persisted configuration, the results and ancestry from the
-    /// persisted causal trace store.
-    fn validate_bootstrap_record(&self) -> Result<(), RuntimeError> {
+    /// The part of the bootstrap record that needs no history: the plan the
+    /// configuration implies, over active chunks, with agreeing stage results.
+    fn validate_bootstrap_plan(&self) -> Result<(), RuntimeError> {
         let record = self
             .bootstrap
             .record()
@@ -2586,6 +2720,24 @@ impl RuntimeState {
                     "bootstrap stage result does not match its receipt",
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// Fail-closed validation of the canonical production bootstrap record.
+    ///
+    /// A snapshot carries the plan, the per-stage result state, and the receipts
+    /// as data, so none of it may be believed on sight. Everything here is
+    /// re-derived or re-read from state the same snapshot also carries: the plan
+    /// from the persisted configuration, the results and ancestry from the
+    /// persisted causal trace store.
+    fn validate_bootstrap_record(&self) -> Result<(), RuntimeError> {
+        self.validate_bootstrap_plan()?;
+        let record = self
+            .bootstrap
+            .record()
+            .ok_or(RuntimeError::InvalidSnapshot("missing bootstrap record"))?;
+        for receipt in record.receipts() {
             let event =
                 self.traces
                     .event(receipt.trace())?
@@ -3085,43 +3237,53 @@ impl RuntimeState {
         Ok(())
     }
 
-    fn validate_experiment_recipe_mana_source_receipts(&self) -> Result<(), RuntimeError> {
+    /// The part of a source receipt that needs no history: it must be the
+    /// execution of an enabled record of the recipe.
+    fn validate_experiment_receipt_against_recipe(
+        &self,
+        receipt: &ExperimentRecipeManaSourceReceipt,
+    ) -> Result<&ExperimentRecipeManaSource, RuntimeError> {
         let recipe_hash = self.config.experiment_recipe_mana_sources.recipe_hash();
+        let record = self
+            .config
+            .experiment_recipe_mana_sources
+            .records
+            .iter()
+            .find(|record| record.source_record_id == receipt.source_record_id)
+            .ok_or(RuntimeError::InvalidSnapshot(
+                "source receipt references unknown source record",
+            ))?;
+        if !record.enabled || record.amount <= 0 {
+            return Err(RuntimeError::InvalidSnapshot(
+                "source receipt references disabled or zero source record",
+            ));
+        }
+        if receipt.scheduled_tick != record.scheduled_tick {
+            return Err(RuntimeError::InvalidSnapshot(
+                "source receipt scheduled tick does not match source record",
+            ));
+        }
+        if receipt.executed_tick != receipt.scheduled_tick {
+            return Err(RuntimeError::InvalidSnapshot(
+                "source receipt executed tick does not match scheduled tick",
+            ));
+        }
+        if receipt.recipe_hash != recipe_hash {
+            return Err(RuntimeError::InvalidSnapshot(
+                "source receipt recipe hash does not match recipe",
+            ));
+        }
+        if receipt.policy_schema_id != record.policy_schema_id {
+            return Err(RuntimeError::InvalidSnapshot(
+                "source receipt policy schema does not match source record",
+            ));
+        }
+        Ok(record)
+    }
+
+    fn validate_experiment_recipe_mana_source_receipts(&self) -> Result<(), RuntimeError> {
         for receipt in &self.executed_experiment_recipe_mana_sources {
-            let record = self
-                .config
-                .experiment_recipe_mana_sources
-                .records
-                .iter()
-                .find(|record| record.source_record_id == receipt.source_record_id)
-                .ok_or(RuntimeError::InvalidSnapshot(
-                    "source receipt references unknown source record",
-                ))?;
-            if !record.enabled || record.amount <= 0 {
-                return Err(RuntimeError::InvalidSnapshot(
-                    "source receipt references disabled or zero source record",
-                ));
-            }
-            if receipt.scheduled_tick != record.scheduled_tick {
-                return Err(RuntimeError::InvalidSnapshot(
-                    "source receipt scheduled tick does not match source record",
-                ));
-            }
-            if receipt.executed_tick != receipt.scheduled_tick {
-                return Err(RuntimeError::InvalidSnapshot(
-                    "source receipt executed tick does not match scheduled tick",
-                ));
-            }
-            if receipt.recipe_hash != recipe_hash {
-                return Err(RuntimeError::InvalidSnapshot(
-                    "source receipt recipe hash does not match recipe",
-                ));
-            }
-            if receipt.policy_schema_id != record.policy_schema_id {
-                return Err(RuntimeError::InvalidSnapshot(
-                    "source receipt policy schema does not match source record",
-                ));
-            }
+            let record = self.validate_experiment_receipt_against_recipe(receipt)?;
             let event =
                 self.traces
                     .event(receipt.source_trace)?
@@ -4330,6 +4492,7 @@ fn import_thermal_snapshot(
     snapshot: ThermalSnapshot,
     chunk_extent: u8,
     active_chunks: &BTreeMap<ChartChunkCoord, ActiveChunkState>,
+    witnesses: crate::hydrology_validation::Witnesses,
 ) -> Result<ImportedThermal, RuntimeError> {
     snapshot.parameters.validate()?;
     let expected_chunks = active_chunks.keys().copied().collect::<BTreeSet<_>>();
@@ -4455,7 +4618,9 @@ fn import_thermal_snapshot(
     let retained_batches = thermal_fields
         .batch_sequence()
         .min(crate::thermal::MAX_THERMAL_PROJECTION_BATCHES as u64);
-    if snapshot.conservation_receipts.len() as u64 != retained_batches {
+    if witnesses == crate::hydrology_validation::Witnesses::Retained
+        && snapshot.conservation_receipts.len() as u64 != retained_batches
+    {
         return Err(RuntimeError::InvalidSnapshot(
             "thermal batch sequence does not match conservation receipts",
         ));
@@ -4697,7 +4862,9 @@ fn import_thermal_snapshot(
             ));
         }
     }
-    if thermal_fields.batch_sequence() > 0 {
+    if witnesses == crate::hydrology_validation::Witnesses::Retained
+        && thermal_fields.batch_sequence() > 0
+    {
         let latest_receipts = receipts
             .get(&thermal_fields.conservation_last_change())
             .ok_or(RuntimeError::InvalidSnapshot(
@@ -4724,12 +4891,20 @@ fn import_thermal_snapshot(
             }
         }
     }
-    let boundary_records = import_thermal_boundary_records(
-        snapshot.boundary_records,
-        &thermal_fields,
-        &thermal_active_region,
-        &receipts,
-    )?;
+    let boundary_records = if witnesses == crate::hydrology_validation::Witnesses::Retained {
+        import_thermal_boundary_records(
+            snapshot.boundary_records,
+            &thermal_fields,
+            &thermal_active_region,
+            &receipts,
+        )?
+    } else if snapshot.boundary_records.is_empty() {
+        Default::default()
+    } else {
+        return Err(RuntimeError::InvalidSnapshot(
+            "a continuation holds no thermal boundary records",
+        ));
+    };
     Ok((
         thermal_fields,
         thermal_active_region,

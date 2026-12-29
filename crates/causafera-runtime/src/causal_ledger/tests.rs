@@ -545,3 +545,167 @@ fn a_failing_audit_cancels_the_tick_whole() {
     assert_eq!(expected.0, retried.0);
     assert_same_sections(4, "retried", &expected.1, &retried.1);
 }
+
+/// Everything a later tick can read, with each reference named by its address.
+fn continued(runtime: &Runtime) -> Vec<String> {
+    let state = runtime.state.lock().expect("state");
+    projection(&state, &|trace| {
+        format!("{:?}", state.traces.address(trace).expect("a held handle"))
+    })
+}
+
+/// Saves a run after `before` ticks, resumes it from the pages alone, and
+/// requires both to stay equal for `after` more.
+fn assert_resumes_exactly(name: &str, config: RuntimeConfig, before: u64, after: u64) {
+    let mut original = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+    advance(&mut original, before).expect("run");
+    let pages = original.continuation_pages().expect("pages");
+    let mut resumed = Runtime::from_continuation_pages(&pages).expect("resumes");
+    assert_eq!(resumed.current_time(), original.current_time(), "{name}");
+    assert_eq!(
+        resumed.continuation_pages().expect("pages"),
+        pages,
+        "{name}: saving what was loaded changed it"
+    );
+    assert_same_sections(before, name, &continued(&original), &continued(&resumed));
+
+    for tick in before + 1..=before + after {
+        original.advance_tick().expect("original");
+        resumed.advance_tick().expect("resumed");
+        assert_same_sections(tick, name, &continued(&original), &continued(&resumed));
+        assert_eq!(
+            resumed.continuation_root().expect("root"),
+            original.continuation_root().expect("root"),
+            "{name} tick {tick}"
+        );
+    }
+}
+
+#[test]
+fn a_resumed_production_loop_continues_exactly() {
+    assert_resumes_exactly("production loop", sourced(production_loop_config(7)), 3, 5);
+}
+
+#[test]
+fn a_resumed_wet_world_continues_exactly() {
+    assert_resumes_exactly(
+        "wet",
+        sourced(support_hydrology::wet_runtime_config()),
+        3,
+        3,
+    );
+}
+
+#[test]
+fn a_resumed_world_still_gets_its_pending_rain() {
+    // The forcing is due at tick 3, after the save.
+    assert_resumes_exactly("rain", support_hydrology::enabled_runtime_config(), 2, 4);
+}
+
+#[test]
+fn a_resumed_genesis_continues_exactly() {
+    assert_resumes_exactly("genesis", sourced(production_loop_config(7)), 0, 3);
+}
+
+/// The audit tap is not part of the continuation, so it cannot show in it.
+#[test]
+fn both_taps_write_the_same_continuation_pages() {
+    for config in [
+        sourced(production_loop_config(7)),
+        sourced(support_hydrology::wet_runtime_config()),
+        support_hydrology::enabled_runtime_config(),
+    ] {
+        let mut full = Runtime::new_continuation(config.clone(), AuditTap::Full).expect("full");
+        let mut none = Runtime::new_continuation(config, AuditTap::None).expect("none");
+        for tick in 0..=5_u64 {
+            let full_pages = full.continuation_pages().expect("pages");
+            let none_pages = none.continuation_pages().expect("pages");
+            let keys = |pages: &[causafera_persistence::Page]| {
+                pages.iter().map(|page| page.key).collect::<Vec<_>>()
+            };
+            assert_eq!(keys(&full_pages), keys(&none_pages), "tick {tick}");
+            let different = full_pages
+                .iter()
+                .zip(&none_pages)
+                .filter(|(full, none)| full != none)
+                .map(|(full, _)| full.key.domain_schema)
+                .collect::<Vec<_>>();
+            assert!(different.is_empty(), "tick {tick}: sections {different:?}");
+            full.advance_tick().expect("full");
+            none.advance_tick().expect("none");
+        }
+    }
+}
+
+#[test]
+fn a_page_set_that_is_incomplete_or_rearranged_is_refused() {
+    let mut runtime =
+        Runtime::new_continuation(sourced(production_loop_config(7)), AuditTap::None).expect("V10");
+    advance(&mut runtime, 2).expect("run");
+    let pages = runtime.continuation_pages().expect("pages");
+
+    for missing in 0..pages.len() {
+        let mut partial = pages.clone();
+        let removed = partial.remove(missing);
+        // The experiment manifest is the one optional section.
+        assert!(
+            Runtime::from_continuation_pages(&partial).is_err(),
+            "without section {}",
+            removed.key.domain_schema
+        );
+    }
+    let mut twice = pages.clone();
+    twice.push(pages[0].clone());
+    assert!(Runtime::from_continuation_pages(&twice).is_err(), "twice");
+    let mut moved = pages.clone();
+    moved[0].key.page_ordinal = 1;
+    assert!(Runtime::from_continuation_pages(&moved).is_err(), "moved");
+    let mut revised = pages.clone();
+    revised[0].schema_version += 1;
+    assert!(
+        Runtime::from_continuation_pages(&revised).is_err(),
+        "revised"
+    );
+    let mut shortened = pages.clone();
+    let last = shortened.len() - 1;
+    shortened[last].payload.pop();
+    assert!(
+        Runtime::from_continuation_pages(&shortened).is_err(),
+        "shortened"
+    );
+}
+
+/// Damaged input is refused, or is itself the canonical form of what it loads
+/// as. Nothing is silently repaired, and nothing panics.
+#[test]
+fn a_damaged_page_set_is_refused_or_means_exactly_what_it_says() {
+    let mut runtime =
+        Runtime::new_continuation(sourced(production_loop_config(7)), AuditTap::None).expect("V10");
+    advance(&mut runtime, 3).expect("run");
+    let pages = runtime.continuation_pages().expect("pages");
+
+    let mut refused = 0_u32;
+    let mut accepted = 0_u32;
+    for index in 0..pages.len() {
+        let length = pages[index].payload.len();
+        // About sixty positions spread over each page, both ends included.
+        let step = (length / 60).max(1);
+        for position in (0..length).step_by(step).chain([length - 1]) {
+            let mut damaged = pages.clone();
+            damaged[index].payload[position] ^= 1;
+            match Runtime::from_continuation_pages(&damaged) {
+                Ok(loaded) => {
+                    accepted += 1;
+                    let written = loaded.continuation_pages().expect("pages");
+                    assert!(
+                        damaged.iter().all(|page| written.contains(page)),
+                        "section {} byte {position} was repaired",
+                        damaged[index].key.domain_schema
+                    );
+                }
+                Err(_) => refused += 1,
+            }
+        }
+    }
+    assert!(refused > accepted, "{refused} refused, {accepted} accepted");
+}

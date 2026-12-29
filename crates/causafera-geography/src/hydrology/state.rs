@@ -444,6 +444,23 @@ pub struct HydrologyCellState {
 }
 
 impl HydrologyCellState {
+    fn visit_traces(&mut self, visit: &mut dyn FnMut(&mut TraceId)) {
+        // Exhaustive, so that a new field has to be classified here.
+        let Self {
+            storage: _,
+            surface_last_change,
+            soil_last_change,
+            groundwater_last_change,
+            forcing_input_fingerprint: _,
+            forcing_last_change,
+            last_change_before: _,
+        } = self;
+        visit(surface_last_change);
+        visit(soil_last_change);
+        visit(groundwater_last_change);
+        visit(forcing_last_change);
+    }
+
     /// The state a causally initialized cell starts in: every anchor pointing
     /// at the bootstrap event that created it, and no prior storage to remember.
     pub fn initial(
@@ -616,6 +633,24 @@ pub struct HydrologyFieldSet {
 }
 
 impl HydrologyFieldSet {
+    /// Visits every causal reference the fields hold, in a fixed order.
+    pub fn visit_traces(&mut self, visit: &mut dyn FnMut(&mut TraceId)) {
+        let Self {
+            fields,
+            batch_sequence: _,
+            conservation_last_change,
+        } = self;
+        for field in fields.values_mut() {
+            let HydrologyField {
+                chunk: _,
+                cells,
+                substrate: _,
+            } = field;
+            cells.iter_mut().for_each(|cell| cell.visit_traces(visit));
+        }
+        visit(conservation_last_change);
+    }
+
     pub fn new(
         fields: Vec<HydrologyField>,
         metrics: &HydrologyGridMetrics,
@@ -893,6 +928,24 @@ pub struct HydrologyConveyanceGraph {
 }
 
 impl HydrologyConveyanceGraph {
+    /// Visits every causal reference the edges hold, in edge-key order.
+    pub fn visit_traces(&mut self, visit: &mut dyn FnMut(&mut TraceId)) {
+        let Self { edges, outgoing: _ } = self;
+        for edge in edges.values_mut() {
+            let HydrologyConveyanceEdge {
+                key: _,
+                outlet: _,
+                storage: _,
+                capacity: _,
+                release: _,
+                inlet_capacity_per_tick: _,
+                last_change,
+                last_change_before: _,
+            } = edge;
+            visit(last_change);
+        }
+    }
+
     pub fn new(edges: Vec<HydrologyConveyanceEdge>) -> Result<Self, HydrologyStateError> {
         if edges.len() > MAX_HYDROLOGY_EDGES {
             return Err(HydrologyStateError::EdgeCountExceeded {
@@ -1021,6 +1074,15 @@ pub struct HydrologyResolutionState {
 }
 
 impl HydrologyResolutionState {
+    /// Visits the causal reference of the level.
+    pub fn visit_traces(&mut self, visit: &mut dyn FnMut(&mut TraceId)) {
+        let Self {
+            level: _,
+            last_change,
+        } = self;
+        visit(last_change);
+    }
+
     pub const fn new(level: u8, last_change: TraceId) -> Result<Self, HydrologyStateError> {
         if level > MAX_HYDROLOGY_RESOLUTION_LEVEL {
             return Err(HydrologyStateError::ResolutionLevelExceeded {

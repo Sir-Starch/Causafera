@@ -250,7 +250,8 @@ prefix.
 | Typed replacements for the three history reads | Specified, not implemented (P2) |
 | Per-field resume-influence tests for Continuation fields | Executable; every field has one |
 | Page codec with its unsupported-major controls | Implemented in `causafera-persistence`; no writer uses it |
-| Page layouts and journal codec | Not written (P3, P4) |
+| Continuation page set | Sections with address dictionaries (plan D35); in memory only |
+| Partitioned page layout, journal codec | Not written (P3, P4) |
 | Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |
 
 ## Non-goals

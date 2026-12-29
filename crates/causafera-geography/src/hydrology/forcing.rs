@@ -81,6 +81,22 @@ pub struct HydrologyForcingParts {
 }
 
 impl HydrologyForcingRecord {
+    /// Visits the causal reference of the record.
+    pub fn visit_traces(&mut self, visit: &mut dyn FnMut(&mut TraceId)) {
+        let Self {
+            forcing_id: _,
+            scheduled_tick: _,
+            targets: _,
+            precipitation_volume: _,
+            potential_et_volume: _,
+            external_inflow_volume: _,
+            origin_trace,
+            producer_policy_schema: _,
+            applied_at: _,
+        } = self;
+        visit(origin_trace);
+    }
+
     pub fn new(parts: HydrologyForcingParts) -> Result<Self, HydrologyStateError> {
         if parts.targets.is_empty() {
             return Err(HydrologyStateError::EmptyForcingTargets);

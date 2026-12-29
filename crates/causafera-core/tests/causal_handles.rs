@@ -201,3 +201,58 @@ fn an_accepted_tick_keeps_what_it_did() {
     assert_eq!(table.anchor(), Some(first));
     assert_eq!(table.finish(), Err(CausalAddressError::Transaction));
 }
+
+#[test]
+fn a_table_rebuilt_from_its_live_entries_answers_and_grows_the_same() {
+    let mut table = CausalHandleTable::new();
+    let root = table.commit(address(0), &[]).unwrap();
+    let anchor = table.commit(address(1), &[root]).unwrap();
+    table.move_anchor(anchor).unwrap();
+    let child = table.commit(address(2), &[anchor]).unwrap();
+    let outside = table.commit(address(3), &[root]).unwrap();
+
+    // Only what is still referred to is persisted: `root` is dropped.
+    let live = [anchor, child, outside];
+    let entries = live.map(|handle| {
+        (
+            table.address(handle).unwrap(),
+            table.descends_from_anchor(handle),
+        )
+    });
+    let mut restored = CausalHandleTable::restore(entries, Some(0)).unwrap();
+    assert_eq!(restored.len(), 3);
+    assert_eq!(restored.anchor(), Some(TraceId::new(0)));
+    for (new, old) in live.into_iter().enumerate() {
+        let new = TraceId::new(new as u64);
+        assert_eq!(restored.address(new), table.address(old));
+        assert_eq!(
+            restored.descends_from_anchor(new),
+            table.descends_from_anchor(old)
+        );
+    }
+    let from_child = restored.commit(address(4), &[TraceId::new(1)]).unwrap();
+    let from_outside = restored.commit(address(5), &[TraceId::new(2)]).unwrap();
+    assert_eq!(from_child, TraceId::new(3));
+    assert!(restored.descends_from_anchor(from_child));
+    assert!(!restored.descends_from_anchor(from_outside));
+}
+
+#[test]
+fn a_table_is_not_rebuilt_from_entries_that_contradict_each_other() {
+    assert_eq!(
+        CausalHandleTable::restore([(address(0), false), (address(0), false)], None),
+        Err(CausalAddressError::DuplicateEntry)
+    );
+    assert_eq!(
+        CausalHandleTable::restore([(address(0), true)], None),
+        Err(CausalAddressError::InvalidAnchor)
+    );
+    assert_eq!(
+        CausalHandleTable::restore([(address(0), false)], Some(0)),
+        Err(CausalAddressError::InvalidAnchor)
+    );
+    assert_eq!(
+        CausalHandleTable::restore([(address(0), true)], Some(1)),
+        Err(CausalAddressError::InvalidAnchor)
+    );
+}

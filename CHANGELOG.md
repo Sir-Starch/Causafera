@@ -29,6 +29,11 @@ This project follows a structured changelog format. Each entry includes:
 - RUNTIME: `Runtime::advance_tick` commits a tick without building a read model, and `run_ticks`
   now builds only the last one. A V10 session refuses the V9-shaped read models, exports and history
   handles.
+- RUNTIME (experimental): a V10 session writes its continuation as pages and resumes from them
+  (`Runtime::continuation_pages`, `from_continuation_pages`, `continuation_root`). Nothing stores
+  them yet.
+- CORE/PERSISTENCE: `CausalHandleTable::restore`, an incremental page tree (`PageMap`) and a bounded
+  page codec.
 
 ### Detailed Development: Performance redesign, P1 contracts
 
