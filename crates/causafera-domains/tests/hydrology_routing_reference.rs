@@ -1,4 +1,4 @@
-//! Lateral routing against a second, deliberately plain implementation, on
+//! Lateral routing and conveyance release against a second, deliberately plain implementation, on
 //! generated worlds (plan P7).
 //!
 //! The reference here reads only public types and keeps everything in ordered
@@ -493,6 +493,104 @@ fn reference_pass(
     after
 }
 
+/// Conveyance release, from the stage before it to the values it must produce.
+fn reference_release(
+    world: &World,
+    before: &HydrologySubstageProjection,
+) -> HydrologySubstageProjection {
+    let World { state, scenario } = world;
+    let graph = &scenario.conveyance;
+    let mut cells: BTreeMap<HydrologyCellKey, HydrologyCellStorage> = before
+        .cells
+        .iter()
+        .map(|cell| (cell.key, cell.storage))
+        .collect();
+    let mut edges: BTreeMap<HydrologyEdgeKey, (u64, u64)> = before
+        .edges
+        .iter()
+        .map(|edge| (edge.key, (edge.storage.get(), edge.inlet_remaining.get())))
+        .collect();
+
+    // In source-edge order, which is the tie-break.
+    let mut releases: Vec<(HydrologyEdgeKey, Target, u128)> = Vec::new();
+    for (&key, &(stored, _)) in &edges {
+        let edge = &graph.edges()[&key];
+        let raw = edge
+            .release()
+            .apply_to_volume(WaterVolume::new(stored))
+            .unwrap()
+            .get()
+            .min(stored);
+        if raw == 0 {
+            continue;
+        }
+        let target = match graph.outgoing(edge.outlet()) {
+            Some(downstream) => Target::Edge(downstream.key()),
+            None => Target::Cell(edge.outlet()),
+        };
+        releases.push((key, target, u128::from(raw)));
+    }
+    let mut by_target: BTreeMap<Target, Vec<usize>> = BTreeMap::new();
+    for (index, release) in releases.iter().enumerate() {
+        by_target.entry(release.1).or_default().push(index);
+    }
+    let mut accepted: Vec<u128> = releases.iter().map(|release| release.2).collect();
+    for (target, members) in &by_target {
+        let room = match target {
+            Target::Edge(key) => {
+                let (stored, inlet) = edges[key];
+                graph.edges()[key]
+                    .capacity()
+                    .get()
+                    .saturating_sub(stored)
+                    .min(inlet)
+            }
+            Target::Cell(cell) => state
+                .ground(*cell)
+                .unwrap()
+                .surface_capacity()
+                .get()
+                .saturating_sub(cells[cell].surface.get()),
+            Target::Outside(_) => unreachable!("a release never leaves the world"),
+        };
+        let weights: Vec<u128> = members.iter().map(|&index| accepted[index]).collect();
+        if weights.iter().sum::<u128>() > u128::from(room) {
+            let shares = allocate_largest_remainder(u128::from(room), &weights).unwrap();
+            for (&index, share) in members.iter().zip(shares) {
+                accepted[index] = share;
+            }
+        }
+    }
+    for (index, &(source, target, _)) in releases.iter().enumerate() {
+        let amount = u64::try_from(accepted[index]).unwrap();
+        edges.get_mut(&source).unwrap().0 -= amount;
+        match target {
+            Target::Edge(key) => {
+                let edge = edges.get_mut(&key).unwrap();
+                edge.0 += amount;
+                edge.1 -= amount;
+            }
+            Target::Cell(cell) => {
+                let storage = cells.get_mut(&cell).unwrap();
+                storage.surface = WaterVolume::new(storage.surface.get() + amount);
+            }
+            Target::Outside(_) => unreachable!("a release never leaves the world"),
+        }
+    }
+
+    let mut after = before.clone();
+    after.substage += 1;
+    for cell in &mut after.cells {
+        cell.storage = cells[&cell.key];
+    }
+    for edge in &mut after.edges {
+        let (stored, inlet) = edges[&edge.key];
+        edge.storage = WaterVolume::new(stored);
+        edge.inlet_remaining = WaterVolume::new(inlet);
+    }
+    after
+}
+
 fn stages(world: &World) -> Vec<HydrologySubstageProjection> {
     let mut stages = Vec::new();
     HydrologyEvolutionModel::propose_observed(&world.state, world.scenario.request(1), |stage| {
@@ -503,7 +601,7 @@ fn stages(world: &World) -> Vec<HydrologySubstageProjection> {
 }
 
 #[test]
-fn routing_substages_match_the_reference_solver() {
+fn routing_and_release_match_the_reference_solver() {
     for seed in 0..8 {
         let world = world(seed);
         let plan = HydrologyResolutionPlan::build(
@@ -521,6 +619,11 @@ fn routing_substages_match_the_reference_solver() {
             assert_eq!(expected.cells, actual.cells, "seed {seed} cells");
             assert_eq!(expected, *actual, "seed {seed}");
         }
+        assert_eq!(
+            reference_release(&world, &stages[5]),
+            stages[6],
+            "seed {seed} conveyance"
+        );
     }
 }
 
@@ -583,6 +686,7 @@ fn the_generated_worlds_exercise_every_kind_of_transfer() {
         process::GROUNDWATER_LATERAL,
         process::BASEFLOW,
         process::CONVEYANCE_INFLOW,
+        process::CONVEYANCE_RELEASE,
         process::SURFACE_BOUNDARY_EXPORT,
         process::GROUNDWATER_BOUNDARY_EXPORT,
     ] {
