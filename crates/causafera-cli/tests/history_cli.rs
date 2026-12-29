@@ -333,3 +333,27 @@ fn help_names_the_history_commands() {
     let create = succeeded(&["create", "--help"]);
     assert!(create.contains("--history-format"), "{create}");
 }
+
+#[test]
+fn a_tick_is_listed_a_page_at_a_time() {
+    let temp = TempDir::new("pages");
+    let path = temp.join("history");
+    create(&path, "4", "group");
+    let whole = succeeded(&[
+        "history", "tick", "--path", &path, "--tick", "3", "--limit", "100000",
+    ]);
+    assert_eq!(field(&whole, "next"), "none");
+
+    let first = succeeded(&[
+        "history", "tick", "--path", &path, "--tick", "3", "--limit", "2",
+    ]);
+    let after = field(&first, "next");
+    let second = succeeded(&[
+        "history", "tick", "--path", &path, "--tick", "3", "--limit", "2", "--after", after,
+    ]);
+
+    let all = fields(&whole, "event");
+    assert_eq!(fields(&first, "event"), all[..2]);
+    assert_eq!(fields(&second, "event"), all[2..4]);
+    assert_eq!(field(&second, "events"), all.len().to_string());
+}

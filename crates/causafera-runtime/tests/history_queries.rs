@@ -1054,3 +1054,44 @@ fn a_v10_session_refuses_a_batch_it_could_only_explain_in_part() {
         Err(RuntimeError::HistoryQueryPartial { .. })
     ));
 }
+
+#[test]
+fn the_witnesses_of_a_tick_are_read_a_page_at_a_time() {
+    let directory = Directory::new("witness-pages");
+    let session = session(&directory);
+    let whole = session.witnesses(3, &mut || false).unwrap().unwrap();
+    let limit = NonZeroUsize::new(whole.witnesses.len() / 3).unwrap();
+
+    let mut read = Vec::new();
+    let mut after = None;
+    loop {
+        let page = session
+            .witness_page(3, after, limit, &mut || false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.commit_root, whole.commit_root);
+        assert_eq!(page.total, whole.witnesses.len());
+        assert!(page.witnesses.len() <= limit.get());
+        // The tick is kept, so no page replays it again.
+        assert_eq!(page.replayed_ticks, 0);
+        read.extend(page.witnesses);
+        match page.next {
+            Some(next) => after = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(read, whole.witnesses);
+
+    let elsewhere = session.witnesses(4, &mut || false).unwrap().unwrap();
+    assert!(
+        session
+            .witness_page(3, Some(elsewhere.witnesses[0].address), limit, &mut || {
+                false
+            })
+            .is_err()
+    );
+    assert_eq!(
+        session.witness_page(3, None, limit, &mut || true).unwrap(),
+        None
+    );
+}

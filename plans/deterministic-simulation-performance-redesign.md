@@ -1742,6 +1742,16 @@ where V9's little-endian evidence key makes the page indices 0, 256, 512 and so 
 formats would then explain one world differently, and which transfers a report names would have
 changed without a version saying so.
 
+### D47 — three P5 items wait for what they would be about (2026-12-30)
+
+Job deduplication, branch-prefix coverage and subjective-time queries are not implemented, and are
+not implemented ahead of need. A session has one owner and keeps replayed ticks, so a repeated
+question is answered from memory and two identical ones cannot run at once unless the owner starts
+two jobs; deduplication belongs to a query service with several clients, which does not exist. A V10
+history takes no external input (D38), so two copies of one cannot diverge and there is no branch to
+compare. No query takes a subjective time, in V9 or V10. P5 stays unchecked for the three; each is
+reopened with its producer.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1766,7 +1776,7 @@ changed without a version saying so.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
   crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
   per-tick write counters). Input admission moves to the first input producer (D38).
-- [ ] P5: in progress; P5h follows a whole chain of causes (see "P5h execution"), P5g keeps replayed ticks in a bounded cache (see "P5g execution"). P5f
+- [ ] P5: in progress; P5i pages the witnesses of one tick (see "P5i execution"). P5h follows a whole chain of causes (see "P5h execution"), P5g keeps replayed ticks in a bounded cache (see "P5g execution"). P5f
   (`e1017b5`) made audited ticks cheaper and took the query gate readings (see "P5f execution").
   P5e streams a range of committed ticks (see "P5e execution"). P5d
   (`f5d26f0`) returns the typed evidence of a committed tick (see "P5d execution").
@@ -3249,3 +3259,12 @@ replayed spans, unlike the loop window of P6j.
 
 Not tested: `for_batch` and `for_event` on addresses of another kind or of an upgraded history's
 legacy ticks. No command prints any explanation; V9 has none either.
+
+### P5i execution: witness pages within a tick (2026-12-30)
+
+`DurableSession::witness_page(tick, after, limit, cancel)` returns up to `limit` witnesses in
+address order with the tick's total and the address to continue from. A committed tick does not
+change, so the address is a stable cursor; one from another tick is refused. `history tick` takes
+`--after` and prints `next`. The page is cut from the kept tick, so only the first one replays.
+
+RED first: neither the method nor `next` existed. Evidence: `history_queries`, `history_cli`.

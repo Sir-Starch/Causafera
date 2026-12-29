@@ -95,7 +95,8 @@ cargo run -p causafera-cli -- archive verify --full --path run.v10
 `create` refuses a directory that is not empty. `create` and `resume` save the head, so the next
 `open` replays nothing; `--durability` and the 32-tick bound of `group` mean the same as for
 bundles. `history tick` prints event addresses
-(`tick.producer.operation.subject.ordinal.substage`) that the other queries take. An address at
+(`tick.producer.operation.subject.ordinal.substage`) that the other queries take, and `next` is the
+place to continue from with `--after`. An address at
 tick 0 belongs to the genesis state, which has no events to show. `parents` stops at the direct
 causes; `ancestry` follows theirs too, newest first, and reports `complete=false` when `--limit` or
 `--max-ticks` ran out before the chain did. `children` reports

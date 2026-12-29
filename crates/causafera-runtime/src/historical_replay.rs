@@ -15,11 +15,13 @@ mod ancestry;
 mod cache;
 mod explanation;
 mod query;
+mod witness_page;
 
 pub use ancestry::{AncestryCursor, AncestryPage, AncestryStop};
 pub(crate) use cache::ReplayCache;
 pub use explanation::AddressedExplanation;
 pub use query::{ChildCursor, ChildPage, ChildStop, EventLookup, Parents, QueryBudget};
+pub use witness_page::WitnessPage;
 
 /// The events of one committed tick.
 #[derive(Clone, Debug, PartialEq, Eq)]

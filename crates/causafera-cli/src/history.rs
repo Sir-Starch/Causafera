@@ -62,6 +62,9 @@ pub enum HistoryQuery {
         tick: u64,
         #[arg(long, default_value = "20")]
         limit: NonZeroUsize,
+        /// Continue after this event of the tick, as `next` of the last page.
+        #[arg(long, value_parser = parse_address)]
+        after: Option<EventAddressV1>,
     },
     /// Show what one committed tick moved and refused, and the balances.
     Evidence {
@@ -241,19 +244,25 @@ fn advance(
 
 pub fn query(query: &HistoryQuery) -> Result<(), CliError> {
     match query {
-        HistoryQuery::Tick { path, tick, limit } => {
+        HistoryQuery::Tick {
+            path,
+            tick,
+            limit,
+            after,
+        } => {
             let session = DurableSession::open(path)?;
-            let answer = session
-                .witnesses(*tick, &mut || false)?
+            let page = session
+                .witness_page(*tick, *after, *limit, &mut || false)?
                 .ok_or(CliError::QueryCancelled)?;
-            let shown = answer.witnesses.len().min(limit.get());
-            for witness in &answer.witnesses[..shown] {
+            for witness in &page.witnesses {
                 println!("{}", summary(witness));
             }
             println!(
-                "tick={tick} events={} shown={shown} commit={}",
-                answer.witnesses.len(),
-                hex(&answer.commit_root),
+                "tick={tick} events={} shown={} next={} commit={}",
+                page.total,
+                page.witnesses.len(),
+                page.next.map_or_else(|| "none".to_owned(), address_text),
+                hex(&page.commit_root),
             );
         }
         HistoryQuery::Evidence { path, tick, limit } => {

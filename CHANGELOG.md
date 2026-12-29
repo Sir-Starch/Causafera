@@ -15,6 +15,11 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P5i witness pages
+
+- The witnesses of one tick are read a page at a time: `witness_page`, and `history tick --after`
+  with `next` in the output.
+
 ### Detailed Development: Performance redesign, P6i V10 water explanation
 
 - A V10 history explains its water as V9 does: `DurableSession::hydrology_explanation` gives the
