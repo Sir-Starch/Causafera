@@ -267,7 +267,7 @@ prefix.
 | Command line | `create`, `open`, `resume`, `history`, `archive verify --full`, `upgrade-to-v10`, `upgrade-proof` |
 | Upgrade from V9 | The history begins at the bundle's last tick; an inherited reference is an address of producer `0xFFFF_FFFE` with the V9 trace number as subject, not the tagged `CausalRef` form; the proof names the source by digest; no prefix manifest |
 | Rectangle active region | Runtime recipe section major 8, written only for a rectangle; `Line` and `Area` recipes stay at 7 |
-| Historical witnesses | By replay: one tick, one event, its parents, and its children in pages with stated coverage; no typed evidence or cache (P5) |
+| Historical witnesses | By replay: one tick, one event, its parents, and its children in pages with stated coverage; tick ranges and typed evidence; verified ticks kept in a bounded in-memory cache; no job deduplication or paging within a tick (P5) |
 | Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |
 
 ## Non-goals

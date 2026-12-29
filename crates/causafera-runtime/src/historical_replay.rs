@@ -5,13 +5,16 @@
 //! replayed tick reproduces the continuation the journal committed.
 
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use causafera_persistence::{Journal, JournalEntry, PageStore};
 
 use crate::{DurableSession, Runtime, RuntimeError, TickEvidence, Witness};
 
+mod cache;
 mod query;
 
+pub(crate) use cache::ReplayCache;
 pub use query::{ChildCursor, ChildPage, ChildStop, EventLookup, Parents, QueryBudget};
 
 /// The events of one committed tick.
@@ -193,11 +196,11 @@ impl DurableSession {
     ) -> Result<Option<TickWitnesses>, RuntimeError> {
         Ok(self
             .observed(tick, cancel)?
-            .map(|(commit_root, replayed_ticks, observed)| TickWitnesses {
+            .map(|((commit_root, observed), replayed_ticks)| TickWitnesses {
                 tick,
                 commit_root,
                 replayed_ticks,
-                witnesses: observed.witnesses,
+                witnesses: observed.witnesses.clone(),
             }))
     }
 
@@ -211,11 +214,11 @@ impl DurableSession {
         Ok(self
             .observed(tick, cancel)?
             .map(
-                |(commit_root, replayed_ticks, observed)| HistoricalEvidence {
+                |((commit_root, observed), replayed_ticks)| HistoricalEvidence {
                     tick,
                     commit_root,
                     replayed_ticks,
-                    evidence: observed.evidence,
+                    evidence: observed.evidence.clone(),
                 },
             ))
     }
@@ -251,31 +254,73 @@ impl DurableSession {
         })
     }
 
-    /// One replayed tick with the commit it reproduces and what it cost.
+    /// One tick with the commit it reproduces and what answering cost.
     fn observed(
         &self,
         tick: u64,
         cancel: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<([u8; 32], u64, Observed)>, RuntimeError> {
+    ) -> Result<Option<(Shown, u64)>, RuntimeError> {
         self.read_history(|journal, pages| {
-            let mut answer = None;
-            let mut replayed_ticks = 0;
-            let mut counted = || {
-                let cancelled = cancel();
-                replayed_ticks += u64::from(!cancelled);
-                cancelled
-            };
-            walk(
-                journal,
-                pages,
-                (tick, tick),
-                &mut counted,
-                &mut |entry, observed| {
-                    answer = Some((entry.commit_root, observed));
-                    ControlFlow::Break(())
-                },
-            )?;
-            Ok(answer.map(|(commit_root, observed)| (commit_root, replayed_ticks, observed)))
+            let asked = ask(journal, pages, &self.replayed, tick, cancel)?;
+            Ok(asked.shown.map(|shown| (shown, asked.replayed_ticks)))
         })
     }
+}
+
+/// A tick's commit and what replaying it showed.
+type Shown = ([u8; 32], Arc<Observed>);
+
+/// What one asked tick showed.
+struct Asked {
+    /// The commit and its tick; `None` if it was not reached.
+    shown: Option<Shown>,
+    cancelled: bool,
+    /// Ticks recomputed to answer, none for a tick that was kept.
+    replayed_ticks: u64,
+}
+
+/// The single tick `tick`, kept from an earlier question or replayed and then
+/// kept. `cancel` is asked before each replayed tick, and once before a kept
+/// one is handed out.
+fn ask(
+    journal: &Journal,
+    pages: &PageStore,
+    cache: &ReplayCache,
+    tick: u64,
+    cancel: &mut dyn FnMut() -> bool,
+) -> Result<Asked, RuntimeError> {
+    if let Some(entry) = journal.entry(tick)?
+        && let Some(observed) = cache.get(&entry.commit_root)
+    {
+        let cancelled = cancel();
+        return Ok(Asked {
+            shown: (!cancelled).then_some((entry.commit_root, observed)),
+            cancelled,
+            replayed_ticks: 0,
+        });
+    }
+    let mut shown = None;
+    let mut replayed_ticks = 0;
+    let mut counted = || {
+        let cancelled = cancel();
+        replayed_ticks += u64::from(!cancelled);
+        cancelled
+    };
+    let cancelled = walk(
+        journal,
+        pages,
+        (tick, tick),
+        &mut counted,
+        &mut |entry, observed| {
+            let observed = Arc::new(observed);
+            cache.keep(entry.commit_root, Arc::clone(&observed));
+            shown = Some((entry.commit_root, observed));
+            ControlFlow::Break(())
+        },
+    )?;
+    Ok(Asked {
+        shown,
+        cancelled,
+        replayed_ticks,
+    })
 }

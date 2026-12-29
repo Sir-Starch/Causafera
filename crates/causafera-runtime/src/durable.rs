@@ -16,6 +16,7 @@ use causafera_persistence::{
     PageStoreError, PageWrite, ScrubError, ScrubReport, failpoint, page_tree_root,
 };
 
+use crate::historical_replay::ReplayCache;
 use crate::{AuditTap, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary};
 
 /// Ticks between checkpoints unless the creator chooses otherwise.
@@ -93,6 +94,8 @@ pub struct DurableSession {
     commits: Option<Commits>,
     checkpoint_interval: u64,
     pages: PageStore,
+    /// Replayed ticks kept for repeated queries.
+    pub(crate) replayed: ReplayCache,
     opened: Option<OpenReport>,
     last_write: WriteReport,
     /// Set when memory is ahead of the journal.
@@ -162,6 +165,7 @@ impl DurableSession {
             opened: None,
             last_write: WriteReport::pages(genesis, 1),
             lost: false,
+            replayed: ReplayCache::default(),
         })
     }
 
@@ -213,6 +217,7 @@ impl DurableSession {
             opened: Some(opened),
             last_write: WriteReport::default(),
             lost: false,
+            replayed: ReplayCache::default(),
         })
     }
 

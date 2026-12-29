@@ -15,6 +15,13 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P5g bounded replay cache
+
+- A durable session keeps the ticks it has replayed and verified, up to 256 MiB, and answers
+  `witnesses`, `evidence`, `event` and `parents` from them; `set_history_cache_limit` changes the
+  bound and `history_cache_bytes` reads it. A repeated witness page of the W9 world takes about 2 ms
+  against 1.1 s to replay it.
+
 ### Detailed Development: Performance redesign, P5f audited ticks
 
 - Numbering the events of an audited V10 tick no longer builds ordered maps of cloned keys. A

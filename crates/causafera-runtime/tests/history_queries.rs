@@ -496,3 +496,59 @@ fn a_replay_job_runs_beside_a_session_that_keeps_going() {
         );
     }
 }
+
+/// A tick that was replayed and verified once is answered from memory, with the
+/// same facts.
+#[test]
+fn a_tick_asked_again_is_answered_without_replaying_it() {
+    let directory = Directory::new("again");
+    let session = session(&directory);
+
+    let first = session.witnesses(8, &mut || false).unwrap().unwrap();
+    assert!(first.replayed_ticks > 0);
+    let again = session.witnesses(8, &mut || false).unwrap().unwrap();
+    assert_eq!(again.replayed_ticks, 0);
+    assert_eq!(again.commit_root, first.commit_root);
+    assert_eq!(again.witnesses, first.witnesses);
+
+    let evidence = session.evidence(8, &mut || false).unwrap().unwrap();
+    assert_eq!(evidence.replayed_ticks, 0);
+    assert_eq!(evidence.commit_root, first.commit_root);
+
+    assert!(session.witnesses(8, &mut || true).unwrap().is_none());
+    assert_eq!(
+        session
+            .event(first.witnesses[0].address, &mut || true)
+            .unwrap(),
+        EventLookup::Cancelled
+    );
+}
+
+/// What is kept is bounded, the tick asked about longest ago goes first, and a
+/// tick let go is replayed to the same answer.
+#[test]
+fn a_full_cache_lets_go_of_the_tick_asked_about_longest_ago() {
+    let directory = Directory::new("bounded");
+    let session = session(&directory);
+    let ask = |tick| session.witnesses(tick, &mut || false).unwrap().unwrap();
+
+    let early = ask(5);
+    let late = ask(8);
+    let both = session.history_cache_bytes();
+    assert!(both > 0);
+
+    ask(5);
+    session.set_history_cache_limit(both - 1);
+    assert!(session.history_cache_bytes() < both);
+    assert_eq!(ask(5).replayed_ticks, 0);
+    let again = ask(8);
+    assert!(again.replayed_ticks > 0);
+    assert_eq!(again.witnesses, late.witnesses);
+    assert!(session.history_cache_bytes() < both);
+
+    session.set_history_cache_limit(0);
+    assert_eq!(session.history_cache_bytes(), 0);
+    assert!(ask(5).replayed_ticks > 0);
+    assert_eq!(ask(5).witnesses, early.witnesses);
+    assert!(ask(5).replayed_ticks > 0);
+}

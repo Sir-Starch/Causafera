@@ -1732,8 +1732,9 @@ demands it left out, which needs the faces or a cached count with its own invali
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
   crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
   per-tick write counters). Input admission moves to the first input producer (D38).
-- [ ] P5: in progress; P5f made audited ticks cheaper and took the query gate readings (see
-  "P5f execution"). P5e streams a range of committed ticks (see "P5e execution"). P5d
+- [ ] P5: in progress; P5g keeps replayed ticks in a bounded cache (see "P5g execution"). P5f
+  (`e1017b5`) made audited ticks cheaper and took the query gate readings (see "P5f execution").
+  P5e streams a range of committed ticks (see "P5e execution"). P5d
   (`f5d26f0`) returns the typed evidence of a committed tick (see "P5d execution").
   P5b (`1c2ebd0`) added event, parent and child queries (see "P5b execution"). P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
@@ -3015,3 +3016,24 @@ A tick far from its checkpoint costs what the cold page does (tick 100: 0.84 s);
 and `parents` over a 64-tick budget 2.5 s. Still open in P5: the bounded page cache, job
 deduplication, long ancestry, branch prefixes and subjective-time queries, and observer access to
 evidence.
+
+### P5g execution: the bounded replay cache (2026-12-29)
+
+A tick replayed and verified against its commit is kept in the session, under the commit's root,
+which chains to every earlier commit and so names one tick of one history
+(`runtime/src/historical_replay/cache.rs`). `witnesses`, `evidence`, `event` and `parents` answer
+from it, with `replayed_ticks` at zero; `cancel` is still asked once. The limit is the plan's
+256 MiB of what the kept vectors hold (allocator overhead is not counted), is set by
+`set_history_cache_limit`, and lets the tick asked about longest ago go first. Nothing is written to
+disk. A query budget counts a kept tick like a replayed one, so what an answer covers does not depend
+on what is held. `replay`, replay jobs and child searches neither read nor fill the cache.
+
+RED first: `a_tick_asked_again_is_answered_without_replaying_it` replayed two ticks on the second
+question. Evidence: `history_queries` 12 of 12, including eviction order, the bound, a limit of zero
+and equal answers after a tick was let go.
+
+On the W9 session of the P5f readings (one machine, release, 100 repeats each): a cold witness page
+of 28,175 events took 1.09 s and held 16.9 MB; repeated, the witness page was p95 1.97 ms, evidence
+0.50 ms, `event` 0.01 ms, `parents` 0.10 ms. **The cached historical page gate (p95 <= 50 ms)
+passes** for a whole tick's witnesses. Paging witnesses within a tick to 256 records is not
+implemented; neither is job deduplication.

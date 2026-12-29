@@ -7,7 +7,7 @@ use std::ops::ControlFlow;
 use causafera_core::EventAddressV1;
 use causafera_persistence::{Journal, PageStore};
 
-use super::walk;
+use super::{ReplayCache, ask, walk};
 use crate::event_order::LEGACY_PRODUCER_ID;
 use crate::{DurableSession, RuntimeError, Witness};
 
@@ -97,7 +97,7 @@ impl DurableSession {
         address: EventAddressV1,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<EventLookup, RuntimeError> {
-        self.read_history(|journal, pages| event(journal, pages, address, cancel))
+        self.read_history(|journal, pages| event(journal, pages, &self.replayed, address, cancel))
     }
 
     /// The event at `address` and its causes, looked up newest first. `None` if
@@ -108,7 +108,9 @@ impl DurableSession {
         budget: QueryBudget,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<Parents>, RuntimeError> {
-        self.read_history(|journal, pages| parents(journal, pages, address, budget, cancel))
+        self.read_history(|journal, pages| {
+            parents(journal, pages, &self.replayed, address, budget, cancel)
+        })
     }
 
     /// The first page of the events that cite `parent`, up to the current head.
@@ -160,6 +162,7 @@ impl DurableSession {
 fn event(
     journal: &Journal,
     pages: &PageStore,
+    cache: &ReplayCache,
     address: EventAddressV1,
     cancel: &mut dyn FnMut() -> bool,
 ) -> Result<EventLookup, RuntimeError> {
@@ -173,38 +176,31 @@ fn event(
     if tick == 0 {
         return Ok(EventLookup::Genesis);
     }
-    let mut found = EventLookup::Absent;
-    let cancelled = walk(
-        journal,
-        pages,
-        (tick, tick),
-        cancel,
-        &mut |entry, observed| {
-            let mut witnesses = observed.witnesses;
-            if let Ok(position) = witnesses.binary_search_by_key(&address, |held| held.address) {
-                found = EventLookup::Found {
-                    witness: witnesses.swap_remove(position),
-                    commit_root: entry.commit_root,
-                };
-            }
-            ControlFlow::Break(())
-        },
-    )?;
-    Ok(if cancelled {
-        EventLookup::Cancelled
-    } else {
-        found
+    let asked = ask(journal, pages, cache, tick, cancel)?;
+    if asked.cancelled {
+        return Ok(EventLookup::Cancelled);
+    }
+    Ok(match asked.shown {
+        Some((commit_root, observed)) => observed
+            .witnesses
+            .binary_search_by_key(&address, |held| held.address)
+            .map_or(EventLookup::Absent, |position| EventLookup::Found {
+                witness: observed.witnesses[position].clone(),
+                commit_root,
+            }),
+        None => EventLookup::Absent,
     })
 }
 
 fn parents(
     journal: &Journal,
     pages: &PageStore,
+    cache: &ReplayCache,
     address: EventAddressV1,
     budget: QueryBudget,
     cancel: &mut dyn FnMut() -> bool,
 ) -> Result<Option<Parents>, RuntimeError> {
-    let event = match event(journal, pages, address, cancel)? {
+    let event = match event(journal, pages, cache, address, cancel)? {
         EventLookup::Found { witness, .. } => witness,
         EventLookup::Cancelled => return Ok(None),
         EventLookup::Genesis | EventLookup::Absent | EventLookup::Legacy { .. } => {
@@ -239,22 +235,21 @@ fn parents(
         }
         ticks_left -= u64::from(!own);
         let room = budget.results.get() - resolved.len();
-        let mut found = false;
-        cancelled = walk(journal, pages, (tick, tick), cancel, &mut |_, observed| {
-            let witnesses = observed.witnesses;
-            found = true;
-            let (taken, left) = wanted.split_at(room.min(wanted.len()));
-            resolved.extend(
-                witnesses
-                    .into_iter()
-                    .filter(|held| taken.binary_search(&held.address).is_ok()),
-            );
-            unresolved.extend_from_slice(left);
-            ControlFlow::Break(())
-        })?;
-        if !found {
+        let asked = ask(journal, pages, cache, tick, cancel)?;
+        cancelled = asked.cancelled;
+        let Some((_, observed)) = asked.shown else {
             unresolved.extend_from_slice(wanted);
-        }
+            continue;
+        };
+        let (taken, left) = wanted.split_at(room.min(wanted.len()));
+        resolved.extend(
+            observed
+                .witnesses
+                .iter()
+                .filter(|held| taken.binary_search(&held.address).is_ok())
+                .cloned(),
+        );
+        unresolved.extend_from_slice(left);
     }
     Ok(Some(Parents {
         event,
