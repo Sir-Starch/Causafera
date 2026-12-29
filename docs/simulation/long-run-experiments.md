@@ -84,6 +84,7 @@ cargo run -p causafera-cli -- resume --path run.v10 --ticks 1000
 cargo run -p causafera-cli -- history tick --path run.v10 --tick 500
 cargo run -p causafera-cli -- history event --path run.v10 --event <address>
 cargo run -p causafera-cli -- history parents --path run.v10 --event <address>
+cargo run -p causafera-cli -- history ancestry --path run.v10 --event <address> --limit 1000
 cargo run -p causafera-cli -- history children --path run.v10 --event <address> --max-ticks 64
 cargo run -p causafera-cli -- history evidence --path run.v10 --tick 500
 cargo run -p causafera-cli -- archive verify --full --path run.v10
@@ -93,7 +94,9 @@ cargo run -p causafera-cli -- archive verify --full --path run.v10
 `open` replays nothing; `--durability` and the 32-tick bound of `group` mean the same as for
 bundles. `history tick` prints event addresses
 (`tick.producer.operation.subject.ordinal.substage`) that the other queries take. An address at
-tick 0 belongs to the genesis state, which has no events to show. `children` reports
+tick 0 belongs to the genesis state, which has no events to show. `parents` stops at the direct
+causes; `ancestry` follows theirs too, newest first, and reports `complete=false` when `--limit` or
+`--max-ticks` ran out before the chain did. `children` reports
 `searched_through` and `complete`: with `complete=false`, later ticks may hold further effects, and
 raising `--max-ticks` or `--limit` searches further. Every command opens the directory as its only
 writer, so it is refused while another process is using it.

@@ -1,7 +1,7 @@
 //! Queries over a durable session's history, checked against a run that kept
 //! every witness.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::ControlFlow;
@@ -9,9 +9,9 @@ use std::path::PathBuf;
 
 use causafera_core::EventAddressV1;
 use causafera_runtime::{
-    ActiveChunkShape, AuditTap, ChildStop, DurableSession, EventLookup, QueryBudget, ReplayJob,
-    ReplayStop, ReplayedTick, Runtime, RuntimeConfig, RuntimeError, Witness,
-    hydrology_benchmark_config,
+    ActiveChunkShape, AncestryPage, AncestryStop, AuditTap, ChildStop, DurableSession, EventLookup,
+    QueryBudget, ReplayJob, ReplayStop, ReplayedTick, Runtime, RuntimeConfig, RuntimeError,
+    Witness, hydrology_benchmark_config,
 };
 
 const INTERVAL: u64 = 3;
@@ -575,4 +575,105 @@ fn a_summary_carries_the_root_of_the_head_commit() {
     assert_eq!(summary.continuation_root, root);
     assert_eq!(opened.continuation_root().unwrap(), root);
     assert_eq!(summary.counted_from_tick, TICKS / INTERVAL * INTERVAL);
+}
+
+/// The events behind `of`, itself included, and the genesis causes they reach.
+fn ancestors(
+    history: &History,
+    of: EventAddressV1,
+) -> (BTreeSet<EventAddressV1>, BTreeSet<EventAddressV1>) {
+    let (mut events, mut genesis) = (BTreeSet::new(), BTreeSet::new());
+    let mut wanted = vec![of];
+    while let Some(address) = wanted.pop() {
+        if address.completed_tick == 0 {
+            genesis.insert(address);
+        } else if events.insert(address) {
+            wanted.extend_from_slice(&history.0[&address].causes);
+        }
+    }
+    (events, genesis)
+}
+
+/// Every page of an ancestry, checked against the watched run.
+fn walk_back(session: &DurableSession, history: &History, of: EventAddressV1, asked: QueryBudget) {
+    let (events, genesis) = ancestors(history, of);
+    let mut page: AncestryPage = session.ancestry(of, asked, &mut || false).unwrap();
+    let (mut seen, mut ground) = (BTreeSet::new(), BTreeSet::new());
+    let mut newest = of.completed_tick;
+    for _ in 0..100_000 {
+        assert!(page.events.len() <= asked.results.get());
+        for witness in &page.events {
+            assert_eq!(*witness, history.0[&witness.address]);
+            assert!(seen.insert(witness.address), "an event was returned twice");
+            assert!(witness.address.completed_tick <= newest, "newest first");
+            newest = witness.address.completed_tick;
+        }
+        for &cause in &page.genesis {
+            assert!(ground.insert(cause), "a genesis cause was returned twice");
+        }
+        assert!(page.legacy.is_empty() && page.unreachable.is_empty());
+        let Some(cursor) = page.next.take() else {
+            assert_eq!(page.stop, AncestryStop::Complete);
+            assert_eq!(seen, events);
+            assert_eq!(ground, genesis);
+            return;
+        };
+        assert_ne!(page.stop, AncestryStop::Complete);
+        page = session
+            .more_ancestry(&cursor, asked, &mut || false)
+            .unwrap();
+    }
+    panic!("the ancestry never ended");
+}
+
+#[test]
+fn ancestry_pages_through_everything_behind_an_event() {
+    let directory = Directory::new("ancestry");
+    let session = session(&directory);
+    let history = History::watched();
+    // An event of the last tick with much behind it.
+    let of = history
+        .0
+        .keys()
+        .filter(|address| address.completed_tick == TICKS)
+        .take(200)
+        .copied()
+        .max_by_key(|&address| ancestors(&history, address).0.len())
+        .unwrap();
+    let behind = ancestors(&history, of).0;
+    let ticks: BTreeSet<_> = behind.iter().map(|held| held.completed_tick).collect();
+    assert!(ticks.len() > INTERVAL as usize, "it crosses checkpoints");
+
+    for asked in [
+        budget(TICKS, 1 << 20),
+        budget(1, 1 << 20),
+        budget(TICKS, behind.len().div_ceil(40).max(1)),
+        budget(2, 3),
+    ] {
+        walk_back(&session, &history, of, asked);
+    }
+
+    let cancelled = session
+        .ancestry(of, budget(TICKS, 8), &mut || true)
+        .unwrap();
+    assert_eq!(cancelled.stop, AncestryStop::Cancelled);
+    assert!(cancelled.events.is_empty());
+    let resumed = cancelled.next.unwrap();
+    assert!(
+        !session
+            .more_ancestry(&resumed, budget(TICKS, 8), &mut || false)
+            .unwrap()
+            .events
+            .is_empty()
+    );
+
+    let elsewhere = Directory::new("ancestry-elsewhere");
+    let mut other = DurableSession::create(&elsewhere.0, RuntimeConfig::new(7), INTERVAL).unwrap();
+    for _ in 0..TICKS {
+        other.advance_tick().unwrap();
+    }
+    assert!(matches!(
+        other.more_ancestry(&resumed, budget(1, 1), &mut || false),
+        Err(RuntimeError::IncompatibleJournal(_))
+    ));
 }

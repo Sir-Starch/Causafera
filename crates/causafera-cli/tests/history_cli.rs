@@ -150,6 +150,14 @@ fn history_is_queried_by_event_address() {
     let parents = succeeded(&["history", "parents", "--path", &path, "--event", child]);
     assert_eq!(field(&parents, "unresolved"), "0");
 
+    // The whole chain behind the event, not only its own causes.
+    let ancestry = succeeded(&[
+        "history", "ancestry", "--path", &path, "--event", child, "--limit", "100000",
+    ]);
+    assert_eq!(field(&ancestry, "complete"), "true");
+    assert!(fields(&ancestry, "event").contains(&child), "{ancestry}");
+    assert!(fields(&ancestry, "event").contains(&cause), "{ancestry}");
+
     let children = succeeded(&["history", "children", "--path", &path, "--event", cause]);
     assert!(fields(&children, "event").contains(&child), "{children}");
     assert_eq!(field(&children, "complete"), "true");
@@ -317,7 +325,7 @@ fn what_cannot_be_answered_is_refused() {
 #[test]
 fn help_names_the_history_commands() {
     let history = succeeded(&["history", "--help"]);
-    for command in ["tick", "event", "parents", "children"] {
+    for command in ["tick", "event", "parents", "ancestry", "children"] {
         assert!(history.contains(command), "{history}");
     }
     let verify = succeeded(&["archive", "verify", "--help"]);

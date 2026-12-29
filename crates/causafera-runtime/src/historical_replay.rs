@@ -11,9 +11,11 @@ use causafera_persistence::{Journal, JournalEntry, PageStore};
 
 use crate::{DurableSession, Runtime, RuntimeError, TickEvidence, Witness};
 
+mod ancestry;
 mod cache;
 mod query;
 
+pub use ancestry::{AncestryCursor, AncestryPage, AncestryStop};
 pub(crate) use cache::ReplayCache;
 pub use query::{ChildCursor, ChildPage, ChildStop, EventLookup, Parents, QueryBudget};
 

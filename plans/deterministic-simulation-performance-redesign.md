@@ -1758,7 +1758,7 @@ not completed while it does.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
   crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
   per-tick write counters). Input admission moves to the first input producer (D38).
-- [ ] P5: in progress; P5g keeps replayed ticks in a bounded cache (see "P5g execution"). P5f
+- [ ] P5: in progress; P5h follows a whole chain of causes (see "P5h execution"), P5g keeps replayed ticks in a bounded cache (see "P5g execution"). P5f
   (`e1017b5`) made audited ticks cheaper and took the query gate readings (see "P5f execution").
   P5e streams a range of committed ticks (see "P5e execution"). P5d
   (`f5d26f0`) returns the typed evidence of a committed tick (see "P5d execution").
@@ -3109,6 +3109,20 @@ of 28,175 events took 1.09 s and held 16.9 MB; repeated, the witness page was p9
 0.50 ms, `event` 0.01 ms, `parents` 0.10 ms. **The cached historical page gate (p95 <= 50 ms)
 passes** for a whole tick's witnesses. Paging witnesses within a tick to 256 records is not
 implemented; neither is job deduplication.
+
+### P5h execution: paged ancestry (2026-12-29)
+
+`parents` answered one step. `DurableSession::ancestry` and `more_ancestry`
+(`historical_replay/ancestry.rs`) return everything behind an event, itself included, newest tick
+first, with the genesis, legacy and unreachable causes the walk reaches named once. A cause is never
+later than its effect, so the walk goes backwards and does not return to a finished tick. A page is
+bounded by rebuilt ticks and returned events; its cursor is pinned to the commit of the asked
+event's tick and refused by another history. The cursor holds the reached and unreturned addresses
+in memory and grows with them. `causafera history ancestry` prints the first page.
+
+RED first: the test did not compile, and the command line test failed. Evidence:
+`ancestry_pages_through_everything_behind_an_event` compares every page with a watched run, over
+four budgets and several checkpoint intervals.
 
 ### P6f execution: the V10 world projection (2026-12-29)
 

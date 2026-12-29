@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use causafera_core::EventAddressV1;
 use causafera_runtime::{
-    ChildStop, DEFAULT_CHECKPOINT_INTERVAL, Durability, DurableSession, EventLookup, QueryBudget,
-    RuntimeConfig, UpgradeProof, Witness, upgrade_bundle_to_v10,
+    AncestryStop, ChildStop, DEFAULT_CHECKPOINT_INTERVAL, Durability, DurableSession, EventLookup,
+    QueryBudget, RuntimeConfig, UpgradeProof, Witness, upgrade_bundle_to_v10,
 };
 use clap::{Args, Subcommand, ValueEnum};
 
@@ -80,6 +80,13 @@ pub enum HistoryQuery {
     },
     /// Show the events that caused one event.
     Parents {
+        #[command(flatten)]
+        event: EventArgs,
+        #[command(flatten)]
+        budget: BudgetArgs,
+    },
+    /// Follow one event's causes back as far as the budget reaches.
+    Ancestry {
         #[command(flatten)]
         event: EventArgs,
         #[command(flatten)]
@@ -313,6 +320,30 @@ pub fn query(query: &HistoryQuery) -> Result<(), CliError> {
                 parents.genesis.len(),
                 parents.legacy.len(),
                 parents.unresolved.len(),
+            );
+        }
+        HistoryQuery::Ancestry { event, budget } => {
+            let session = DurableSession::open(&event.path)?;
+            let page = session.ancestry(event.event, budget.budget(), &mut || false)?;
+            for witness in &page.events {
+                println!("{}", summary(witness));
+            }
+            for cause in &page.genesis {
+                println!("genesis_cause={}", address_text(*cause));
+            }
+            for cause in &page.legacy {
+                println!("legacy_cause={}", address_text(*cause));
+            }
+            for cause in &page.unreachable {
+                println!("unreachable_cause={}", address_text(*cause));
+            }
+            println!(
+                "events={} genesis={} legacy={} unreachable={} complete={}",
+                page.events.len(),
+                page.genesis.len(),
+                page.legacy.len(),
+                page.unreachable.len(),
+                page.stop == AncestryStop::Complete,
             );
         }
         HistoryQuery::Children { event, budget } => {

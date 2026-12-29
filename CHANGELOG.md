@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P5h paged ancestry
+
+- A V10 history answers what lies behind an event, not only its direct causes: `ancestry` and
+  `more_ancestry` page through every cause back to genesis, newest first, within a tick and result
+  budget, and `causafera history ancestry` prints the first page.
+
 ### Detailed Development: Performance redesign, P8d parallel unwitnessed tick
 
 - The remaining serial stages of an unwitnessed V10 tick (receiver reductions, conveyance, coarse
