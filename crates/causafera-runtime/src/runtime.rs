@@ -369,6 +369,18 @@ impl Runtime {
         Ok(self.lock_state()?.snapshot(self.scheduler.current_time()))
     }
 
+    /// How many threads compute the independent parts of a field's tick. One,
+    /// the default, is the calling thread alone. No result depends on it.
+    pub fn set_field_workers(
+        &mut self,
+        workers: std::num::NonZeroUsize,
+    ) -> Result<(), RuntimeError> {
+        let workers = causafera_domains::HydrologyWorkers::new(workers)
+            .map_err(|error| RuntimeError::FieldWorkers(error.to_string()))?;
+        self.lock_state()?.field_workers = std::sync::Arc::new(workers);
+        Ok(())
+    }
+
     /// Commit one tick and build no read model.
     pub fn advance_tick(&mut self) -> Result<TickCommitSummary, RuntimeError> {
         let _cost = causafera_core::cost_profile::span("runtime.tick");
@@ -1253,6 +1265,8 @@ pub enum RuntimeError {
     TickLimitExceeded,
     #[error("runtime state lock was poisoned")]
     StatePoisoned,
+    #[error("the field worker threads could not be started: {0}")]
+    FieldWorkers(String),
     #[error("a runtime tick history transaction is already open")]
     HistoryTransactionAlreadyOpen,
     #[error("no runtime tick history transaction is open")]
@@ -1617,6 +1631,9 @@ pub struct RuntimeState {
     pub(crate) last_mana_changes: u32,
     pub(crate) physical_scan_count: u64,
     pub(crate) failure: Option<RuntimeError>,
+    /// The threads field calculations run on. It is how this process computes,
+    /// not part of what it computes: never exported, digested or compared.
+    pub(crate) field_workers: std::sync::Arc<causafera_domains::HydrologyWorkers>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1747,6 +1764,7 @@ impl RuntimeState {
             history,
             tick_history: None,
             tick_undo: crate::tick_undo::TickUndoLog::default(),
+            field_workers: Default::default(),
             mana,
             thermal_fields,
             thermal_active_region,
@@ -2249,6 +2267,7 @@ impl RuntimeState {
             history,
             tick_history: None,
             tick_undo: crate::tick_undo::TickUndoLog::default(),
+            field_workers: Default::default(),
             mana,
             thermal_fields,
             thermal_active_region,

@@ -33,6 +33,8 @@ This project follows a structured changelog format. Each entry includes:
   `HydrologyConveyanceGraph::edges` now returns a slice.
 - RUNTIME (experimental): a V10 session is no longer held to the legacy bound on transfers per tick,
   so wet worlds of more than about 33 chunks advance.
+- RUNTIME (experimental): `Runtime::set_field_workers` spreads parts of a V10 hydrology tick over a
+  thread pool without changing any result. Off by default.
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 

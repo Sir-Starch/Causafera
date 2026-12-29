@@ -1699,7 +1699,9 @@ wake-up certificates) stay in P9.
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
 - [ ] P6: in progress; P6a (`a59dc62`) added the V10 command line (see "P6a execution").
-- [ ] P8–P11: not started; mandatory dependency gates retained.
+- [ ] P8: in progress; P8a added field workers, off by default (see "P8a execution").
+- [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39).
+- [ ] P10–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
 
@@ -2651,3 +2653,21 @@ RED: `v10_scale`, a 49-chunk wet V10 session, refused its first tick with 385122
 262144. `evolution_limits` now raises the bound for a V10 session, witnessed or not; legacy sessions
 keep theirs. The same test saves and resumes that world and advances both to the same root. The
 legacy chunk limit (128) and cell limit (131072) still apply to V10.
+
+### P8a execution (2026-12-29)
+
+`rayon` was declared by the workspace and was in the local registry cache; `causafera-domains` now
+depends on it. `HydrologyWorkers` is a pool a session owns: `Runtime::set_field_workers`, one by
+default, and no part of the recipe, the pages or any root. So far it spreads the demands of each
+routing pass by chunk and sorts the outflows, their targets and the anchoring keys. Results are
+taken back in chunk order, the first error by chunk wins, and the sorts are of distinct keys or of
+slots that receive the same handle.
+
+Evidence: `v10_workers` runs wet and dry 9-chunk and wet 25-chunk worlds with 2, 3, 8 and 32 workers
+and requires the continuation root of every one of 12 ticks to equal the one-worker run.
+
+Measured, unaudited V10, release, median of three runs on the 7950X3D (load average 2 to 7), in
+milliseconds per tick: wet 9-chunk 13.5 with 1 worker and 11.6 with 8; wet 25-chunk 56.3 and 45.3;
+wet 81-chunk 233 and 187. 16 and 32 workers give no more than 8. The P8 gate, 2x end to end on 16
+cores, is not met: conveyance, the coarse vertical pass, receiver application and the handle commit
+are still sequential. Workers stay off by default.

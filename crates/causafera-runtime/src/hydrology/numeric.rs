@@ -35,7 +35,8 @@ pub(super) struct Inputs<'a> {
 
 pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<(), RuntimeError> {
     let hydrology = &state.hydrology;
-    let tick = HydrologyEvolutionModel::advance_cached(
+    let workers = std::sync::Arc::clone(&state.field_workers);
+    let tick = HydrologyEvolutionModel::advance_with(
         &hydrology.fields,
         HydrologyEvolutionRequest {
             tick: inputs.time.raw(),
@@ -52,6 +53,7 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
             forcing_origin: state.traces.forcing_origin_identity(),
         },
         inputs.plan,
+        &workers,
     )?;
 
     // One slot for each value that has to be anchored: cell buckets, then edges,
@@ -141,7 +143,10 @@ fn anchor(
     keys: &[DenseKey],
 ) -> Result<Vec<TraceId>, RuntimeError> {
     let mut order = (0..keys.len()).collect::<Vec<_>>();
-    order.sort_unstable_by(|&left, &right| keys[left].cmp(&keys[right]));
+    // Slots with equal keys get the same handle, so their order is not seen.
+    state
+        .field_workers
+        .sort_unstable_by(&mut order, |&left, &right| keys[left].cmp(&keys[right]));
     let distinct = || order.chunk_by(|&left, &right| keys[left] == keys[right]);
     let handles = state
         .traces

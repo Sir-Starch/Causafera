@@ -19,5 +19,6 @@ thiserror = { workspace = true }
 # hashed are domain data, so the domain computes them; the runtime only maps a
 # carrier and property onto a `CausalTarget`.
 blake3 = "1"
+rayon = { workspace = true }
 
 [dev-dependencies]

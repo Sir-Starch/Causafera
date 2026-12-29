@@ -25,7 +25,8 @@ use super::{
 use crate::hydrology::{
     HydrologyBucket, HydrologyCellChange, HydrologyEdgeChange, HydrologyError, HydrologyEventKind,
     HydrologyEventPlan, HydrologyEvolutionRequest, HydrologyOrigin, HydrologyProperty,
-    HydrologyResolutionPlan, HydrologyTransferParts, HydrologyTransferReceipt, process, substage,
+    HydrologyResolutionPlan, HydrologyTransferParts, HydrologyTransferReceipt, HydrologyWorkers,
+    process, substage,
 };
 
 /// Where an accepted lateral transfer lands.
@@ -264,6 +265,7 @@ pub(super) fn route<W: Witnessing>(
     state: &HydrologyFieldSet,
     request: &HydrologyEvolutionRequest<'_>,
     plan: &HydrologyResolutionPlan,
+    workers: &HydrologyWorkers,
     channel: &RoutingChannel,
     workspace: &mut RoutingWorkspace,
 ) -> Result<(), HydrologyError> {
@@ -298,9 +300,11 @@ pub(super) fn route<W: Witnessing>(
         }
     }
 
-    collect_demands(&lattice, request, plan, channel, edges, workspace)?;
+    collect_demands(&lattice, request, plan, workers, channel, edges, workspace)?;
     // The key is unique, so an unstable sort has one possible result.
-    workspace.outflows.sort_unstable_by_key(Outflow::order);
+    workers.sort_unstable_by(&mut workspace.outflows, |left, right| {
+        left.order().cmp(&right.order())
+    });
     reduce_donors(workspace)?;
     workspace.by_target.clear();
     workspace.by_target.extend(
@@ -310,7 +314,7 @@ pub(super) fn route<W: Witnessing>(
             .enumerate()
             .map(|(index, flow)| (flow.target, index)),
     );
-    workspace.by_target.sort_unstable();
+    workers.sort_unstable_by(&mut workspace.by_target, Ord::cmp);
     reduce_receivers(&lattice, edges, channel, workspace)?;
     apply_transfers(batch, work, edges, channel, workspace)?;
     emit_routing_events(batch, work, edges, request, channel, &lattice, workspace)?;
@@ -322,6 +326,7 @@ fn collect_demands(
     lattice: &Lattice<'_>,
     request: &HydrologyEvolutionRequest<'_>,
     plan: &HydrologyResolutionPlan,
+    workers: &HydrologyWorkers,
     channel: &RoutingChannel,
     edges: &EdgeWorks,
     workspace: &mut RoutingWorkspace,
@@ -333,8 +338,63 @@ fn collect_demands(
         outflows,
         ..
     } = workspace;
+    let pass = DemandPass {
+        lattice,
+        request,
+        plan,
+        channel,
+        edges,
+        frozen,
+        heads,
+        drains,
+    };
     outflows.clear();
-    for (chunk_at, (&chunk, field)) in lattice.chunks.iter().zip(&lattice.fields).enumerate() {
+    // A chunk reads the frozen state and writes nothing but its own list, so
+    // the lists are independent and taken back in chunk order.
+    if workers.is_sequential() {
+        for chunk_at in 0..lattice.chunks.len() {
+            pass.chunk(chunk_at, outflows)?;
+        }
+    } else {
+        let parts = workers.map(&lattice.chunks, |chunk_at, _| {
+            let mut part = Vec::new();
+            pass.chunk(chunk_at, &mut part)?;
+            Ok::<_, HydrologyError>(part)
+        })?;
+        for mut part in parts {
+            outflows.append(&mut part);
+        }
+    }
+    Ok(())
+}
+
+/// What the demands of a pass are computed from.
+struct DemandPass<'a> {
+    lattice: &'a Lattice<'a>,
+    request: &'a HydrologyEvolutionRequest<'a>,
+    plan: &'a HydrologyResolutionPlan,
+    channel: &'a RoutingChannel,
+    edges: &'a EdgeWorks,
+    frozen: &'a [WaterVolume],
+    heads: &'a [i128],
+    drains: &'a [bool],
+}
+
+impl DemandPass<'_> {
+    /// Appends the demands of one chunk's cells, in cell order.
+    fn chunk(&self, chunk_at: usize, outflows: &mut Vec<Outflow>) -> Result<(), HydrologyError> {
+        let &Self {
+            lattice,
+            request,
+            plan,
+            channel,
+            edges,
+            frozen,
+            heads,
+            drains,
+        } = self;
+        let chunk = lattice.chunks[chunk_at];
+        let field = lattice.fields[chunk_at];
         let coarse = plan.level(chunk) != 0;
         for (ordinal, ground) in field.substrate().iter().enumerate() {
             let cell = HydrologyCellKey::new(chunk, ordinal as u16)?;
@@ -482,8 +542,8 @@ fn collect_demands(
                 u128::from(requested.get()),
             ));
         }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Scale every donor's demands down to what the donor actually owns.

@@ -35,7 +35,10 @@ use super::{
     HydrologyConstitutiveKey, HydrologyEdgeProjection, HydrologyResolutionPlan,
     HydrologySubstageProjection, clamp_to_allocatable,
 };
-use super::{HydrologyForcingAccount, HydrologyNumericTick, HydrologyOrigin, HydrologyPlanCache};
+use super::{
+    HydrologyForcingAccount, HydrologyNumericTick, HydrologyOrigin, HydrologyPlanCache,
+    HydrologyWorkers,
+};
 
 /// Whether a run of the solver records why, besides what.
 ///
@@ -336,7 +339,7 @@ impl HydrologyEvolutionModel {
         state: &HydrologyFieldSet,
         request: HydrologyEvolutionRequest<'_>,
     ) -> Result<HydrologyNumericTick, HydrologyError> {
-        Self::advance_inner(state, request, None, None)
+        Self::advance_inner(state, request, None, None, &HydrologyWorkers::sequential())
     }
 
     /// [`Self::advance`], reusing the resolution plan `cache` holds while its
@@ -346,7 +349,24 @@ impl HydrologyEvolutionModel {
         request: HydrologyEvolutionRequest<'_>,
         cache: &mut HydrologyPlanCache,
     ) -> Result<HydrologyNumericTick, HydrologyError> {
-        Self::advance_inner(state, request, None, Some(cache))
+        Self::advance_inner(
+            state,
+            request,
+            None,
+            Some(cache),
+            &HydrologyWorkers::sequential(),
+        )
+    }
+
+    /// [`Self::advance_cached`] with the independent calculations spread over
+    /// `workers`. The result is the same however many there are.
+    pub fn advance_with(
+        state: &HydrologyFieldSet,
+        request: HydrologyEvolutionRequest<'_>,
+        cache: &mut HydrologyPlanCache,
+        workers: &HydrologyWorkers,
+    ) -> Result<HydrologyNumericTick, HydrologyError> {
+        Self::advance_inner(state, request, None, Some(cache), workers)
     }
 
     /// [`Self::advance`] with the diagnostic copies of
@@ -356,7 +376,13 @@ impl HydrologyEvolutionModel {
         request: HydrologyEvolutionRequest<'_>,
         mut observer: impl FnMut(HydrologySubstageProjection),
     ) -> Result<HydrologyNumericTick, HydrologyError> {
-        Self::advance_inner(state, request, Some(&mut observer), None)
+        Self::advance_inner(
+            state,
+            request,
+            Some(&mut observer),
+            None,
+            &HydrologyWorkers::sequential(),
+        )
     }
 
     fn advance_inner(
@@ -364,10 +390,11 @@ impl HydrologyEvolutionModel {
         request: HydrologyEvolutionRequest<'_>,
         observer: Option<&mut dyn FnMut(HydrologySubstageProjection)>,
         cache: Option<&mut HydrologyPlanCache>,
+        workers: &HydrologyWorkers,
     ) -> Result<HydrologyNumericTick, HydrologyError> {
         let _cost = causafera_core::cost_profile::span("hydrology.advance");
         let tick = request.tick;
-        let run = run::<Unwitnessed>(state, request, observer, cache)?;
+        let run = run::<Unwitnessed>(state, request, observer, cache, workers)?;
 
         let mut cell_origins = Vec::new();
         for (chunk, entries) in &run.work {
@@ -430,7 +457,13 @@ impl HydrologyEvolutionModel {
             after_state,
             after_conveyance,
             conservation,
-        } = run::<Witnessed>(state, request, observer, None)?;
+        } = run::<Witnessed>(
+            state,
+            request,
+            observer,
+            None,
+            &HydrologyWorkers::sequential(),
+        )?;
 
         let settlements = accounts
             .into_iter()
@@ -496,6 +529,7 @@ fn run<W: Witnessing>(
     request: HydrologyEvolutionRequest<'_>,
     mut observer: Option<&mut dyn FnMut(HydrologySubstageProjection)>,
     cache: Option<&mut HydrologyPlanCache>,
+    workers: &HydrologyWorkers,
 ) -> Result<Run<W>, HydrologyError> {
     let batch_sequence = state
         .batch_sequence()
@@ -619,6 +653,7 @@ fn run<W: Witnessing>(
         state,
         &request,
         plan,
+        workers,
         &SURFACE_CHANNEL,
         &mut routing,
     )?;
@@ -636,6 +671,7 @@ fn run<W: Witnessing>(
         state,
         &request,
         plan,
+        workers,
         &GROUNDWATER_CHANNEL,
         &mut routing,
     )?;

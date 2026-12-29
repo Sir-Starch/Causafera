@@ -22,6 +22,7 @@ mod proposal;
 mod receipts;
 mod records;
 mod resolution;
+mod workers;
 
 pub use evolution::{HydrologyEvolutionModel, allocate_largest_remainder, groundwater_head_mm};
 pub use numeric::{HydrologyForcingAccount, HydrologyNumericTick, HydrologyOrigin};
@@ -51,3 +52,4 @@ pub use resolution::{
     HydrologyResolutionPolicy, allocate_capped, block_edge, clamp_to_allocatable,
     representation_change,
 };
+pub use workers::HydrologyWorkers;

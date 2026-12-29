@@ -106,6 +106,8 @@ fn projection(state: &RuntimeState, address: &dyn Fn(TraceId) -> String) -> Vec<
         last_mana_changes: _,
         physical_scan_count: _,
         failure,
+        // How this process computes; holds no references.
+        field_workers: _,
     } = state;
     let crate::HydrologyRuntimeState {
         enabled,

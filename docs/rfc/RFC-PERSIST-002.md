@@ -135,6 +135,7 @@ Every field of `RuntimeState` is exactly one of: **Physical** (written by `physi
 | `last_mana_changes` | Not digested | observer counter, unchanged from schema 8 |
 | `physical_scan_count` | Not digested | instrumentation |
 | `failure` | Not digested | the sticky error of a refused session |
+| `field_workers` | Not digested | threads the process computes with; no result depends on them |
 
 ### Schema 9 Hydrology Field Inventory
 

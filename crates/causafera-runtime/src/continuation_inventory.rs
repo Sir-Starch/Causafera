@@ -27,9 +27,14 @@ enum Class {
     DerivedEvidence,
     /// Counted for observation; no execution reader.
     Telemetry,
+    /// How this process computes. No result depends on it, and a resumed
+    /// session starts at the default.
+    ProcessSetting,
 }
 
-use Class::{Continuation, DerivedCache, DerivedEvidence, Recipe, Scratch, Telemetry};
+use Class::{
+    Continuation, DerivedCache, DerivedEvidence, ProcessSetting, Recipe, Scratch, Telemetry,
+};
 
 /// `(field, class, where it lives today or how it is rebuilt)`.
 type Field = (&'static str, Class, &'static str);
@@ -164,6 +169,11 @@ const RUNTIME_STATE: &[Field] = &[
         "not persisted; restarts at zero",
     ),
     ("failure", Scratch, "a failed tick rolls back"),
+    (
+        "field_workers",
+        ProcessSetting,
+        "the process's thread pool; `v10_workers` compares runs",
+    ),
 ];
 
 const HYDROLOGY_STATE: &[Field] = &[
