@@ -557,6 +557,51 @@ pub struct HydrologyField {
 }
 
 impl HydrologyField {
+    pub fn install_surface_trace(
+        &mut self,
+        cell_ordinal: u16,
+        trace: TraceId,
+    ) -> Result<(), HydrologyStateError> {
+        self.traced_mut(cell_ordinal)?.surface_last_change = trace;
+        Ok(())
+    }
+
+    pub fn install_soil_trace(
+        &mut self,
+        cell_ordinal: u16,
+        trace: TraceId,
+    ) -> Result<(), HydrologyStateError> {
+        self.traced_mut(cell_ordinal)?.soil_last_change = trace;
+        Ok(())
+    }
+
+    pub fn install_groundwater_trace(
+        &mut self,
+        cell_ordinal: u16,
+        trace: TraceId,
+    ) -> Result<(), HydrologyStateError> {
+        self.traced_mut(cell_ordinal)?.groundwater_last_change = trace;
+        Ok(())
+    }
+
+    pub fn install_forcing_trace(
+        &mut self,
+        cell_ordinal: u16,
+        trace: TraceId,
+    ) -> Result<(), HydrologyStateError> {
+        self.traced_mut(cell_ordinal)?.forcing_last_change = trace;
+        Ok(())
+    }
+
+    fn traced_mut(
+        &mut self,
+        cell_ordinal: u16,
+    ) -> Result<&mut HydrologyCellState, HydrologyStateError> {
+        self.cells
+            .get_mut(usize::from(cell_ordinal))
+            .ok_or(HydrologyStateError::CellNotResident)
+    }
+
     pub fn from_parts(
         chunk: ChartChunkCoord,
         cells: Vec<HydrologyCellState>,
@@ -794,6 +839,14 @@ impl HydrologyFieldSet {
     ) -> Result<(), HydrologyStateError> {
         self.cell_mut(cell)?.forcing_last_change = trace;
         Ok(())
+    }
+
+    /// Each resident chunk's field, in chunk order, so that traces can be
+    /// installed in one chunk apart from the others.
+    pub fn chunk_fields_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (ChartChunkCoord, &mut HydrologyField)> {
+        self.fields.iter_mut().map(|(chunk, field)| (*chunk, field))
     }
 
     pub fn install_conservation_trace(&mut self, trace: TraceId) {
@@ -1148,6 +1201,22 @@ impl HydrologyConveyanceGraph {
             .position(edge)
             .ok_or(HydrologyStateError::UnknownEdge)?;
         self.edges[at].last_change = trace;
+        Ok(())
+    }
+
+    /// [`Self::install_edge_trace`] for many edges in one pass. The keys must
+    /// ascend: one that is not held, or out of order, is an unknown edge.
+    pub fn install_edge_traces(
+        &mut self,
+        traces: impl IntoIterator<Item = (HydrologyEdgeKey, TraceId)>,
+    ) -> Result<(), HydrologyStateError> {
+        let mut rest = self.edges.iter_mut();
+        for (key, trace) in traces {
+            let edge = rest
+                .find(|edge| edge.key == key)
+                .ok_or(HydrologyStateError::UnknownEdge)?;
+            edge.last_change = trace;
+        }
         Ok(())
     }
 }
@@ -1930,6 +1999,36 @@ mod tests {
         let seam = edge(east, west, west, 5, 50).unwrap();
         assert_eq!(seam.source(), east);
         assert_eq!(seam.outlet(), west);
+    }
+
+    #[test]
+    fn edge_traces_installed_together_land_where_one_at_a_time_would() {
+        let [a, b, c] = [1, 2, 3].map(|x| cell(0, 0, x, 1));
+        let graph = HydrologyConveyanceGraph::new(vec![
+            edge(a, b, b, 0, 100).unwrap(),
+            edge(b, c, c, 0, 100).unwrap(),
+        ])
+        .unwrap();
+        let traces: Vec<_> = graph
+            .edges()
+            .iter()
+            .zip(7..)
+            .map(|(edge, raw)| (edge.key(), TraceId::new(raw)))
+            .collect();
+
+        let mut singly = graph.clone();
+        for &(key, trace) in &traces {
+            singly.install_edge_trace(key, trace).unwrap();
+        }
+        let mut together = graph.clone();
+        together.install_edge_traces(traces.clone()).unwrap();
+        assert_eq!(together, singly);
+
+        assert_eq!(
+            together.install_edge_traces(traces.into_iter().rev()),
+            Err(HydrologyStateError::UnknownEdge),
+            "keys that do not ascend are refused"
+        );
     }
 
     #[test]

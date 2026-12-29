@@ -37,7 +37,7 @@ impl HydrologyWorkers {
 
     /// `work` on each item, the results in item order. When several items fail,
     /// the error is that of the first of them, as it would be on one thread.
-    pub(crate) fn map<I: Sync, T: Send, E: Send>(
+    pub fn map<I: Sync, T: Send, E: Send>(
         &self,
         items: &[I],
         work: impl Fn(usize, &I) -> Result<T, E> + Sync,
@@ -47,6 +47,22 @@ impl HydrologyWorkers {
             None => items.iter().enumerate().map(at).collect(),
             Some(pool) => pool
                 .install(|| items.par_iter().enumerate().map(at).collect::<Vec<_>>())
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// [`Self::map`] over items taken by value, which may hold exclusive
+    /// borrows of parts that do not overlap.
+    pub fn map_owned<I: Send, T: Send, E: Send>(
+        &self,
+        items: Vec<I>,
+        work: impl Fn(I) -> Result<T, E> + Send + Sync,
+    ) -> Result<Vec<T>, E> {
+        match &self.0 {
+            None => items.into_iter().map(work).collect(),
+            Some(pool) => pool
+                .install(|| items.into_par_iter().map(work).collect::<Vec<_>>())
                 .into_iter()
                 .collect(),
         }

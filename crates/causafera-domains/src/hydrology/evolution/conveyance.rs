@@ -6,18 +6,43 @@ use causafera_core::{CausalEventDagCause, CausalEventProposalKey};
 use causafera_geography::{
     HydrologyCarrierKey, HydrologyCellKey, HydrologyEdgeKey, HydrologyFieldSet,
 };
-use causafera_types::{ChartChunkCoord, WaterVolume, WaterVolumeError};
+use causafera_types::{ChartChunkCoord, WaterVolume};
 
-use super::routing::FlowTarget;
+use super::routing::{FlowTarget, apportion_runs, target_edge};
 use super::{
-    Apportionment, Batch, CellWork, EdgeWork, EdgeWorks, Witnessing, bucket_effect, cell_work,
-    edge_effect, set_reference, share_volume,
+    Batch, CellWork, EdgeWorks, Witnessing, bucket_effect, cell_work, edge_effect, set_reference,
+    share_volume,
 };
 use crate::hydrology::{
     HydrologyBucket, HydrologyCellChange, HydrologyEdgeChange, HydrologyError, HydrologyEventKind,
     HydrologyEventPlan, HydrologyEvolutionRequest, HydrologyOrigin, HydrologyProperty,
-    HydrologyTransferParts, HydrologyTransferReceipt, process, substage,
+    HydrologyTransferParts, HydrologyTransferReceipt, HydrologyWorkers, process, substage,
 };
+
+/// How many edges or releases one thread takes at a time.
+const PART: usize = 1 << 14;
+
+/// The process a target's settlement is recorded under.
+const SETTLED: HydrologyOrigin = HydrologyOrigin {
+    substage: substage::CONVEYANCE_ROUTING,
+    process_kind: process::CONVEYANCE_SETTLEMENT,
+};
+
+/// One edge's release through a tick.
+struct Release {
+    source: HydrologyEdgeKey,
+    /// Positions in key order of the source edge and, for an edge target,
+    /// of the target.
+    source_at: usize,
+    target_at: usize,
+    target: FlowTarget,
+    raw: u128,
+    accepted: u128,
+    source_before: WaterVolume,
+    source_after: WaterVolume,
+    target_before: WaterVolume,
+    target_after: WaterVolume,
+}
 
 /// Substage 7 — release stored conveyance water toward each edge's outlet.
 ///
@@ -30,56 +55,45 @@ pub(super) fn substage_conveyance<W: Witnessing>(
     edges: &mut EdgeWorks,
     state: &HydrologyFieldSet,
     request: &HydrologyEvolutionRequest<'_>,
+    workers: &HydrologyWorkers,
 ) -> Result<(), HydrologyError> {
     let _cost = causafera_core::cost_profile::span("legacy.hydrology.substage_conveyance");
 
-    struct Release {
-        source: HydrologyEdgeKey,
-        /// Positions in key order of the source edge and, for an edge target,
-        /// of the target.
-        source_at: usize,
-        target_at: usize,
-        target: FlowTarget,
-        raw: u128,
-        accepted: u128,
-        source_before: WaterVolume,
-        source_after: WaterVolume,
-        target_before: WaterVolume,
-        target_after: WaterVolume,
-    }
-
-    let keys: Vec<HydrologyEdgeKey> = edges.keys().copied().collect();
-    let mut slots: Vec<&mut EdgeWork> = edges.values_mut().collect();
-
     // Built in ascending source edge key: the plan's tie-break for equal
     // remainders when several edges compete for one downstream capacity.
-    let mut releases: Vec<Release> = Vec::new();
-    for (source_at, (key, edge)) in keys.iter().zip(&slots).enumerate() {
-        let stored = edge.storage;
-        let raw = edge.release.apply_to_volume(stored)?.min(stored);
-        if raw.is_zero() {
-            continue;
+    // The work holds the graph's edges in the graph's order.
+    let held = edges.entries();
+    let parts: Vec<_> = held.chunks(PART).collect();
+    let releases = workers.map(&parts, |part_at, part| {
+        let mut releases = Vec::new();
+        for (source_at, (key, edge)) in (part_at * PART..).zip(part.iter()) {
+            let stored = edge.storage;
+            let raw = edge.release.apply_to_volume(stored)?.min(stored);
+            if raw.is_zero() {
+                continue;
+            }
+            // The outlet's own outgoing edge continues the channel; a local
+            // minimum spills onto the outlet cell's surface instead.
+            let (target, target_at) = match request.conveyance.downstream(source_at) {
+                Some(at) => (FlowTarget::Edge(held[at].0), at),
+                None => (FlowTarget::Cell(edge.outlet), 0),
+            };
+            releases.push(Release {
+                source: *key,
+                source_at,
+                target_at,
+                target,
+                raw: u128::from(raw.get()),
+                accepted: u128::from(raw.get()),
+                source_before: WaterVolume::ZERO,
+                source_after: WaterVolume::ZERO,
+                target_before: WaterVolume::ZERO,
+                target_after: WaterVolume::ZERO,
+            });
         }
-        // The outlet's own outgoing edge continues the channel; a local minimum
-        // spills onto the outlet cell's surface instead.
-        // The work holds the graph's edges in the graph's order.
-        let (target, target_at) = match request.conveyance.downstream(source_at) {
-            Some(at) => (FlowTarget::Edge(keys[at]), at),
-            None => (FlowTarget::Cell(edge.outlet), 0),
-        };
-        releases.push(Release {
-            source: *key,
-            source_at,
-            target_at,
-            target,
-            raw: u128::from(raw.get()),
-            accepted: u128::from(raw.get()),
-            source_before: WaterVolume::ZERO,
-            source_after: WaterVolume::ZERO,
-            target_before: WaterVolume::ZERO,
-            target_after: WaterVolume::ZERO,
-        });
-    }
+        Ok::<_, HydrologyError>(releases)
+    })?;
+    let mut releases: Vec<Release> = releases.into_iter().flatten().collect();
 
     // `(target, index into releases)`, so one destination's inflows are a run.
     let mut by_target: Vec<(FlowTarget, usize)> = releases
@@ -87,62 +101,60 @@ pub(super) fn substage_conveyance<W: Witnessing>(
         .enumerate()
         .map(|(index, release)| (release.target, index))
         .collect();
-    by_target.sort_unstable();
+    // No two entries are equal, so the sort has one possible result.
+    workers.sort_unstable_by(&mut by_target, Ord::cmp);
 
     // Room is read before anything moves, so it is the frozen room.
-    let mut demands = Vec::new();
-    let mut apportionment = Apportionment::default();
-    for inflows in by_target.chunk_by(|left, right| left.0 == right.0) {
-        let (target, first) = inflows[0];
-        let room = match target {
-            FlowTarget::Edge(_) => {
-                let edge = &slots[releases[first].target_at];
-                u128::from(
-                    edge.storage
-                        .remaining_below(edge.capacity)
-                        .min(edge.inlet_remaining)
-                        .get(),
-                )
-            }
-            FlowTarget::Cell(cell) => {
-                let ground = state
-                    .ground(cell)
-                    .ok_or(HydrologyError::ForcingTargetNotResident)?;
-                let entry = cell_work(work, cell).expect("an outlet is resident");
-                u128::from(
-                    entry
-                        .storage
-                        .surface
-                        .remaining_below(ground.surface_capacity())
-                        .get(),
-                )
-            }
-            FlowTarget::Boundary(_) => continue,
-        };
-        demands.clear();
-        demands.extend(inflows.iter().map(|&(_, index)| releases[index].accepted));
-        let mut total = 0_u128;
-        for demand in &demands {
-            total = total
-                .checked_add(*demand)
-                .ok_or(WaterVolumeError::Overflow)?;
-        }
-        if total <= room {
-            continue;
-        }
-        let shares = apportionment.apportion(room, &demands)?;
-        for (&(_, index), &share) in inflows.iter().zip(shares) {
-            releases[index].accepted = share;
-        }
+    let asked = releases.as_slice();
+    let scaled = {
+        let cells: &BTreeMap<ChartChunkCoord, Vec<CellWork>> = work;
+        let held = edges.entries();
+        apportion_runs(
+            workers,
+            &by_target,
+            |target, first| {
+                Ok(match target {
+                    FlowTarget::Edge(_) => {
+                        let edge = &held[asked[first].target_at].1;
+                        Some(u128::from(
+                            edge.storage
+                                .remaining_below(edge.capacity)
+                                .min(edge.inlet_remaining)
+                                .get(),
+                        ))
+                    }
+                    FlowTarget::Cell(cell) => {
+                        let ground = state
+                            .ground(cell)
+                            .ok_or(HydrologyError::ForcingTargetNotResident)?;
+                        let entry = &cells[&cell.chunk()][usize::from(cell.cell_ordinal())];
+                        Some(u128::from(
+                            entry
+                                .storage
+                                .surface
+                                .remaining_below(ground.surface_capacity())
+                                .get(),
+                        ))
+                    }
+                    FlowTarget::Boundary(_) => None,
+                })
+            },
+            |index| asked[index].accepted,
+        )?
+    };
+    for (index, share) in scaled {
+        releases[index].accepted = share;
     }
 
-    for release in releases.iter_mut() {
-        let accepted = share_volume(release.accepted)?;
-        let edge = &mut slots[release.source_at];
-        release.source_before = edge.storage;
-        release.source_after = edge.storage.checked_sub(accepted)?;
-        edge.storage = release.source_after;
+    debit_sources(edges, workers, &mut releases)?;
+    if !W::ON {
+        credit_apart(work, edges, workers, &releases, &by_target)?;
+        for release in &releases {
+            batch.evaluate(share_volume(release.raw)?, share_volume(release.accepted)?)?;
+        }
+        return Ok(());
     }
+
     // The net change each receiver settles, captured as it happens: the first
     // credit's `before` and the last credit's `after`. In target order.
     let mut settled: Vec<(FlowTarget, WaterVolume, WaterVolume)> = Vec::new();
@@ -150,7 +162,7 @@ pub(super) fn substage_conveyance<W: Witnessing>(
         let accepted = share_volume(releases[index].accepted)?;
         let (before, after) = match target {
             FlowTarget::Edge(_) => {
-                let edge = &mut slots[releases[index].target_at];
+                let edge = edges.at_mut(releases[index].target_at);
                 let before = edge.storage;
                 edge.storage = before.checked_add(accepted)?;
                 edge.inlet_remaining = edge.inlet_remaining.checked_sub(accepted)?;
@@ -171,21 +183,6 @@ pub(super) fn substage_conveyance<W: Witnessing>(
             _ => settled.push((target, before, after)),
         }
     }
-    drop(slots);
-    let settlement_of = |target: FlowTarget| {
-        settled
-            .binary_search_by_key(&target, |entry| entry.0)
-            .ok()
-            .map(|at| (settled[at].1, settled[at].2))
-    };
-
-    for release in releases.iter().filter(|release| release.accepted != 0) {
-        let edge = edges.at_mut(release.source_at);
-        edge.origin = Some(HydrologyOrigin {
-            substage: substage::CONVEYANCE_ROUTING,
-            process_kind: process::CONVEYANCE_RELEASE,
-        });
-    }
     // A target that ends where it began has nothing to anchor, which includes
     // one every competitor was refused by.
     for &(target, before, after) in &settled {
@@ -195,17 +192,14 @@ pub(super) fn substage_conveyance<W: Witnessing>(
         match target {
             FlowTarget::Edge(key) => {
                 let edge = edges.get_mut(&key).expect("the edge exists");
-                edge.origin = Some(HydrologyOrigin {
-                    substage: substage::CONVEYANCE_ROUTING,
-                    process_kind: process::CONVEYANCE_SETTLEMENT,
-                });
+                edge.origin = Some(SETTLED);
             }
             FlowTarget::Cell(cell) => {
                 let entry = cell_work(work, cell).expect("an outlet is resident");
                 entry.mark(
                     HydrologyBucket::Surface,
-                    substage::CONVEYANCE_ROUTING,
-                    process::CONVEYANCE_SETTLEMENT,
+                    SETTLED.substage,
+                    SETTLED.process_kind,
                 );
             }
             FlowTarget::Boundary(_) => {}
@@ -213,9 +207,6 @@ pub(super) fn substage_conveyance<W: Witnessing>(
     }
     for release in &releases {
         batch.evaluate(share_volume(release.raw)?, share_volume(release.accepted)?)?;
-    }
-    if !W::ON {
-        return Ok(());
     }
 
     // Causes come from the pre-release snapshot for the same reason the lateral
@@ -296,6 +287,12 @@ pub(super) fn substage_conveyance<W: Witnessing>(
             .push(key);
     }
 
+    let settlement_of = |target: FlowTarget| {
+        settled
+            .binary_search_by(|entry| entry.0.cmp(&target))
+            .ok()
+            .map(|at| (settled[at].1, settled[at].2))
+    };
     for (target, allocations) in allocation_events {
         let carrier = match target {
             FlowTarget::Edge(key) => HydrologyCarrierKey::Edge(key),
@@ -405,5 +402,101 @@ pub(super) fn substage_conveyance<W: Witnessing>(
                 storage_event: None,
             })?);
     }
+    Ok(())
+}
+
+/// Takes every release out of its source edge. `releases` are in source order,
+/// so a stretch of them touches one stretch of the edges.
+fn debit_sources(
+    edges: &mut EdgeWorks,
+    workers: &HydrologyWorkers,
+    releases: &mut [Release],
+) -> Result<(), HydrologyError> {
+    let mut parts = Vec::new();
+    let mut rest = edges.entries_mut();
+    let mut taken = 0;
+    for part in releases.chunks_mut(PART) {
+        let first = part[0].source_at;
+        let end = part[part.len() - 1].source_at + 1;
+        let (own, others) = rest.split_at_mut(end - taken);
+        parts.push((&mut own[first - taken..], first, part));
+        rest = others;
+        taken = end;
+    }
+    workers.map_owned(parts, |(own, first, part)| {
+        for release in part {
+            let accepted = share_volume(release.accepted)?;
+            let edge = &mut own[release.source_at - first].1;
+            release.source_before = edge.storage;
+            release.source_after = edge.storage.checked_sub(accepted)?;
+            edge.storage = release.source_after;
+            if release.accepted != 0 {
+                edge.origin = Some(HydrologyOrigin {
+                    substage: substage::CONVEYANCE_ROUTING,
+                    process_kind: process::CONVEYANCE_RELEASE,
+                });
+            }
+        }
+        Ok::<_, HydrologyError>(())
+    })?;
+    Ok(())
+}
+
+/// Credits every target when no receipt records the step each release took:
+/// targets then take their inflows apart from one another.
+fn credit_apart(
+    work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
+    edges: &mut EdgeWorks,
+    workers: &HydrologyWorkers,
+    releases: &[Release],
+    by_target: &[(FlowTarget, usize)],
+) -> Result<(), HydrologyError> {
+    // Cell targets sort before edge targets, each in key order.
+    let in_cells = by_target.partition_point(|(target, _)| matches!(target, FlowTarget::Cell(_)));
+    let (to_cells, to_edges) = by_target.split_at(in_cells);
+    let outlet = |&(target, _): &(FlowTarget, usize)| match target {
+        FlowTarget::Cell(cell) => cell,
+        _ => unreachable!("the entries were cut to those that land in cells"),
+    };
+    let mut parts = Vec::new();
+    let mut rest = to_cells;
+    for (chunk, cells) in work.iter_mut() {
+        let end = rest.partition_point(|entry| outlet(entry).chunk() <= *chunk);
+        let (own, tail) = rest.split_at(end);
+        if !own.is_empty() {
+            parts.push((cells, own));
+        }
+        rest = tail;
+    }
+    workers.map_owned(parts, |(cells, inflows)| {
+        for run in inflows.chunk_by(|left, right| left.0 == right.0) {
+            let entry = &mut cells[usize::from(outlet(&run[0]).cell_ordinal())];
+            let before = entry.storage.surface;
+            for &(_, index) in run {
+                let accepted = share_volume(releases[index].accepted)?;
+                entry.storage.surface = entry.storage.surface.checked_add(accepted)?;
+            }
+            if entry.storage.surface != before {
+                entry.mark(
+                    HydrologyBucket::Surface,
+                    SETTLED.substage,
+                    SETTLED.process_kind,
+                );
+            }
+        }
+        Ok::<_, HydrologyError>(())
+    })?;
+    edges.map_runs(workers, to_edges, target_edge, |_, edge, inflows| {
+        let before = edge.storage;
+        for &(_, index) in inflows {
+            let accepted = share_volume(releases[index].accepted)?;
+            edge.storage = edge.storage.checked_add(accepted)?;
+            edge.inlet_remaining = edge.inlet_remaining.checked_sub(accepted)?;
+        }
+        if edge.storage != before {
+            edge.origin = Some(SETTLED);
+        }
+        Ok(None::<()>)
+    })?;
     Ok(())
 }

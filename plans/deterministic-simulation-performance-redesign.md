@@ -1745,8 +1745,9 @@ demands it left out, which needs the faces or a cached count with its own invali
   for what is left.
 - [ ] P6: in progress; P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
   adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
-- [ ] P8: gate unresolved, workers off by default (see "P8 status"); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle
-  commit and P8c (`069085f`) the conveyance and block lookups (see "P8a execution" to "P8c execution").
+- [ ] P8: the million-cell gate is met on 8 workers since P8d (see "P8d execution"); P8a (`37b94e1`)
+  added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
+  conveyance and block lookups. Still open: the items "P8d execution" lists.
 - [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39). P9b adds
   rectangle active regions up to 32 by 32 chunks (D42); P9c the zero-state skips and activity
   counters (D43).
@@ -2748,7 +2749,7 @@ Measured, milliseconds per tick, three alternating runs against the P8b build: w
 
 ### P8 status (2026-12-29)
 
-The gate is unresolved and field workers stay off by default. After P8c the parallel stages give
+Superseded by "P8d execution". The gate was unresolved and field workers stayed off by default. After P8c the parallel stages give
 wet 81-chunk ticks of 175 ms with 1 worker and 137 ms with 8, about 1.27x, against the required 2x
 on 16 cores; more workers than 8 add nothing. The measurement the gate names, a world of a million
 cells, needs P9's limits and has not been taken.
@@ -2763,6 +2764,40 @@ conveyance, vertical passes and receiver application, parallel delta application
 (tiles are chunks), and the CPU, allocation and NUMA report. Each of those stages writes shared
 accumulators in canonical order; splitting them per chunk is the work a further attempt at the gate
 would start with.
+
+### P8d execution (2026-12-29)
+
+The serial stages of an unwitnessed tick now run over disjoint parts: lateral routing's receiver
+reductions and delta application, conveyance release, the coarse vertical passes, working-state and
+origin collection in the solver, and in the runtime the key construction, carrier naming and trace
+installation. A numeric batch numbers its events from the position of each key among its sorted
+keys, not from the ordinal map, so it is the only issuer of hydrology addresses in its tick and
+anything else is refused (`causal_ledger/tests.rs`,
+`one_dense_hydrology_batch_is_committed_in_a_tick`). Edge traces are installed in one merge pass.
+Witnessed ticks keep the serial forms.
+
+Parts have a fixed size or are whole chunks, so where the work is cut does not depend on the number
+of workers. `v10_reference.rs` now pins a 25-chunk world, large enough to be cut in several parts;
+its value was computed by the serial code before this change.
+
+Measured with `examples/field_scale 32 32 <workers> 8 64` (1,048,576 cells, release, Ryzen 9
+7950X3D, one run each):
+
+| Workers | Median, ms | p95, ms | Peak resident, GiB |
+| --- | --- | --- | --- |
+| 1 | 1920 | 2131 | 3.42 |
+| 8 | 811 | 949 | 3.67 |
+| 16 | 735 | 877 | 4.19 |
+
+The continuation root after the 72 ticks is the same for all three. On 8 workers every number of the
+two W1M rows of the gate table holds: p95 949 ms against 1.0 s, 2.37x over one worker on the median
+and 2.25x on p95 against 2x, one worker's p95 2.1 s against 4.0 s, peak 3.67 GiB against 4. On 16
+workers the peak is over the limit: with `MALLOC_ARENA_MAX=8` the same run peaked at 3.67 GiB, so
+the excess is memory glibc keeps in its per-thread arenas. 8 workers is the reading the gate is
+claimed for.
+
+Still open of P8's text: a single simulation executor owning the runtime, varied part sizes and
+reversed input enumeration under stress, and the CPU, allocation and NUMA report.
 
 ### P3i execution (2026-12-29)
 

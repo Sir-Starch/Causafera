@@ -942,6 +942,28 @@ fn witnesses_of_a_tick_do_not_depend_on_where_the_session_resumed() {
     }
 }
 
+/// A dense batch numbers its events by their position among its keys, so
+/// nothing else may issue a hydrology address in its tick.
+#[test]
+fn one_dense_hydrology_batch_is_committed_in_a_tick() {
+    let config = sourced(support_hydrology::wet_runtime_config());
+    let runtime = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+    let mut state = runtime.state.lock().expect("state");
+    let keys = [super::DenseKey::new(1, 1, b"a", 0).expect("a short carrier")];
+    let time = SimulationTime::new(1);
+    let workers = causafera_domains::HydrologyWorkers::sequential();
+    state
+        .traces
+        .commit_hydrology_dense(time, &keys, &workers)
+        .expect("the first batch");
+    assert!(
+        state
+            .traces
+            .commit_hydrology_dense(time, &keys, &workers)
+            .is_err()
+    );
+}
+
 /// Witnessing a tick is a way of looking at it.
 #[test]
 fn a_witnessed_tick_commits_what_an_unwitnessed_one_does() {

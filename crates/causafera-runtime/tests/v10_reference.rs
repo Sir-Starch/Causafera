@@ -74,3 +74,17 @@ fn nine_wet_chunks() {
         )
     );
 }
+
+/// Large enough that the stages spread over threads cut their work into more
+/// than one part.
+#[test]
+fn twenty_five_wet_chunks() {
+    let config = hydrology_benchmark_config(2, ActiveChunkShape::Area, true, true);
+    assert_eq!(
+        observed(config, 12),
+        (
+            "4563abc232c2cff348c980220678de5ab272a42a2dd9ed8351bddc22d4f0f177".to_owned(),
+            1255904120963683069,
+        )
+    );
+}

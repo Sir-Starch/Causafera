@@ -29,6 +29,10 @@ use crate::hydrology::{
     process, substage,
 };
 
+/// How many inflows or transfers one thread takes at a time.
+const RECEIVER_PART: usize = 1 << 14;
+const FLOW_PART: usize = 1 << 14;
+
 /// Where an accepted lateral transfer lands.
 ///
 /// Ordered, because the receiver reduction groups by destination and the plan's
@@ -193,6 +197,19 @@ fn harmonic_face_conductance(a: u64, b: u64) -> Result<i128, HydrologyError> {
     Ok(causafera_types::checked_water_div_floor(product, sum)?)
 }
 
+/// How many of the entries that do not land in cells land in edges; they sort
+/// before those that leave the world.
+fn edge_entries(entries: &[(FlowTarget, usize)]) -> usize {
+    entries.partition_point(|(target, _)| matches!(target, FlowTarget::Edge(_)))
+}
+
+pub(super) fn target_edge(&(target, _): &(FlowTarget, usize)) -> HydrologyEdgeKey {
+    match target {
+        FlowTarget::Edge(key) => key,
+        _ => unreachable!("the entries were cut to those that land in edges"),
+    }
+}
+
 /// The resident chunks in key order, which fixes every cell's position.
 struct Lattice<'a> {
     chunks: Vec<ChartChunkCoord>,
@@ -272,32 +289,19 @@ pub(super) fn route<W: Witnessing>(
     let _cost = causafera_core::cost_profile::span("legacy.hydrology.route");
 
     let lattice = Lattice::new(state);
-    workspace.frozen.clear();
-    workspace.heads.clear();
-    for (chunk, field) in state.fields() {
-        let metric = request.metrics.get(chunk.chart)?;
-        let terrain = request
-            .terrain
-            .get(chunk)
-            .ok_or(HydrologyError::TerrainMissing)?;
-        let entries = &work[chunk];
-        for (ordinal, ground) in field.substrate().iter().enumerate() {
-            let value = bucket_value(&entries[ordinal].storage, channel.property);
-            workspace.frozen.push(value);
-            workspace.heads.push(channel.head(
-                metric,
-                ground,
-                terrain.elevations()[ordinal].millimetres(),
-                value,
-            )?);
-        }
-    }
+    freeze(&lattice, work, request, workers, channel, workspace)?;
     workspace.drains.clear();
     workspace.drains.resize(lattice.cells(), false);
-    for edge in edges.values() {
-        if let Some(at) = lattice.position(edge.source) {
-            workspace.drains[at] = true;
-        }
+    let parts: Vec<_> = edges.entries().chunks(FLOW_PART).collect();
+    let sources = workers.map(&parts, |_, part| {
+        Ok::<_, HydrologyError>(
+            part.iter()
+                .filter_map(|(_, edge)| lattice.position(edge.source))
+                .collect::<Vec<_>>(),
+        )
+    })?;
+    for at in sources.into_iter().flatten() {
+        workspace.drains[at] = true;
     }
 
     let refused =
@@ -318,11 +322,54 @@ pub(super) fn route<W: Witnessing>(
             .map(|(index, flow)| (flow.target, index)),
     );
     workers.sort_unstable_by(&mut workspace.by_target, Ord::cmp);
-    reduce_receivers(&lattice, edges, channel, workspace)?;
-    apply_transfers(batch, work, edges, channel, workspace)?;
+    reduce_receivers(&lattice, edges, workers, channel, workspace)?;
+    apply_transfers(batch, work, edges, workers, channel, workspace)?;
     let moved = workspace.outflows.iter().filter(|flow| flow.accepted > 0);
     causafera_core::cost_profile::count("hydrology.transfers_moved", moved.count() as u64);
-    emit_routing_events(batch, work, edges, request, channel, &lattice, workspace)?;
+    emit_routing_events(
+        batch, work, edges, request, workers, channel, &lattice, workspace,
+    )?;
+    Ok(())
+}
+
+/// Each resident cell's volume and head in this channel, before anything moves.
+fn freeze(
+    lattice: &Lattice<'_>,
+    work: &BTreeMap<ChartChunkCoord, Vec<CellWork>>,
+    request: &HydrologyEvolutionRequest<'_>,
+    workers: &HydrologyWorkers,
+    channel: &RoutingChannel,
+    workspace: &mut RoutingWorkspace,
+) -> Result<(), HydrologyError> {
+    debug_assert!(work.keys().eq(&lattice.chunks));
+    workspace.frozen.clear();
+    workspace.frozen.resize(lattice.cells(), WaterVolume::ZERO);
+    workspace.heads.clear();
+    workspace.heads.resize(lattice.cells(), 0);
+    let parts: Vec<_> = work
+        .iter()
+        .zip(&lattice.fields)
+        .zip(workspace.frozen.chunks_mut(SURFACE_CELL_COUNT))
+        .zip(workspace.heads.chunks_mut(SURFACE_CELL_COUNT))
+        .collect();
+    workers.map_owned(parts, |((((chunk, entries), field), frozen), heads)| {
+        let metric = request.metrics.get(chunk.chart)?;
+        let terrain = request
+            .terrain
+            .get(chunk)
+            .ok_or(HydrologyError::TerrainMissing)?;
+        for (ordinal, ground) in field.substrate().iter().enumerate() {
+            let value = bucket_value(&entries[ordinal].storage, channel.property);
+            frozen[ordinal] = value;
+            heads[ordinal] = channel.head(
+                metric,
+                ground,
+                terrain.elevations()[ordinal].millimetres(),
+                value,
+            )?;
+        }
+        Ok::<_, HydrologyError>(())
+    })?;
     Ok(())
 }
 
@@ -617,6 +664,7 @@ fn reduce_donors(workspace: &mut RoutingWorkspace) -> Result<(), HydrologyError>
 fn reduce_receivers(
     lattice: &Lattice<'_>,
     edges: &EdgeWorks,
+    workers: &HydrologyWorkers,
     channel: &RoutingChannel,
     workspace: &mut RoutingWorkspace,
 ) -> Result<(), HydrologyError> {
@@ -624,49 +672,89 @@ fn reduce_receivers(
         frozen,
         outflows,
         by_target,
-        weights,
-        apportionment,
         ..
     } = workspace;
-    for inflows in by_target.chunk_by(|left, right| left.0 == right.0) {
-        let (target, first) = inflows[0];
-        let room = match target {
-            FlowTarget::Cell(_) => {
-                let at = outflows[first].receiver_at;
-                u128::from(
-                    frozen[at]
-                        .remaining_below(bucket_capacity(lattice.ground(at), channel.property))
-                        .get(),
-                )
-            }
-            FlowTarget::Edge(key) => {
-                let edge = &edges[&key];
-                u128::from(
-                    edge.storage
-                        .remaining_below(edge.capacity)
-                        .min(edge.inlet_remaining)
-                        .get(),
-                )
-            }
-            FlowTarget::Boundary(_) => continue,
-        };
-        weights.clear();
-        weights.extend(inflows.iter().map(|&(_, index)| outflows[index].accepted));
-        let mut total = 0_u128;
-        for demand in weights.iter() {
-            total = total
-                .checked_add(*demand)
-                .ok_or(WaterVolumeError::Overflow)?;
-        }
-        if total <= room {
-            continue;
-        }
-        let shares = apportionment.apportion(room, weights)?;
-        for (&(_, index), &share) in inflows.iter().zip(shares) {
-            outflows[index].accepted = share;
-        }
+    let lands = outflows.as_slice();
+    let scaled = apportion_runs(
+        workers,
+        by_target,
+        |target, first| {
+            Ok(match target {
+                FlowTarget::Cell(_) => {
+                    let at = lands[first].receiver_at;
+                    Some(u128::from(
+                        frozen[at]
+                            .remaining_below(bucket_capacity(lattice.ground(at), channel.property))
+                            .get(),
+                    ))
+                }
+                FlowTarget::Edge(key) => {
+                    let edge = &edges[&key];
+                    Some(u128::from(
+                        edge.storage
+                            .remaining_below(edge.capacity)
+                            .min(edge.inlet_remaining)
+                            .get(),
+                    ))
+                }
+                FlowTarget::Boundary(_) => None,
+            })
+        },
+        |index| lands[index].accepted,
+    )?;
+    for (index, share) in scaled {
+        outflows[index].accepted = share;
     }
     Ok(())
+}
+
+/// What each run of inflows to one destination is scaled down to when it asks
+/// for more than the destination has room for: `(index, share)` for the
+/// entries of those runs. `room` answers `None` for a destination without a
+/// bound. No entry is in two runs, so runs are independent.
+pub(super) fn apportion_runs(
+    workers: &HydrologyWorkers,
+    by_target: &[(FlowTarget, usize)],
+    room: impl Fn(FlowTarget, usize) -> Result<Option<u128>, HydrologyError> + Sync,
+    demand: impl Fn(usize) -> u128 + Sync,
+) -> Result<Vec<(usize, u128)>, HydrologyError> {
+    let mut parts = Vec::new();
+    let mut rest = by_target;
+    while !rest.is_empty() {
+        let mut end = rest.len().min(RECEIVER_PART);
+        while end < rest.len() && rest[end].0 == rest[end - 1].0 {
+            end += 1;
+        }
+        let (part, tail) = rest.split_at(end);
+        parts.push(part);
+        rest = tail;
+    }
+    let scaled = workers.map(&parts, |_, part| {
+        let mut scaled = Vec::new();
+        let mut weights = Vec::new();
+        let mut apportionment = Apportionment::default();
+        for inflows in part.chunk_by(|left, right| left.0 == right.0) {
+            let (target, first) = inflows[0];
+            let Some(room) = room(target, first)? else {
+                continue;
+            };
+            weights.clear();
+            weights.extend(inflows.iter().map(|&(_, index)| demand(index)));
+            let mut total = 0_u128;
+            for asked in weights.iter() {
+                total = total
+                    .checked_add(*asked)
+                    .ok_or(WaterVolumeError::Overflow)?;
+            }
+            if total <= room {
+                continue;
+            }
+            let shares = apportionment.apportion(room, &weights)?;
+            scaled.extend(inflows.iter().zip(shares).map(|(&(_, at), &to)| (at, to)));
+        }
+        Ok::<_, HydrologyError>(scaled)
+    })?;
+    Ok(scaled.into_iter().flatten().collect())
 }
 
 /// Debit every donor, credit every receiver, and record what each transfer did.
@@ -679,6 +767,7 @@ fn apply_transfers<W: Witnessing>(
     batch: &mut Batch<W>,
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     edges: &mut EdgeWorks,
+    workers: &HydrologyWorkers,
     channel: &RoutingChannel,
     workspace: &mut RoutingWorkspace,
 ) -> Result<(), HydrologyError> {
@@ -687,16 +776,72 @@ fn apply_transfers<W: Witnessing>(
         by_target,
         ..
     } = workspace;
-    for flow in outflows.iter_mut() {
-        let accepted = share_volume(flow.accepted)?;
-        let entry = cell_work(work, flow.donor).expect("a donor is resident");
-        let slot = bucket_slot(&mut entry.storage, channel.property);
-        flow.source_before = *slot;
-        flow.source_after = slot.checked_sub(accepted)?;
-        *slot = flow.source_after;
+    // A chunk's cells give only what its own run of outflows says.
+    let mut parts = Vec::with_capacity(work.len());
+    let mut rest = outflows.as_mut_slice();
+    for (chunk_at, cells) in work.values_mut().enumerate() {
+        let end = rest.partition_point(|flow| flow.donor_at < (chunk_at + 1) * SURFACE_CELL_COUNT);
+        let (own, tail) = rest.split_at_mut(end);
+        parts.push((cells, own));
+        rest = tail;
     }
+    workers.map_owned(parts, |(cells, flows)| {
+        for flow in flows {
+            let accepted = share_volume(flow.accepted)?;
+            let entry = &mut cells[flow.donor_at % SURFACE_CELL_COUNT];
+            let slot = bucket_slot(&mut entry.storage, channel.property);
+            flow.source_before = *slot;
+            flow.source_after = slot.checked_sub(accepted)?;
+            *slot = flow.source_after;
+        }
+        Ok::<_, HydrologyError>(())
+    })?;
 
-    for &(target, index) in by_target.iter() {
+    // Cell targets sort before every other and in cell order. Without receipts
+    // nothing reads the step each transfer took, so each chunk's cells can take
+    // their own inflows apart from the others.
+    let in_cells = by_target.partition_point(|(target, _)| matches!(target, FlowTarget::Cell(_)));
+    let (to_cells, elsewhere) = by_target.split_at(in_cells);
+    let mut recorded = to_cells;
+    if !W::ON {
+        let flows = outflows.as_slice();
+        let mut parts = Vec::with_capacity(work.len());
+        let mut rest = to_cells;
+        for (chunk_at, cells) in work.values_mut().enumerate() {
+            let end = rest.partition_point(|&(_, index)| {
+                flows[index].receiver_at < (chunk_at + 1) * SURFACE_CELL_COUNT
+            });
+            let (own, tail) = rest.split_at(end);
+            parts.push((cells, own));
+            rest = tail;
+        }
+        workers.map_owned(parts, |(cells, inflows)| {
+            for &(_, index) in inflows {
+                let accepted = share_volume(flows[index].accepted)?;
+                let entry = &mut cells[flows[index].receiver_at % SURFACE_CELL_COUNT];
+                let slot = bucket_slot(&mut entry.storage, channel.property);
+                *slot = slot.checked_add(accepted)?;
+            }
+            Ok::<_, HydrologyError>(())
+        })?;
+        recorded = &[];
+    }
+    // So can each edge; only what leaves the world is left to sum in order.
+    let mut rest = elsewhere;
+    if !W::ON {
+        let flows = outflows.as_slice();
+        let (to_edges, outside) = elsewhere.split_at(edge_entries(elsewhere));
+        edges.map_runs(workers, to_edges, target_edge, |_, edge, inflows| {
+            for &(_, index) in inflows {
+                let accepted = share_volume(flows[index].accepted)?;
+                edge.storage = edge.storage.checked_add(accepted)?;
+                edge.inlet_remaining = edge.inlet_remaining.checked_sub(accepted)?;
+            }
+            Ok(None::<()>)
+        })?;
+        rest = outside;
+    }
+    for &(target, index) in recorded.iter().chain(rest) {
         let accepted = share_volume(outflows[index].accepted)?;
         let (before, after) = match target {
             FlowTarget::Cell(cell) => {
@@ -734,6 +879,7 @@ fn emit_routing_events<W: Witnessing>(
     work: &mut BTreeMap<ChartChunkCoord, Vec<CellWork>>,
     edges: &mut EdgeWorks,
     request: &HydrologyEvolutionRequest<'_>,
+    workers: &HydrologyWorkers,
     channel: &RoutingChannel,
     lattice: &Lattice<'_>,
     workspace: &RoutingWorkspace,
@@ -768,8 +914,12 @@ fn emit_routing_events<W: Witnessing>(
     // event and the outbound one names the receiver's, so neither is an orphan,
     // and the cell's `last_change` correctly still points at whenever its stored
     // volume last differed.
-    let mut changed: Vec<(HydrologyCellKey, WaterVolume, WaterVolume)> = Vec::new();
-    for ((chunk, entries), before) in work.iter_mut().zip(frozen.chunks(SURFACE_CELL_COUNT)) {
+    let parts: Vec<_> = work
+        .iter_mut()
+        .zip(frozen.chunks(SURFACE_CELL_COUNT))
+        .collect();
+    let changed = workers.map_owned(parts, |((chunk, entries), before)| {
+        let mut changed = Vec::new();
         for (ordinal, (entry, &before)) in entries.iter_mut().zip(before).enumerate() {
             let after = bucket_value(&entry.storage, channel.property);
             if before != after {
@@ -778,71 +928,85 @@ fn emit_routing_events<W: Witnessing>(
                     channel.substage_ordinal,
                     channel.settlement_process,
                 );
-                changed.push((
-                    HydrologyCellKey::new(*chunk, ordinal as u16)?,
-                    before,
-                    after,
-                ));
+                if W::ON {
+                    let cell = HydrologyCellKey::new(*chunk, ordinal as u16)?;
+                    changed.push((cell, before, after));
+                }
             }
         }
-    }
+        Ok::<_, HydrologyError>(changed)
+    })?;
 
     // One inflow per edge that actually received, in edge-key order.
-    let mut edge_inflows: Vec<(HydrologyEdgeKey, WaterVolume)> = Vec::new();
-    for inflows in by_target.chunk_by(|left, right| left.0 == right.0) {
-        let FlowTarget::Edge(key) = inflows[0].0 else {
-            continue;
-        };
-        let mut total = WaterVolume::ZERO;
-        for &(_, index) in inflows {
-            total = total.checked_add(share_volume(outflows[index].accepted)?)?;
-        }
-        if !total.is_zero() {
-            edge_inflows.push((key, total));
-        }
-    }
-
-    for (edge_key, _) in &edge_inflows {
-        let edge = edges.get_mut(edge_key).expect("the edge received water");
-        edge.origin = Some(HydrologyOrigin {
-            substage: channel.substage_ordinal,
-            process_kind: channel.edge_process,
-        });
-    }
-    for flow in outflows {
-        let requested = share_volume(flow.raw)?;
-        let accepted = share_volume(flow.accepted)?;
-        if let FlowTarget::Boundary(face) = flow.target {
-            // Counted when substage 8 records the sink.
-            batch.pending_exports.push(PendingExport {
-                donor: flow.donor,
-                face,
-                bucket: channel.bucket(),
-                process_kind: flow.process_kind,
-                requested,
-                accepted,
-                source_before: flow.source_before,
-                source_after: flow.source_after,
-                event: W::ON
-                    .then(|| {
-                        vertical_key(
-                            channel.substage_ordinal,
-                            channel.settlement_process,
-                            flow.donor,
-                        )
-                    })
-                    .transpose()?,
+    let in_cells = by_target.partition_point(|(target, _)| matches!(target, FlowTarget::Cell(_)));
+    let elsewhere = &by_target[in_cells..];
+    let edge_inflows = edges.map_runs(
+        workers,
+        &elsewhere[..edge_entries(elsewhere)],
+        target_edge,
+        |key, edge, inflows| {
+            let mut total = WaterVolume::ZERO;
+            for &(_, index) in inflows {
+                total = total.checked_add(share_volume(outflows[index].accepted)?)?;
+            }
+            if total.is_zero() {
+                return Ok(None);
+            }
+            edge.origin = Some(HydrologyOrigin {
+                substage: channel.substage_ordinal,
+                process_kind: channel.edge_process,
             });
-        } else {
-            batch.evaluate(requested, accepted)?;
+            Ok(Some((key, total)))
+        },
+    )?;
+
+    let parts: Vec<_> = outflows.chunks(FLOW_PART).collect();
+    let counted = workers.map(&parts, |_, part| {
+        let mut evaluated = 0_usize;
+        let mut exports = Vec::new();
+        for flow in *part {
+            let requested = share_volume(flow.raw)?;
+            let accepted = share_volume(flow.accepted)?;
+            if let FlowTarget::Boundary(face) = flow.target {
+                // Counted when substage 8 records the sink.
+                exports.push(PendingExport {
+                    donor: flow.donor,
+                    face,
+                    bucket: channel.bucket(),
+                    process_kind: flow.process_kind,
+                    requested,
+                    accepted,
+                    source_before: flow.source_before,
+                    source_after: flow.source_after,
+                    event: W::ON
+                        .then(|| {
+                            vertical_key(
+                                channel.substage_ordinal,
+                                channel.settlement_process,
+                                flow.donor,
+                            )
+                        })
+                        .transpose()?,
+                });
+            } else {
+                requested
+                    .checked_sub(accepted)
+                    .map_err(|_| HydrologyError::AcceptedExceedsRequested)?;
+                evaluated += 1;
+            }
         }
+        Ok::<_, HydrologyError>((evaluated, exports))
+    })?;
+    for (evaluated, exports) in counted {
+        batch.transfers += evaluated;
+        batch.pending_exports.extend(exports);
     }
     if !W::ON {
         return Ok(());
     }
 
     let mut emitted: BTreeMap<HydrologyCellKey, CausalEventProposalKey> = BTreeMap::new();
-    for &(cell, before, after) in &changed {
+    for &(cell, before, after) in changed.iter().flatten() {
         let key = vertical_key(channel.substage_ordinal, channel.settlement_process, cell)?;
         let mut causes: BTreeSet<CausalEventDagCause> = BTreeSet::new();
         let at = lattice.position(cell).expect("a changed cell is resident");

@@ -5,6 +5,10 @@ use std::ops::Index;
 use causafera_geography::HydrologyEdgeKey;
 
 use super::EdgeWork;
+use crate::hydrology::{HydrologyError, HydrologyWorkers};
+
+/// How many entries one thread takes at a time in [`EdgeWorks::map_runs`].
+const RUN_PART: usize = 1 << 14;
 
 /// The edges of one tick, in edge-key order. They are the conveyance graph's
 /// edges, so none is added or removed while the tick runs and a vector holds
@@ -41,16 +45,57 @@ impl EdgeWorks {
         self.0.iter().map(|(key, work)| (key, work))
     }
 
-    pub(super) fn keys(&self) -> impl Iterator<Item = &HydrologyEdgeKey> {
-        self.0.iter().map(|(key, _)| key)
+    pub(super) fn entries(&self) -> &[(HydrologyEdgeKey, EdgeWork)] {
+        &self.0
     }
 
-    pub(super) fn values(&self) -> impl Iterator<Item = &EdgeWork> {
-        self.0.iter().map(|(_, work)| work)
+    pub(super) fn entries_mut(&mut self) -> &mut [(HydrologyEdgeKey, EdgeWork)] {
+        &mut self.0
     }
 
-    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut EdgeWork> {
-        self.0.iter_mut().map(|(_, work)| work)
+    /// `work` on every edge `entries` names, with the entries that name it, the
+    /// results in key order. `key` must ascend over `entries` and name held
+    /// edges. Stretches of the keys run apart from one another.
+    pub(super) fn map_runs<T: Sync, R: Send>(
+        &mut self,
+        workers: &HydrologyWorkers,
+        entries: &[T],
+        key: impl Fn(&T) -> HydrologyEdgeKey + Send + Sync,
+        work: impl Fn(HydrologyEdgeKey, &mut EdgeWork, &[T]) -> Result<Option<R>, HydrologyError>
+        + Send
+        + Sync,
+    ) -> Result<Vec<R>, HydrologyError> {
+        let mut parts = Vec::new();
+        let mut rest = entries;
+        let mut edges = self.0.as_mut_slice();
+        while !rest.is_empty() {
+            let mut end = rest.len().min(RUN_PART);
+            while end < rest.len() && key(&rest[end]) == key(&rest[end - 1]) {
+                end += 1;
+            }
+            let (part, tail) = rest.split_at(end);
+            let last = key(&part[end - 1]);
+            let held = edges.partition_point(|(edge, _)| *edge <= last);
+            let (own, others) = edges.split_at_mut(held);
+            parts.push((own, part));
+            rest = tail;
+            edges = others;
+        }
+        let results = workers.map_owned(parts, |(own, part)| {
+            let mut results = Vec::new();
+            let mut at = 0;
+            for run in part.chunk_by(|left, right| key(left) == key(right)) {
+                let named = key(&run[0]);
+                // Both ascend, so the edge is at or after the last one found.
+                at += own[at..]
+                    .iter()
+                    .position(|(edge, _)| *edge == named)
+                    .expect("the edge is in the tick");
+                results.extend(work(named, &mut own[at].1, run)?);
+            }
+            Ok::<_, HydrologyError>(results)
+        })?;
+        Ok(results.into_iter().flatten().collect())
     }
 }
 

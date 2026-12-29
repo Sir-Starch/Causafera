@@ -1,3 +1,4 @@
+mod coarse_apart;
 mod conveyance;
 mod edge_works;
 mod routing;
@@ -5,6 +6,7 @@ mod routing;
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 
+use coarse_apart::move_coarse_apart;
 use conveyance::substage_conveyance;
 use routing::{GROUNDWATER_CHANNEL, RoutingWorkspace, SURFACE_CHANNEL, route};
 
@@ -20,7 +22,7 @@ use causafera_types::{
 };
 
 use self::edge_works::EdgeWorks;
-use super::resolution::CappedAllocation;
+use super::resolution::{CappedAllocation, CappedShare};
 use super::{
     ForcingOriginIdentity, HydrologyBucket, HydrologyCellChange, HydrologyConservationParts,
     HydrologyConservationReceipt, HydrologyEdgeChange, HydrologyError, HydrologyEventEffect,
@@ -396,17 +398,7 @@ impl HydrologyEvolutionModel {
         let tick = request.tick;
         let run = run::<Unwitnessed>(state, request, observer, cache, workers)?;
 
-        let mut cell_origins = Vec::new();
-        for (chunk, entries) in &run.work {
-            for (ordinal, entry) in entries.iter().enumerate() {
-                let cell = HydrologyCellKey::new(*chunk, ordinal as u16)?;
-                for (bucket, origin) in CELL_ANCHORS.iter().zip(entry.origins) {
-                    if let Some(origin) = origin {
-                        cell_origins.push((cell, *bucket, origin));
-                    }
-                }
-            }
-        }
+        let cell_origins = cell_origins(&run.work, workers)?;
         let edge_origins = run
             .edges
             .iter()
@@ -597,7 +589,7 @@ fn run<W: Witnessing>(
     };
 
     drop(t_plan);
-    let mut work = build_work(state);
+    let mut work = build_work(state, workers)?;
     causafera_core::cost_profile::count(
         "hydrology.cells",
         work.values().map(|cells| cells.len() as u64).sum(),
@@ -623,6 +615,7 @@ fn run<W: Witnessing>(
         plan,
         &mut coarse_processes,
         &COARSE_INFILTRATION,
+        workers,
     )?;
     observe(&mut observer, substage::INFILTRATION, &work, &edges, &batch);
     substage_percolation(&mut batch, &mut work, state, plan)?;
@@ -633,6 +626,7 @@ fn run<W: Witnessing>(
         plan,
         &mut coarse_processes,
         &COARSE_PERCOLATION,
+        workers,
     )?;
     observe(&mut observer, substage::PERCOLATION, &work, &edges, &batch);
     substage_evapotranspiration(&mut batch, &mut work, &mut settlements, plan)?;
@@ -688,7 +682,7 @@ fn run<W: Witnessing>(
         &edges,
         &batch,
     );
-    substage_conveyance(&mut batch, &mut work, &mut edges, state, &request)?;
+    substage_conveyance(&mut batch, &mut work, &mut edges, state, &request, workers)?;
     observe(
         &mut observer,
         substage::CONVEYANCE_ROUTING,
@@ -822,35 +816,58 @@ fn observe<W: Witnessing>(
     });
 }
 
-fn build_work(state: &HydrologyFieldSet) -> BTreeMap<ChartChunkCoord, Vec<CellWork>> {
-    state
-        .fields()
-        .iter()
-        .map(|(chunk, field)| {
-            let cells = field
-                .cells()
-                .iter()
-                .map(|cell| CellWork {
-                    before: cell.storage(),
-                    storage: cell.storage(),
-                    surface_ref: CausalEventDagCause::Existing(cell.surface_last_change()),
-                    soil_ref: CausalEventDagCause::Existing(cell.soil_last_change()),
-                    groundwater_ref: CausalEventDagCause::Existing(cell.groundwater_last_change()),
-                    pre_tick_surface_ref: CausalEventDagCause::Existing(cell.surface_last_change()),
-                    pre_tick_soil_ref: CausalEventDagCause::Existing(cell.soil_last_change()),
-                    forcing_settlement: None,
-                    terminal_surface: None,
-                    terminal_soil: None,
-                    terminal_groundwater: None,
-                    terminal_forcing: None,
-                    forcing_fingerprint: cell.forcing_input_fingerprint(),
-                    et_demand: WaterVolume::ZERO,
-                    origins: [None; 4],
-                })
-                .collect();
-            (*chunk, cells)
-        })
-        .collect()
+fn build_work(
+    state: &HydrologyFieldSet,
+    workers: &HydrologyWorkers,
+) -> Result<BTreeMap<ChartChunkCoord, Vec<CellWork>>, HydrologyError> {
+    let fields: Vec<_> = state.fields().iter().collect();
+    let built = workers.map(&fields, |_, &(chunk, field)| {
+        let cells = field
+            .cells()
+            .iter()
+            .map(|cell| CellWork {
+                before: cell.storage(),
+                storage: cell.storage(),
+                surface_ref: CausalEventDagCause::Existing(cell.surface_last_change()),
+                soil_ref: CausalEventDagCause::Existing(cell.soil_last_change()),
+                groundwater_ref: CausalEventDagCause::Existing(cell.groundwater_last_change()),
+                pre_tick_surface_ref: CausalEventDagCause::Existing(cell.surface_last_change()),
+                pre_tick_soil_ref: CausalEventDagCause::Existing(cell.soil_last_change()),
+                forcing_settlement: None,
+                terminal_surface: None,
+                terminal_soil: None,
+                terminal_groundwater: None,
+                terminal_forcing: None,
+                forcing_fingerprint: cell.forcing_input_fingerprint(),
+                et_demand: WaterVolume::ZERO,
+                origins: [None; 4],
+            })
+            .collect();
+        Ok::<_, HydrologyError>((*chunk, cells))
+    })?;
+    Ok(built.into_iter().collect())
+}
+
+/// The buckets this tick moved, in cell order, with the operation that last
+/// moved each.
+fn cell_origins(
+    work: &BTreeMap<ChartChunkCoord, Vec<CellWork>>,
+    workers: &HydrologyWorkers,
+) -> Result<Vec<(HydrologyCellKey, HydrologyBucket, HydrologyOrigin)>, HydrologyError> {
+    let chunks: Vec<_> = work.iter().collect();
+    let parts = workers.map(&chunks, |_, &(chunk, entries)| {
+        let mut origins = Vec::new();
+        for (ordinal, entry) in entries.iter().enumerate() {
+            let cell = HydrologyCellKey::new(*chunk, ordinal as u16)?;
+            for (bucket, origin) in CELL_ANCHORS.iter().zip(entry.origins) {
+                if let Some(origin) = origin {
+                    origins.push((cell, *bucket, origin));
+                }
+            }
+        }
+        Ok::<_, HydrologyError>(origins)
+    })?;
+    Ok(parts.concat())
 }
 
 fn cell_work(
@@ -1510,23 +1527,16 @@ fn coarse_vertical_pass<W: Witnessing>(
     plan: &HydrologyResolutionPlan,
     coarse: &mut Vec<HydrologyCoarseProcess>,
     spec: &CoarseVertical,
+    workers: &HydrologyWorkers,
 ) -> Result<(), HydrologyError> {
     let _cost = causafera_core::cost_profile::span("legacy.hydrology.coarse_vertical_pass");
 
+    if !W::ON {
+        return move_coarse_apart(batch, work, state, plan, spec, workers);
+    }
+
     let mut buffers = GroupBuffers::default();
     for ((block, constitutive), members) in plan.groups() {
-        let GroupBuffers {
-            weights,
-            ceilings,
-            capped,
-        } = &mut buffers;
-        weights.clear();
-        ceilings.clear();
-        let mut group_from = WaterAccumulator::ZERO;
-        let mut group_limit = WaterAccumulator::ZERO;
-        let mut group_room = WaterAccumulator::ZERO;
-        let mut fraction = None;
-
         // A block lies inside one chunk, so its chunk is looked up once.
         let chunk = members.first().map(|member| member.chunk());
         let (Some(field), Some(entries)) = (
@@ -1536,60 +1546,9 @@ fn coarse_vertical_pass<W: Witnessing>(
             return Err(HydrologyError::ForcingTargetNotResident);
         };
 
-        // A block holding nothing to move grants nothing and evaluates nothing.
-        // Only the witnessed tick records that it was looked at.
-        if !W::ON
-            && members.iter().all(|member| {
-                let entry = &entries[usize::from(member.cell_ordinal())];
-                bucket_value(&entry.storage, spec.from).is_zero()
-            })
-        {
-            causafera_core::cost_profile::count("hydrology.blocks_skipped_empty", 1);
-            continue;
-        }
-
-        for member in members {
-            debug_assert_eq!(Some(member.chunk()), chunk);
-            let ground = field
-                .ground(member.cell_ordinal())
-                .ok_or(HydrologyError::ForcingTargetNotResident)?;
-            let entry = &entries[usize::from(member.cell_ordinal())];
-            let held = bucket_value(&entry.storage, spec.from);
-            let room = bucket_value(&entry.storage, spec.to)
-                .remaining_below(bucket_capacity(ground, spec.to));
-            let (weight, ceiling) = match spec.process_kind {
-                process::INFILTRATION => {
-                    let limit = ground.infiltration_limit_per_tick();
-                    group_limit = group_limit.add_volume(limit)?;
-                    let candidate = held.min(limit).min(room);
-                    (candidate.as_i128(), candidate.as_i128())
-                }
-                _ => {
-                    // All members of a group share one substrate, so one fraction.
-                    fraction = Some(ground.percolation_fraction());
-                    let raw = ground.percolation_fraction().apply_to_volume(held)?;
-                    (raw.as_i128(), raw.min(room).as_i128())
-                }
-            };
-            group_from = group_from.add_volume(held)?;
-            group_room = group_room.add_volume(room)?;
-            weights.push(weight);
-            ceilings.push(ceiling);
-        }
-
-        let candidate = match spec.process_kind {
-            process::INFILTRATION => group_from
-                .get()
-                .min(group_limit.get())
-                .min(group_room.get()),
-            _ => match fraction {
-                Some(fraction) => fraction.apply_floor(group_from.get())?,
-                None => 0,
-            },
-        };
-        let accepted_total = clamp_to_allocatable(candidate, weights, ceilings)?;
-        let allocated = capped.allocate(accepted_total, weights, ceilings)?;
-        require_exact_grants(allocated.iter().map(|share| share.granted), accepted_total)?;
+        debug_assert!(members.iter().all(|member| Some(member.chunk()) == chunk));
+        let (candidate, accepted_total, allocated) =
+            grant_group(field, entries, members, spec, &mut buffers)?;
 
         let mut record_members = Vec::new();
         for (member, share) in members.iter().zip(allocated) {
@@ -1600,18 +1559,16 @@ fn coarse_vertical_pass<W: Witnessing>(
             let to_before = bucket_value(&entry.storage, spec.to);
             *bucket_slot(&mut entry.storage, spec.from) = from_before.checked_sub(granted)?;
             *bucket_slot(&mut entry.storage, spec.to) = to_before.checked_add(granted)?;
-            if W::ON {
-                record_members.push(HydrologyCoarseMember {
-                    cell: *member,
-                    weight: share.weight,
-                    ceiling: share.ceiling,
-                    granted: share.granted,
-                    references: vec![
-                        cell_bucket_reference(entry, spec.from),
-                        cell_bucket_reference(entry, spec.to),
-                    ],
-                });
-            }
+            record_members.push(HydrologyCoarseMember {
+                cell: *member,
+                weight: share.weight,
+                ceiling: share.ceiling,
+                granted: share.granted,
+                references: vec![
+                    cell_bucket_reference(entry, spec.from),
+                    cell_bucket_reference(entry, spec.to),
+                ],
+            });
 
             if requested.is_zero() && granted.is_zero() {
                 continue;
@@ -1621,14 +1578,6 @@ fn coarse_vertical_pass<W: Witnessing>(
                 "hydrology.transfers_moved",
                 u64::from(!granted.is_zero()),
             );
-            if !W::ON {
-                if !granted.is_zero() {
-                    for bucket in [spec.from.bucket(), spec.to.bucket()] {
-                        entry.mark(bucket, spec.substage_ordinal, spec.process_kind);
-                    }
-                }
-                continue;
-            }
             let event = vertical_key(spec.substage_ordinal, spec.process_kind, *member)?;
             batch
                 .receipts
@@ -1675,9 +1624,6 @@ fn coarse_vertical_pass<W: Witnessing>(
                 coarse.len(),
             )?;
         }
-        if !W::ON {
-            continue;
-        }
         coarse.push(HydrologyCoarseProcess {
             tick: batch.tick,
             block,
@@ -1686,12 +1632,77 @@ fn coarse_vertical_pass<W: Witnessing>(
             process_kind: spec.process_kind,
             forcing: None,
             raw_candidate: candidate,
-            summed_ceilings: ceilings.iter().sum(),
+            summed_ceilings: buffers.ceilings.iter().sum(),
             accepted_total,
             members: record_members,
         });
     }
     Ok(())
+}
+
+/// What one constitutive group is granted: the raw candidate, the total
+/// accepted, and each member's share of it.
+fn grant_group<'a>(
+    field: &HydrologyField,
+    entries: &[CellWork],
+    members: &[HydrologyCellKey],
+    spec: &CoarseVertical,
+    buffers: &'a mut GroupBuffers,
+) -> Result<(i128, i128, &'a [CappedShare]), HydrologyError> {
+    let GroupBuffers {
+        weights,
+        ceilings,
+        capped,
+    } = buffers;
+    weights.clear();
+    ceilings.clear();
+    let mut group_from = WaterAccumulator::ZERO;
+    let mut group_limit = WaterAccumulator::ZERO;
+    let mut group_room = WaterAccumulator::ZERO;
+    let mut fraction = None;
+
+    for member in members {
+        let ground = field
+            .ground(member.cell_ordinal())
+            .ok_or(HydrologyError::ForcingTargetNotResident)?;
+        let entry = &entries[usize::from(member.cell_ordinal())];
+        let held = bucket_value(&entry.storage, spec.from);
+        let room =
+            bucket_value(&entry.storage, spec.to).remaining_below(bucket_capacity(ground, spec.to));
+        let (weight, ceiling) = match spec.process_kind {
+            process::INFILTRATION => {
+                let limit = ground.infiltration_limit_per_tick();
+                group_limit = group_limit.add_volume(limit)?;
+                let candidate = held.min(limit).min(room);
+                (candidate.as_i128(), candidate.as_i128())
+            }
+            _ => {
+                // All members of a group share one substrate, so one fraction.
+                fraction = Some(ground.percolation_fraction());
+                let raw = ground.percolation_fraction().apply_to_volume(held)?;
+                (raw.as_i128(), raw.min(room).as_i128())
+            }
+        };
+        group_from = group_from.add_volume(held)?;
+        group_room = group_room.add_volume(room)?;
+        weights.push(weight);
+        ceilings.push(ceiling);
+    }
+
+    let candidate = match spec.process_kind {
+        process::INFILTRATION => group_from
+            .get()
+            .min(group_limit.get())
+            .min(group_room.get()),
+        _ => match fraction {
+            Some(fraction) => fraction.apply_floor(group_from.get())?,
+            None => 0,
+        },
+    };
+    let accepted_total = clamp_to_allocatable(candidate, weights, ceilings)?;
+    let allocated = capped.allocate(accepted_total, weights, ceilings)?;
+    require_exact_grants(allocated.iter().map(|share| share.granted), accepted_total)?;
+    Ok((candidate, accepted_total, allocated))
 }
 
 fn substage_evapotranspiration<W: Witnessing>(

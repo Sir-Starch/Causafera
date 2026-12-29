@@ -15,6 +15,14 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P8d parallel unwitnessed tick
+
+- The remaining serial stages of an unwitnessed V10 tick (receiver reductions, conveyance, coarse
+  vertical passes, working-state collection, anchoring and trace installation) run over disjoint
+  parts on the field workers. Results do not depend on the number of workers. `field_scale` measures
+  a chosen rectangle: on 1,048,576 cells with 8 workers, p95 949 ms per tick and 3.67 GiB peak,
+  2.37x one worker on the median. A second hydrology batch of one tick is now refused.
+
 ### Detailed Development: Performance redesign, P6g V10 runtime summary
 
 - V10 sessions answer a runtime summary (`observer_scoped_summary`, wire query kind 7,

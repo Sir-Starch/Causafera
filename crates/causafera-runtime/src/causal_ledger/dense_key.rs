@@ -49,6 +49,13 @@ impl DenseKey {
         )
     }
 
+    /// Whether the two keys differ at most in their local ordinal.
+    pub(crate) fn same_operation(&self, other: &Self) -> bool {
+        self.substage == other.substage
+            && self.process_kind == other.process_kind
+            && self.carrier_key() == other.carrier_key()
+    }
+
     pub(crate) fn substage(&self) -> u8 {
         self.substage
     }

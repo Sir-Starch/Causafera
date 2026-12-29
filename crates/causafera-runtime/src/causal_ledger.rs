@@ -20,7 +20,7 @@ use causafera_core::{
     CausalEventDagProposal, CausalEventProposal, CausalEventProposalKey, CausalHandleTable,
     CausalTraceStore, EventAddressV1, Phase, SubjectRegistry,
 };
-use causafera_domains::HydrologyTransferReceipt;
+use causafera_domains::{HydrologyTransferReceipt, HydrologyWorkers};
 use causafera_geography::{HydrologyCarrierKey, HydrologyCellKey};
 use causafera_types::{EventKindId, SimulationTime, TraceId};
 
@@ -71,6 +71,12 @@ struct Continuation {
     /// Looked up and cleared, never iterated. Clearing keeps its memory, so a
     /// tick allocates nothing for the scopes it names.
     ordinals: HashMap<OrdinalScope, u32, scope_hasher::ScopeHashing>,
+    /// The tick a hydrology address was last counted in `ordinals`.
+    mapped_hydrology_tick: Option<u64>,
+    /// The tick a dense hydrology batch was last committed in. Such a batch
+    /// numbers its events without `ordinals`, so it is the only issuer of
+    /// hydrology addresses in its tick.
+    dense_hydrology_tick: Option<u64>,
     /// The table size at which unnamed handles are next collected.
     collect_above: usize,
 }
@@ -130,6 +136,10 @@ impl Continuation {
         (substage, process_kind, carrier_key): (u8, u32, &[u8]),
         derived: bool,
     ) -> Result<EventAddressV1, RuntimeError> {
+        if self.dense_hydrology_tick == Some(time.raw()) {
+            return Err(SECOND_HYDROLOGY_ISSUER);
+        }
+        self.mapped_hydrology_tick = Some(time.raw());
         let subject = self.subjects.id(carrier_key).unwrap_or(0);
         self.subject_address(time, (substage, process_kind, subject), derived)
     }
@@ -155,6 +165,12 @@ impl Continuation {
         )
     }
 }
+
+const SECOND_HYDROLOGY_ISSUER: RuntimeError =
+    RuntimeError::InvalidSnapshot("a dense hydrology batch is the only one of its tick");
+
+/// How many dense keys one thread names the carriers of at a time.
+const SUBJECT_PART: usize = 1 << 14;
 
 fn event_scope(time: SimulationTime, kind: EventKindId) -> Result<(u32, u32), RuntimeError> {
     let operation = u32::try_from(kind.raw())
@@ -440,6 +456,7 @@ impl CausalLedger {
         &mut self,
         time: SimulationTime,
         keys: impl IntoIterator<Item = &'a DenseKey>,
+        workers: &HydrologyWorkers,
     ) -> Result<Vec<TraceId>, RuntimeError> {
         let Some(state) = self
             .continuation
@@ -450,18 +467,49 @@ impl CausalLedger {
                 "only an unaudited session commits events without parents",
             ));
         };
+        let tick = Some(time.raw());
+        if state.dense_hydrology_tick == tick || state.mapped_hydrology_tick == tick {
+            return Err(SECOND_HYDROLOGY_ISSUER);
+        }
+        state.dense_hydrology_tick = tick;
         let keys: Vec<&DenseKey> = keys.into_iter().collect();
         // The keys ascend, so their carriers ascend in long runs.
-        let mut walk = state.subjects.walk();
-        let subjects: Vec<u64> = keys
-            .iter()
-            .map(|key| walk.id(key.carrier_key()).unwrap_or(0))
-            .collect();
+        let parts: Vec<&[&DenseKey]> = keys.chunks(SUBJECT_PART).collect();
+        let registry = &state.subjects;
+        let subjects = workers.map(&parts, |_, part| {
+            let mut walk = registry.walk();
+            Ok::<Vec<u64>, RuntimeError>(
+                part.iter()
+                    .map(|key| walk.id(key.carrier_key()).unwrap_or(0))
+                    .collect(),
+            )
+        })?;
+        // Keys that differ only in their local ordinal are adjacent and share
+        // a scope; a named carrier shares it with no other key.
+        let mut previous: Option<&DenseKey> = None;
+        let mut ordinal = 0;
         keys.into_iter()
-            .zip(subjects)
+            .zip(subjects.into_iter().flatten())
             .map(|(key, subject)| {
-                let named = (key.substage(), key.process_kind(), subject);
-                let address = state.subject_address(time, named, false)?;
+                let same = previous
+                    .replace(key)
+                    .is_some_and(|held| held.same_operation(key));
+                ordinal = if same { ordinal + 1 } else { 0 };
+                let address = if subject == 0 {
+                    // Carriers without a number share one subject, and their
+                    // keys need not be adjacent.
+                    let named = (key.substage(), key.process_kind(), subject);
+                    state.subject_address(time, named, false)?
+                } else {
+                    EventAddressV1 {
+                        completed_tick: time.raw(),
+                        stable_producer_id: HYDROLOGY_PRODUCER_ID,
+                        operation_schema_id: key.process_kind(),
+                        stable_subject_id: subject,
+                        operation_ordinal: ordinal,
+                        substage: u16::from(key.substage()),
+                    }
+                };
                 Ok(state.table.commit(address, &[])?)
             })
             .collect()
@@ -639,6 +687,8 @@ impl CausalLedger {
             // A refused tick is retried, so its ordinals start over.
             state.ordinals.clear();
             state.ordinal_tick = 0;
+            state.mapped_hydrology_tick = None;
+            state.dense_hydrology_tick = None;
             // Only fails with no tick open, and then there is nothing to undo.
             let _ = state.table.rollback();
         }
@@ -710,6 +760,8 @@ impl Continuation {
             subjects: SubjectRegistry::bootstrap(HYDROLOGY_SUBJECT_NAMESPACE, hydrology_carriers)?,
             ordinal_tick: 0,
             ordinals: HashMap::default(),
+            mapped_hydrology_tick: None,
+            dense_hydrology_tick: None,
         })
     }
 }
