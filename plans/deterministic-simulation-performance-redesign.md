@@ -2724,3 +2724,12 @@ the bound is refused. `zstd` and `zstd-sys` came from the local registry cache.
 Measured once on wet 9-chunk pages after 40 ticks, release: 4.69 MB of payload stored in 0.70 MB,
 5.6 ms to encode and 3.7 ms to decode. Pages are encoded when a checkpoint is written, not for the
 per-tick root.
+
+### P3j execution and P3 status (2026-12-29)
+
+`page_store_scale` writes and reads back a page set 4 MiB larger than the legacy 256 MiB envelope
+bound. It is a test of the page store alone; a world that large waits for P9.
+
+Open in P3: value and origin pages for domains other than hydrology, and therefore the physical
+root; change tracking, so every page is still encoded to learn which changed; and the scratch bound,
+because `continuation_pages` still builds the whole page set in memory before the store takes it.
