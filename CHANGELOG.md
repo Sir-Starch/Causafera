@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P5f audited ticks
+
+- Numbering the events of an audited V10 tick no longer builds ordered maps of cloned keys. A
+  replayed tick of the W9 session takes about 290 ms against 380 before; event numbering, addresses
+  and refusals are unchanged.
+
 ### Detailed Development: Performance redesign, P9e resolution plan memory
 
 - The kept hydrology resolution plan no longer stores a constitutive key for every cell. A

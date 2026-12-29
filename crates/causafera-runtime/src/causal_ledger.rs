@@ -12,7 +12,8 @@
 //! the same four came before it in the tick. Both taps derive it the same way.
 //! See `docs/rfc/RFC-PERSIST-003.md`, "Event addresses".
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
 use causafera_core::{
     CausalCommitError, CausalDagBatchLimits, CausalEffect, CausalEventDagCause,
@@ -542,7 +543,7 @@ impl CausalLedger {
                 .commit_dag_batch_for_transaction(time, phase, events, limits)?);
         };
         let mut ordered = events.iter().collect::<Vec<_>>();
-        ordered.sort_by_key(|event| event.key().clone());
+        ordered.sort_by(|left, right| left.key().cmp(right.key()));
         let mut pending = BTreeMap::new();
         for event in ordered {
             let derived = DERIVED_EVENT_KINDS.contains(&event.kind().raw());
@@ -816,68 +817,81 @@ fn record_dag(
 
 fn commit_in_key_order(
     table: &mut CausalHandleTable,
-    mut pending: BTreeMap<CausalEventProposalKey, (EventAddressV1, Vec<CausalEventDagCause>)>,
+    pending: BTreeMap<CausalEventProposalKey, (EventAddressV1, Vec<CausalEventDagCause>)>,
 ) -> Result<BTreeMap<CausalEventProposalKey, TraceId>, RuntimeError> {
-    let mut waiting = BTreeMap::<CausalEventProposalKey, usize>::new();
-    let mut dependents = BTreeMap::<CausalEventProposalKey, Vec<CausalEventProposalKey>>::new();
-    let mut ready = BTreeSet::new();
-    for (key, (_, causes)) in &pending {
-        let mut local = 0;
+    // The map hands the events over in key order, so a position stands for its
+    // key and nothing below has to copy or compare one twice.
+    let events = pending.into_iter().collect::<Vec<_>>();
+    let position = |key: &CausalEventProposalKey| {
+        events
+            .binary_search_by(|(held, _)| held.cmp(key))
+            .map_err(|_| RuntimeError::InvalidSnapshot("a batch names an event it does not hold"))
+    };
+    let mut waiting = vec![0_usize; events.len()];
+    let mut local_parents = Vec::new();
+    // One (parent, child) pair for every cause inside the batch.
+    let mut links = Vec::new();
+    for (child, (_, (_, causes))) in events.iter().enumerate() {
         for cause in causes {
-            let CausalEventDagCause::Local(parent) = cause else {
-                continue;
-            };
-            if !pending.contains_key(parent) {
-                return Err(RuntimeError::InvalidSnapshot(
-                    "a batch names an event it does not hold",
-                ));
-            }
-            dependents
-                .entry(parent.clone())
-                .or_default()
-                .push(key.clone());
-            local += 1;
-        }
-        if local == 0 {
-            ready.insert(key.clone());
-        } else {
-            waiting.insert(key.clone(), local);
-        }
-    }
-    let mut handles = BTreeMap::new();
-    while let Some(key) = ready.pop_first() {
-        let Some((address, causes)) = pending.remove(&key) else {
-            continue;
-        };
-        let parents = causes
-            .iter()
-            .map(|cause| match cause {
-                CausalEventDagCause::Existing(trace) => Ok(*trace),
-                CausalEventDagCause::Local(parent) => {
-                    handles
-                        .get(parent)
-                        .copied()
-                        .ok_or(RuntimeError::InvalidSnapshot(
-                            "a parent was not committed before its child",
-                        ))
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let handle = table.commit(address, &parents)?;
-        for dependent in dependents.remove(&key).unwrap_or_default() {
-            if let Some(left) = waiting.get_mut(&dependent) {
-                *left -= 1;
-                if *left == 0 {
-                    ready.insert(dependent);
-                }
+            if let CausalEventDagCause::Local(parent) = cause {
+                let parent = position(parent)?;
+                local_parents.push(parent);
+                links.push((parent, child));
+                waiting[child] += 1;
             }
         }
-        handles.insert(key, handle);
     }
-    if !pending.is_empty() {
-        return Err(RuntimeError::InvalidSnapshot("a batch is cyclic"));
+    links.sort_unstable();
+    let mut ready = waiting
+        .iter()
+        .enumerate()
+        .filter(|(_, left)| **left == 0)
+        .map(|(at, _)| Reverse(at))
+        .collect::<BinaryHeap<_>>();
+    // Where each event's local parents start, in the order they were listed.
+    let starts = waiting
+        .iter()
+        .scan(0, |end, count| {
+            let start = *end;
+            *end += count;
+            Some(start)
+        })
+        .collect::<Vec<_>>();
+    let mut handles = vec![None; events.len()];
+    let mut parents = Vec::new();
+    while let Some(Reverse(at)) = ready.pop() {
+        let (_, (address, causes)) = &events[at];
+        parents.clear();
+        let mut local = local_parents[starts[at]..].iter();
+        for cause in causes {
+            parents.push(match cause {
+                CausalEventDagCause::Existing(trace) => *trace,
+                CausalEventDagCause::Local(_) => local
+                    .next()
+                    .and_then(|&parent| handles[parent])
+                    .ok_or(RuntimeError::InvalidSnapshot(
+                    "a parent was not committed before its child",
+                ))?,
+            });
+        }
+        handles[at] = Some(table.commit(*address, &parents)?);
+        let first = links.partition_point(|&(parent, _)| parent < at);
+        for &(_, child) in links[first..].iter().take_while(|link| link.0 == at) {
+            waiting[child] -= 1;
+            if waiting[child] == 0 {
+                ready.push(Reverse(child));
+            }
+        }
     }
-    Ok(handles)
+    events
+        .into_iter()
+        .zip(handles)
+        .map(|((key, _), handle)| {
+            handle
+                .map(|handle| (key, handle))
+                .ok_or(RuntimeError::InvalidSnapshot("a batch is cyclic"))
+        })
+        .collect()
 }
 
 #[cfg(test)]

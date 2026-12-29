@@ -1732,7 +1732,8 @@ demands it left out, which needs the faces or a cached count with its own invali
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
   crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
   per-tick write counters). Input admission moves to the first input producer (D38).
-- [ ] P5: in progress; P5e streams a range of committed ticks (see "P5e execution"). P5d
+- [ ] P5: in progress; P5f made audited ticks cheaper and took the query gate readings (see
+  "P5f execution"). P5e streams a range of committed ticks (see "P5e execution"). P5d
   (`f5d26f0`) returns the typed evidence of a committed tick (see "P5d execution").
   P5b (`1c2ebd0`) added event, parent and child queries (see "P5b execution"). P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
@@ -2989,3 +2990,28 @@ Reaching it needs the vertical and conveyance passes and the handle commit made 
 single change delivers. The cost profile now names `hydrology.plan`, `hydrology.anchor` and
 `hydrology.install`.
 
+### P5f execution and query gate readings (2026-12-29)
+
+A replayed tick is an audited one, and numbering its events parents first and then by key was the
+largest cost that V10 alone paid: the batch was keyed by cloned keys in ordered maps and sets.
+`commit_dag` now sorts in place and `commit_in_key_order` works on positions, with the same numbering
+and the same refusals (`causal_ledger/tests.rs`,
+`a_batch_is_numbered_parents_first_and_then_by_key`). An audited replay tick of the W9 session fell
+from about 380 ms to about 290 ms (eight ticks, 3.1 s to 2.4 s). Full release suite: 1369 passed,
+0 failed, 6 ignored; the hydrology boundary audit 6 of 6; workspace clippy clean.
+
+Query gate readings, one machine, release, a W9 session of 127 ticks at interval 64, taken before
+this change (a few samples each, so none of them is a p95):
+
+| Gate | Target | Reading |
+| --- | --- | --- |
+| Cold witness page, 63 replayed ticks | <= 3 s | 1.17 to 1.37 s |
+| Job acknowledgment | <= 50 ms | 0.12 to 0.15 ms |
+| Cancellation after a safe slice boundary | <= 100 ms | checked before every replayed tick; request to return took 250 to 420 ms, up to one audited tick |
+| Heavy inspection, one looping replay worker | <= 20% | 6.7% and 11.6% |
+| Cached historical page | <= 50 ms | **fails**: there is no cache, a repeated query takes about 1.17 s |
+
+A tick far from its checkpoint costs what the cold page does (tick 100: 0.84 s); `event` took 1.26 s
+and `parents` over a 64-tick budget 2.5 s. Still open in P5: the bounded page cache, job
+deduplication, long ancestry, branch prefixes and subjective-time queries, and observer access to
+evidence.

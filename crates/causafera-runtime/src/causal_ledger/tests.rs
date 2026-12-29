@@ -1636,3 +1636,51 @@ fn collecting_after_every_tick_changes_nothing_that_is_saved() {
         }
     }
 }
+
+/// The order a batch is numbered in: a cause inside the batch first, and among
+/// events that wait for nothing, the least key. The store checks this for a
+/// full audit; a replay that only captures has nothing to check it.
+#[test]
+fn a_batch_is_numbered_parents_first_and_then_by_key() {
+    let key = |ordinal: u32| CausalEventProposalKey::new(1, ordinal, b"cell", 0).unwrap();
+    let address = |ordinal: u32| EventAddressV1 {
+        completed_tick: 1,
+        stable_producer_id: 1,
+        operation_schema_id: 1,
+        stable_subject_id: 0,
+        operation_ordinal: ordinal,
+        substage: 0,
+    };
+    let batch = |events: &[(u32, &[u32])]| {
+        events
+            .iter()
+            .map(|&(event, parents)| {
+                let causes = parents
+                    .iter()
+                    .map(|&parent| CausalEventDagCause::Local(key(parent)))
+                    .collect();
+                (key(event), (address(event), causes))
+            })
+            .collect::<BTreeMap<_, (_, Vec<_>)>>()
+    };
+
+    let mut table = CausalHandleTable::new();
+    let handles = commit_in_key_order(
+        &mut table,
+        batch(&[(1, &[3, 4]), (2, &[]), (3, &[4]), (4, &[]), (5, &[2])]),
+    )
+    .unwrap();
+    let numbered = (1..=5)
+        .map(|event| handles[&key(event)].raw())
+        .collect::<Vec<_>>();
+    // 2, then 4, which frees 3, which frees 1, which is below 5.
+    assert_eq!(numbered, [3, 0, 2, 1, 4]);
+
+    let refused = |events: &[(u32, &[u32])]| {
+        commit_in_key_order(&mut CausalHandleTable::new(), batch(events))
+            .err()
+            .map(|error| error.to_string())
+    };
+    assert!(refused(&[(1, &[9])]).unwrap().contains("does not hold"));
+    assert!(refused(&[(1, &[2]), (2, &[1])]).unwrap().contains("cyclic"));
+}
