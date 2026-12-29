@@ -6,7 +6,7 @@
 //! check. Transfers that another one superseded, and the aggregation events,
 //! exist only when a replay asks for them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use causafera_core::CausalEventProposalKey;
 use causafera_domains::{
@@ -50,48 +50,44 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
         },
     )?;
 
-    let cell_keys = tick
-        .cell_origins
-        .iter()
-        .map(|(cell, _, origin)| key(*origin, HydrologyCarrierKey::Cell(*cell)))
-        .collect::<Result<Vec<_>, _>>()?;
-    let edge_keys = tick
-        .edge_origins
-        .iter()
-        .map(|(edge, origin)| key(*origin, HydrologyCarrierKey::Edge(*edge)))
-        .collect::<Result<Vec<_>, _>>()?;
-    let conservation_key = key(
+    // One slot for each value that has to be anchored: cell buckets, then edges,
+    // then level changes, then the conservation check.
+    let mut keys = Vec::with_capacity(tick.cell_origins.len() + tick.edge_origins.len() + 1);
+    let mut cell_slots = Vec::with_capacity(tick.cell_origins.len());
+    let mut previous = None;
+    for (cell, _, origin) in &tick.cell_origins {
+        // One operation usually moves several buckets of a cell, which arrive
+        // together; `anchor` finds the repeats that do not.
+        if previous != Some((*cell, *origin)) {
+            keys.push(key(*origin, HydrologyCarrierKey::Cell(*cell))?);
+            previous = Some((*cell, *origin));
+        }
+        cell_slots.push(keys.len() - 1);
+    }
+    let first_edge = keys.len();
+    for (edge, origin) in &tick.edge_origins {
+        keys.push(key(*origin, HydrologyCarrierKey::Edge(*edge))?);
+    }
+    let first_representation = keys.len();
+    keys.extend(
+        inputs
+            .representations
+            .iter()
+            .map(|(_, event)| event.key.clone()),
+    );
+    keys.push(key(
         HydrologyOrigin {
             substage: substage::CONSERVATION,
             process_kind: process::CONSERVATION,
         },
         HydrologyCarrierKey::BatchNode(HYDROLOGY_BATCH_SEQUENCE_OBJECT_ID),
-    )?;
-    // One transfer moves several values, so keys repeat.
-    let keys = cell_keys
-        .iter()
-        .chain(&edge_keys)
-        .cloned()
-        .chain(
-            inputs
-                .representations
-                .iter()
-                .map(|(_, event)| event.key.clone()),
-        )
-        .chain([conservation_key.clone()])
-        .collect::<BTreeSet<_>>();
-    let traces = state.traces.commit_hydrology_dense(inputs.time, keys)?;
-    let trace = |key: &CausalEventProposalKey| -> Result<TraceId, RuntimeError> {
-        traces
-            .get(key)
-            .copied()
-            .ok_or(RuntimeError::HydrologyAnchorNotCommitted)
-    };
-    let conservation_trace = trace(&conservation_key)?;
+    )?);
+    let traces = anchor(state, inputs.time, &keys)?;
+    let conservation_trace = traces[keys.len() - 1];
 
     let mut after_fields = tick.after_state;
-    for ((cell, bucket, _), key) in tick.cell_origins.iter().zip(&cell_keys) {
-        let trace = trace(key)?;
+    for ((cell, bucket, _), &slot) in tick.cell_origins.iter().zip(&cell_slots) {
+        let trace = traces[slot];
         match bucket {
             HydrologyBucket::Surface => after_fields.install_surface_trace(*cell, trace)?,
             HydrologyBucket::Soil => after_fields.install_soil_trace(*cell, trace)?,
@@ -102,12 +98,17 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
     }
     after_fields.install_conservation_trace(conservation_trace);
     let mut after_conveyance = tick.after_conveyance;
-    for ((edge, _), key) in tick.edge_origins.iter().zip(&edge_keys) {
-        after_conveyance.install_edge_trace(*edge, trace(key)?)?;
+    for ((edge, _), &trace) in tick.edge_origins.iter().zip(&traces[first_edge..]) {
+        after_conveyance.install_edge_trace(*edge, trace)?;
     }
 
     let forcing = applied(&state.hydrology.forcing, &tick.applied_forcing)?;
-    let resolution = advanced_resolution(&state.hydrology, inputs.representations, &traces)?;
+    let level_traces = keys[first_representation..]
+        .iter()
+        .cloned()
+        .zip(traces[first_representation..].iter().copied())
+        .collect();
+    let resolution = advanced_resolution(&state.hydrology, inputs.representations, &level_traces)?;
     let next_node_id = state.hydrology.next_node_id;
     state.apply_hydrology_tick(crate::hydrology_undo::HydrologyTickUpdate {
         fields: after_fields,
@@ -118,6 +119,28 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
         conservation_trace,
         evidence: None,
     })
+}
+
+/// Commits each distinct key once, in key order, and returns the handle of
+/// every slot of `keys`.
+fn anchor(
+    state: &mut RuntimeState,
+    time: SimulationTime,
+    keys: &[CausalEventProposalKey],
+) -> Result<Vec<TraceId>, RuntimeError> {
+    let mut order = (0..keys.len()).collect::<Vec<_>>();
+    order.sort_unstable_by(|&left, &right| keys[left].cmp(&keys[right]));
+    let distinct = || order.chunk_by(|&left, &right| keys[left] == keys[right]);
+    let handles = state
+        .traces
+        .commit_hydrology_dense(time, distinct().map(|slots| &keys[slots[0]]))?;
+    let mut traces = vec![TraceId::new(0); keys.len()];
+    for (slots, handle) in distinct().zip(handles) {
+        for &slot in slots {
+            traces[slot] = handle;
+        }
+    }
+    Ok(traces)
 }
 
 fn key(

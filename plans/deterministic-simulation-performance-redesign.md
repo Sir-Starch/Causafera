@@ -1671,7 +1671,8 @@ sequence.
   `GroupCommit`, input admission and per-tick write counters remain.
 - [ ] P5: in progress; P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
-- [ ] P7: in progress; P7a (dense lateral routing) complete (see "P7a execution"). Taken before P6:
+- [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (anchor commit without maps)
+  complete (see "P7a execution" and "P7b execution"). Taken before P6:
   it depends on P2–P3 contracts and not on the API work.
 - [ ] P6, P8–P11: not started; mandatory dependency gates retained.
 
@@ -2416,3 +2417,14 @@ not measured.
 Still open in P7: vertical passes, conveyance and forcing still use maps (conveyance allocates per
 edge, forced cells per settlement); `numeric.rs` commit and install; redundant whole-state clones;
 thermal and mana paths; cached topology across ticks.
+
+### P7b execution (2026-12-29)
+
+The numeric tick names each anchored value by a slot in one key list, sorts an index over it and
+commits the distinct keys in key order; the two ordered maps and their key copies are gone. Handle
+order, addresses and saved state are unchanged: `runtime/tests/v10_reference.rs` (`828d15f`, recorded
+on the previous code) pins continuation roots and witnesses of three worlds.
+
+Evidence, same method as P7a, two alternating runs on a machine with other load: wet 9-chunk 29.0 and
+29.7 to 28.2 and 27.2 ms per tick, wet 1-chunk 2.45 to 2.35 ms. The gain is small; each anchored value
+still allocates its key and the table remains an ordered map.

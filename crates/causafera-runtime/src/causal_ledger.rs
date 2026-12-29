@@ -318,11 +318,13 @@ impl CausalLedger {
     /// their addresses agree. Nothing authoritative may order by a handle across
     /// a causal batch: handle order means something only inside a flat batch,
     /// where it is proposal-key order in every mode.
-    pub(crate) fn commit_hydrology_dense(
+    ///
+    /// `keys` must be strictly ascending; the handles come back in that order.
+    pub(crate) fn commit_hydrology_dense<'a>(
         &mut self,
         time: SimulationTime,
-        keys: BTreeSet<CausalEventProposalKey>,
-    ) -> Result<BTreeMap<CausalEventProposalKey, TraceId>, RuntimeError> {
+        keys: impl IntoIterator<Item = &'a CausalEventProposalKey>,
+    ) -> Result<Vec<TraceId>, RuntimeError> {
         let Some(state) = self
             .continuation
             .as_mut()
@@ -334,9 +336,8 @@ impl CausalLedger {
         };
         keys.into_iter()
             .map(|key| {
-                let address = state.hydrology_address(time, &key, false)?;
-                let handle = state.table.commit(address, &[])?;
-                Ok((key, handle))
+                let address = state.hydrology_address(time, key, false)?;
+                Ok(state.table.commit(address, &[])?)
             })
             .collect()
     }
