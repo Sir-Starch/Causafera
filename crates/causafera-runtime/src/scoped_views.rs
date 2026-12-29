@@ -2,10 +2,13 @@
 //! numbers. Each is the legacy projection with its trace fields renamed to
 //! positions in a table of the events it cites.
 
-use causafera_observer_api::{EventReference, ScopedWorldSnapshot};
+use causafera_core::StateFingerprint;
+use causafera_observer_api::{EventReference, ScopedRuntimeSummary, ScopedWorldSnapshot};
 use causafera_types::{SimulationTime, TraceId};
 
-use crate::{RuntimeError, RuntimeState};
+use crate::{
+    DigestSchemaVersion, HistoryDigest, PhysicalStateDigest, Runtime, RuntimeError, RuntimeState,
+};
 
 impl RuntimeState {
     pub(crate) fn observer_scoped_world_snapshot(
@@ -23,6 +26,50 @@ impl RuntimeState {
             world,
             events,
             audited: !self.traces.unaudited(),
+        })
+    }
+
+    pub(crate) fn observer_scoped_summary(
+        &mut self,
+        time: SimulationTime,
+        continuation_root: [u8; 32],
+        counted_from_tick: u64,
+    ) -> Result<ScopedRuntimeSummary, RuntimeError> {
+        // The legacy digests identify a V9 state and its trace store. A V10
+        // state is identified by its continuation root, so none is computed.
+        let schema_version = DigestSchemaVersion::new(0);
+        let fingerprint = StateFingerprint::new([0; 32]);
+        let mut summary = self
+            .snapshot_with(
+                time,
+                PhysicalStateDigest {
+                    schema_version,
+                    fingerprint,
+                },
+                HistoryDigest {
+                    schema_version,
+                    fingerprint,
+                },
+            )
+            .observer_snapshot();
+        summary.causal_trace_count = 0;
+        summary.latest_trace = TraceId::new(0);
+        let events = self.cite(summary.event_fields_mut())?;
+        // Positions follow addresses, not the order the handles were given in,
+        // and the wire takes dependencies ascending only.
+        let bootstrap = &mut summary.bootstrap;
+        for receipt in bootstrap
+            .receipts
+            .iter_mut()
+            .chain(&mut bootstrap.stage_seven)
+        {
+            receipt.dependency_traces.sort_unstable();
+        }
+        Ok(ScopedRuntimeSummary {
+            summary,
+            continuation_root,
+            counted_from_tick,
+            events,
         })
     }
 
@@ -59,5 +106,36 @@ impl RuntimeState {
             *field = TraceId::new(below as u64 + 1);
         }
         Ok(events)
+    }
+}
+
+impl Runtime {
+    /// The runtime summary of a V10 session. It encodes the whole state to name
+    /// it; a durable session has that name already.
+    pub fn observer_scoped_summary(&self) -> Result<ScopedRuntimeSummary, RuntimeError> {
+        let root = self.continuation_root()?;
+        self.scoped_summary_named(root)
+    }
+
+    /// As [`Self::observer_scoped_summary`], for the root the caller knows the
+    /// state by.
+    pub(crate) fn scoped_summary_named(
+        &self,
+        continuation_root: [u8; 32],
+    ) -> Result<ScopedRuntimeSummary, RuntimeError> {
+        let mut state = self.lock_state()?;
+        if let Some(error) = state.failure.clone() {
+            return Err(error);
+        }
+        if !state.traces.is_continuation() {
+            return Err(RuntimeError::InvalidSnapshot(
+                "only a V10 session names events by address",
+            ));
+        }
+        state.observer_scoped_summary(
+            self.current_time(),
+            continuation_root,
+            self.counted_from_tick,
+        )
     }
 }

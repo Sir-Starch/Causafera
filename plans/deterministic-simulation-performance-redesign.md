@@ -1743,7 +1743,8 @@ demands it left out, which needs the faces or a cached count with its own invali
   (`2e83288`, kept conveyance graph and handle order), P7f (`7d725a7`, no allocation per resident
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
-- [ ] P6: in progress; P6f adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
+- [ ] P6: in progress; P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
+  adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8: gate unresolved, workers off by default (see "P8 status"); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle
   commit and P8c (`069085f`) the conveyance and block lookups (see "P8a execution" to "P8c execution").
 - [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39). P9b adds
@@ -3058,3 +3059,23 @@ table.
 
 Still open in P6: the V10 summary and explanation views, the TypeScript codec and desktop
 application, summary provenance and `upgrade-to-v10` with its proof.
+
+### P6g execution: the V10 runtime summary (2026-12-29)
+
+`observer_scoped_summary` answers `ScopedRuntimeSummary` under query kind 7: the legacy summary with
+trace fields renamed as in P6f, the continuation root in place of the legacy digests (schema zero,
+neither digest computed), `causal_trace_count` and `latest_trace` zero because V10 numbers no events,
+and `counted_from_tick`. The activity counters are not part of the continuation, so a resumed session
+counts them from the tick it restored.
+
+A durable session now keeps the root of its last commit, so `continuation_root` and the summary no
+longer encode the whole state to name it. Dependency traces are sorted after renaming, the wire
+taking them ascending only.
+
+Evidence: `a_scoped_summary_is_the_legacy_summary_with_addresses` compares it with V9 for both
+worlds under both audit taps, activity counters included, round-trips it and the world projection
+through the wire, and checks a resumed session; `a_summary_carries_the_root_of_the_head_commit`
+covers a reopened durable session.
+
+Still open in P6: explanation views, the TypeScript codec and desktop application, and
+`upgrade-to-v10` with its proof.

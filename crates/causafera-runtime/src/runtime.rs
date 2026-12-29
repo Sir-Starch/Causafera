@@ -144,6 +144,9 @@ pub struct Runtime {
     /// the only test that could be written is one that asserts the refusal never
     /// happens — which is what the test named for it used to do.
     pub(crate) hydrology_section_budget: usize,
+    /// The tick this process started counting activity from: where it was
+    /// resumed, or zero.
+    pub(crate) counted_from_tick: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,6 +312,7 @@ impl Runtime {
             scheduler_registrations,
             snapshot_budget: causafera_persistence::MAX_TOTAL_SIZE,
             hydrology_section_budget: causafera_geography::MAX_HYDROLOGY_SECTION_BYTES,
+            counted_from_tick: 0,
         }
     }
 
@@ -3448,6 +3452,18 @@ impl RuntimeState {
     pub(crate) fn snapshot(&mut self, time: SimulationTime) -> RuntimeSnapshot {
         let _cost = causafera_core::cost_profile::span("runtime.summary");
 
+        let physical_state_digest = self.physical_state_digest(time);
+        let history_digest = self.history_digest();
+        self.snapshot_with(time, physical_state_digest, history_digest)
+    }
+
+    /// The read model under digests the caller has computed, or has not.
+    pub(crate) fn snapshot_with(
+        &mut self,
+        time: SimulationTime,
+        physical_state_digest: PhysicalStateDigest,
+        history_digest: HistoryDigest,
+    ) -> RuntimeSnapshot {
         let mana_total = self.mana.total_intensity();
         let mana_maximum = self.mana.maximum_intensity();
         let (resolution_relevance, resolution_level) = self
@@ -3457,8 +3473,6 @@ impl RuntimeState {
             .map(|state| (state.relevance, state.level))
             .unwrap_or((0, 0));
         let latest_trace = self.history.visible_head();
-        let physical_state_digest = self.physical_state_digest(time);
-        let history_digest = self.history_digest();
         let population_total = self
             .population_aggregates
             .values()

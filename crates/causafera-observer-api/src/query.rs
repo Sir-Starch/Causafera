@@ -62,6 +62,8 @@ pub enum QueryKind {
     ScopedFieldRaster = 5,
     /// The world projection of a V10 session, its events listed by address.
     ScopedWorldChunks = 6,
+    /// The runtime summary of a V10 session.
+    ScopedRuntimeSummary = 7,
 }
 
 impl TryFrom<u32> for QueryKind {
@@ -75,6 +77,7 @@ impl TryFrom<u32> for QueryKind {
             4 => Ok(Self::FieldRaster),
             5 => Ok(Self::ScopedFieldRaster),
             6 => Ok(Self::ScopedWorldChunks),
+            7 => Ok(Self::ScopedRuntimeSummary),
             value => Err(ObserverApiError::UnknownQueryKind(value)),
         }
     }
@@ -238,6 +241,113 @@ impl ScopedWorldSnapshot {
     pub fn event(&self, field: TraceId) -> Option<EventReference> {
         let position = usize::try_from(field.raw().checked_sub(1)?).ok()?;
         self.events.get(position).copied()
+    }
+}
+
+/// The runtime summary of a V10 session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopedRuntimeSummary {
+    /// Trace fields hold positions in `events`, as in [`ScopedWorldSnapshot`].
+    /// The digest schema and both digests are zero, a V10 session having
+    /// neither, and so are `causal_trace_count` and `latest_trace`, its events
+    /// not being numbered.
+    pub summary: ObserverSnapshot,
+    /// The identity of the state.
+    pub continuation_root: [u8; 32],
+    /// The activity counters of `summary` count what happened after this tick:
+    /// they are not saved, so a resumed session starts them again.
+    pub counted_from_tick: u64,
+    /// The events cited, ascending and without repeats.
+    pub events: Vec<EventReference>,
+}
+
+impl ScopedRuntimeSummary {
+    /// The event a trace field of `summary` stands for.
+    pub fn event(&self, field: TraceId) -> Option<EventReference> {
+        let position = usize::try_from(field.raw().checked_sub(1)?).ok()?;
+        self.events.get(position).copied()
+    }
+}
+
+impl ObserverSnapshot {
+    /// Every field that names an event, absent ones left out. `latest_trace` is
+    /// the head of the legacy trace numbering and is not among them.
+    pub fn event_fields_mut(&mut self) -> Vec<&mut TraceId> {
+        let Self {
+            time: _,
+            digest_schema_version: _,
+            physical_digest: _,
+            history_digest: _,
+            mana_total: _,
+            mana_maximum: _,
+            active_chunk_count: _,
+            resolution_relevance: _,
+            resolution_level: _,
+            causal_trace_count: _,
+            actor_count: _,
+            population_total: _,
+            physical_events: _,
+            mana_cell_changes: _,
+            mana_physical_effects: _,
+            resolution_transitions: _,
+            actor_actions_committed: _,
+            actor_actions_rejected: _,
+            population_births: _,
+            population_deaths: _,
+            population_movements: _,
+            bytes_per_chunk: _,
+            latest_trace: _,
+            thermal_total_cell_energy: _,
+            thermal_total_reservoir_budget: _,
+            thermal_active_chunk_count: _,
+            thermal_active_cell_count: _,
+            bootstrap,
+            hydrology,
+        } = self;
+        let ObserverBootstrapSummary {
+            schema_version: _,
+            plan_id: _,
+            world_seed: _,
+            stage_count: _,
+            complete: _,
+            configured_population: _,
+            configured_promotion_limit: _,
+            receipts,
+            stage_seven,
+        } = bootstrap;
+        let ObserverHydrologySummary {
+            schema_version: _,
+            total_surface: _,
+            total_soil: _,
+            total_groundwater: _,
+            total_conveyance: _,
+            latest_residual: _,
+            active_chunk_count: _,
+            latest_forcing,
+        } = hydrology;
+        let mut fields = Vec::new();
+        for ObserverBootstrapReceipt {
+            stage: _,
+            completed_at: _,
+            result: _,
+            completion_trace,
+            dependency_traces,
+        } in receipts.iter_mut().chain(stage_seven.iter_mut())
+        {
+            fields.push(completion_trace);
+            fields.extend(dependency_traces.iter_mut());
+        }
+        if let Some(ObserverHydrologyForcing {
+            tick: _,
+            forcing_id: _,
+            origin_trace,
+            accepted_source: _,
+            accepted_et: _,
+        }) = latest_forcing
+        {
+            fields.push(origin_trace);
+        }
+        fields
     }
 }
 

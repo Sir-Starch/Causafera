@@ -277,6 +277,7 @@ const RUNTIME: &[Field] = &[
     ("scheduler_registrations", Recipe, "Runtime::assemble"),
     ("snapshot_budget", Recipe, "fixed refusal limit"),
     ("hydrology_section_budget", Recipe, "fixed refusal limit"),
+    ("counted_from_tick", Telemetry, "where this process resumed"),
 ];
 
 /// Why authoritative code, or anything beside it, reads causal history.

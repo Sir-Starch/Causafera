@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P6g V10 runtime summary
+
+- V10 sessions answer a runtime summary (`observer_scoped_summary`, wire query kind 7,
+  `ScopedRuntimeSummary`) identified by the continuation root, with activity counted from
+  `counted_from_tick`. A durable session returns its continuation root without re-encoding its state.
+
 ### Detailed Development: Performance redesign, P6f V10 world projection
 
 - V10 sessions answer a world projection (`observer_scoped_world_snapshot`, wire query kind 6,

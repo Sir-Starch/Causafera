@@ -12,6 +12,10 @@ use causafera_core::{
 };
 use causafera_domains::HydrologyBucket;
 use causafera_geography::HydrologyCarrierKey;
+use causafera_observer_wire::{
+    decode_scoped_runtime_summary, decode_scoped_world_snapshot, encode_scoped_runtime_summary,
+    encode_scoped_world_snapshot,
+};
 use causafera_types::{
     ChartChunkCoord, ChunkCoord, EventId, EventKindId, SimulationTime, StateObjectKindId,
     StatePropertyId, TraceId,
@@ -1447,6 +1451,10 @@ fn a_scoped_world_is_the_legacy_world_with_addresses() {
                 *field = TraceId::new(event.completed_tick);
             }
             assert_eq!(world, expected, "{tap:?}");
+            assert_eq!(
+                decode_scoped_world_snapshot(&encode_scoped_world_snapshot(&found)),
+                Ok(found.clone())
+            );
             assert_eq!(cited.len(), found.events.len(), "every entry is cited");
             for (section, empty) in [
                 ("chunks", world.chunks.is_empty()),
@@ -1470,6 +1478,73 @@ fn a_scoped_world_is_the_legacy_world_with_addresses() {
         }
     }
     assert_eq!(shown.len(), 7, "never compared: {shown:?}");
+}
+
+/// A V10 summary counts what a V9 one counts. It has a continuation root in
+/// place of the legacy digests, names events by address and says from which
+/// tick its activity counters count.
+#[test]
+fn a_scoped_summary_is_the_legacy_summary_with_addresses() {
+    let mut named = 0;
+    for (config, tap) in [
+        sourced(production_loop_config(7)),
+        sourced(support_hydrology::wet_runtime_config()),
+    ]
+    .into_iter()
+    .flat_map(|config| [(config.clone(), AuditTap::Full), (config, AuditTap::None)])
+    {
+        let mut legacy = Runtime::new(config.clone()).expect("V9");
+        let mut continuation = Runtime::new_continuation(config, tap).expect("V10");
+        for _ in 0..4 {
+            legacy.advance_tick().expect("V9");
+            continuation.advance_tick().expect("V10");
+        }
+        let mut expected = legacy.snapshot().expect("V9").observer_snapshot();
+        let found = continuation.observer_scoped_summary().expect("V10");
+        assert_eq!(
+            found.continuation_root,
+            continuation.continuation_root().expect("root")
+        );
+        assert_eq!(found.counted_from_tick, 0);
+        assert!(found.events.windows(2).all(|pair| pair[0] < pair[1]));
+
+        expected.digest_schema_version = 0;
+        expected.physical_digest = [0; 32];
+        expected.history_digest = [0; 32];
+        expected.causal_trace_count = 0;
+        expected.latest_trace = TraceId::new(0);
+        let state = legacy.lock_state().expect("state");
+        for field in expected.event_fields_mut() {
+            let event = state.traces.event(*field).expect("read").expect("recorded");
+            *field = TraceId::new(event.time().raw());
+        }
+        let mut summary = found.summary.clone();
+        for field in summary.event_fields_mut() {
+            *field = TraceId::new(found.event(*field).expect("listed").completed_tick);
+            named += 1;
+        }
+        assert_eq!(summary, expected, "{tap:?}");
+        assert_eq!(
+            decode_scoped_runtime_summary(&encode_scoped_runtime_summary(&found)),
+            Ok(found.clone())
+        );
+        let receipts = &found.summary.bootstrap.receipts;
+        assert!(
+            receipts
+                .iter()
+                .any(|receipt| !receipt.dependency_traces.is_empty())
+        );
+
+        // A resumed session counts its activity from where it resumed.
+        let pages = continuation.continuation_pages().expect("pages");
+        let resumed = Runtime::from_continuation_pages(&pages).expect("resumed");
+        let resumed = resumed.observer_scoped_summary().expect("V10");
+        assert_eq!(resumed.counted_from_tick, 4);
+        assert_eq!(resumed.continuation_root, found.continuation_root);
+        assert_eq!(resumed.events, found.events);
+        assert_eq!(resumed.summary.physical_events, 0);
+    }
+    assert!(named > 0);
 }
 
 /// Every file below `root`, by relative path.

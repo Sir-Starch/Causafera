@@ -1749,6 +1749,7 @@ mod scoped_field_raster {
             vec![
                 QueryKind::ScopedFieldRaster as u32,
                 QueryKind::ScopedWorldChunks as u32,
+                QueryKind::ScopedRuntimeSummary as u32,
             ]
         );
         assert_eq!(QueryKind::try_from(5), Ok(QueryKind::ScopedFieldRaster));
@@ -1871,5 +1872,98 @@ mod scoped_world {
             decode_scoped_world_snapshot(&response.payload),
             Ok(world(2))
         );
+    }
+}
+
+/// The V10 runtime summary: a continuation root instead of the legacy digests.
+mod scoped_runtime_summary {
+    use causafera_observer_api::{
+        EventReference, ObserverBootstrapReceipt, ObserverSnapshot, QueryKind, ScopedRuntimeSummary,
+    };
+    use causafera_observer_wire::{
+        WireError, decode_scoped_runtime_summary, encode_observer_snapshot,
+        encode_scoped_runtime_summary,
+    };
+    use causafera_types::{SimulationTime, TraceId};
+
+    fn event(tick: u64) -> EventReference {
+        EventReference {
+            completed_tick: tick,
+            stable_producer_id: 3,
+            operation_schema_id: 7,
+            stable_subject_id: 9,
+            operation_ordinal: 0,
+            substage: 0,
+        }
+    }
+
+    fn summary(dependency: u64, latest: u64) -> ScopedRuntimeSummary {
+        let mut summary = ObserverSnapshot {
+            time: SimulationTime::new(8),
+            digest_schema_version: 0,
+            physical_digest: [0; 32],
+            history_digest: [0; 32],
+            mana_total: -3,
+            mana_maximum: 9,
+            active_chunk_count: 1,
+            resolution_relevance: 2,
+            resolution_level: 1,
+            causal_trace_count: 0,
+            actor_count: 4,
+            population_total: 7,
+            physical_events: 5,
+            mana_cell_changes: 1,
+            mana_physical_effects: 2,
+            resolution_transitions: 3,
+            actor_actions_committed: 4,
+            actor_actions_rejected: 5,
+            population_births: 6,
+            population_deaths: 7,
+            population_movements: 8,
+            bytes_per_chunk: 100,
+            latest_trace: TraceId::new(latest),
+            thermal_total_cell_energy: -11,
+            thermal_total_reservoir_budget: 12,
+            thermal_active_chunk_count: 1,
+            thermal_active_cell_count: 1024,
+            bootstrap: Default::default(),
+            hydrology: Default::default(),
+        };
+        summary.bootstrap.schema_version = 1;
+        summary.bootstrap.stage_count = 1;
+        summary.bootstrap.complete = true;
+        summary.bootstrap.receipts = vec![ObserverBootstrapReceipt {
+            stage: 1,
+            completed_at: SimulationTime::new(0),
+            result: [5; 32],
+            completion_trace: TraceId::new(1),
+            dependency_traces: vec![TraceId::new(dependency)],
+        }];
+        ScopedRuntimeSummary {
+            summary,
+            continuation_root: [7; 32],
+            counted_from_tick: 6,
+            events: vec![event(0), event(1)],
+        }
+    }
+
+    #[test]
+    fn a_scoped_summary_round_trips_and_its_positions_must_be_listed() {
+        let expected = summary(2, 0);
+        let encoded = encode_scoped_runtime_summary(&expected);
+        let decoded = decode_scoped_runtime_summary(&encoded).expect("canonical");
+        assert_eq!(decoded, expected);
+        assert_eq!(encode_scoped_runtime_summary(&decoded), encoded);
+        assert!(matches!(
+            decode_scoped_runtime_summary(&encode_scoped_runtime_summary(&summary(3, 0))),
+            Err(WireError::UnknownEventIndex(3))
+        ));
+        assert!(
+            decode_scoped_runtime_summary(&encode_scoped_runtime_summary(&summary(2, 1))).is_err()
+        );
+        assert!(
+            decode_scoped_runtime_summary(&encode_observer_snapshot(&expected.summary)).is_err()
+        );
+        assert_eq!(QueryKind::try_from(7), Ok(QueryKind::ScopedRuntimeSummary));
     }
 }

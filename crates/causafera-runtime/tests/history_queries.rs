@@ -552,3 +552,27 @@ fn a_full_cache_lets_go_of_the_tick_asked_about_longest_ago() {
     assert_eq!(ask(5).witnesses, early.witnesses);
     assert!(ask(5).replayed_ticks > 0);
 }
+
+/// Polling a durable session names the state by the root of its commit, and a
+/// reopened one counts its activity from the checkpoint it replayed from.
+#[test]
+fn a_summary_carries_the_root_of_the_head_commit() {
+    let directory = Directory::new("summary");
+    let live = session(&directory);
+    let mut runtime = Runtime::new_continuation(config(), AuditTap::None).unwrap();
+    for _ in 0..TICKS {
+        runtime.advance_tick().unwrap();
+    }
+    let root = runtime.continuation_root().unwrap();
+    assert_eq!(live.continuation_root().unwrap(), root);
+    let summary = live.observer_scoped_summary().unwrap();
+    assert_eq!(summary.continuation_root, root);
+    assert_eq!(summary.counted_from_tick, 0);
+    drop(live);
+
+    let opened = DurableSession::open(&directory.0).unwrap();
+    let summary = opened.observer_scoped_summary().unwrap();
+    assert_eq!(summary.continuation_root, root);
+    assert_eq!(opened.continuation_root().unwrap(), root);
+    assert_eq!(summary.counted_from_tick, TICKS / INTERVAL * INTERVAL);
+}

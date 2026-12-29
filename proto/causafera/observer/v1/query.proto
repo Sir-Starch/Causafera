@@ -13,6 +13,8 @@ enum QueryKind {
   QUERY_KIND_SCOPED_FIELD_RASTER = 5;
   // The world projection of a V10 session; see ScopedWorldSnapshot.
   QUERY_KIND_SCOPED_WORLD_CHUNKS = 6;
+  // The runtime summary of a V10 session; see ScopedRuntimeSummary.
+  QUERY_KIND_SCOPED_RUNTIME_SUMMARY = 7;
 }
 message QueryRequest {
   uint64 request_id = 1;
@@ -307,6 +309,19 @@ message ScopedFieldRaster {
   repeated uint32 cell_events = 3;
   // One-based position of the event that produced the field, zero for none.
   uint32 generation_event = 4;
+}
+
+// The answer to QUERY_KIND_SCOPED_RUNTIME_SUMMARY.
+message ScopedRuntimeSummary {
+  // Trace fields hold one-based positions in events. The digest schema, both
+  // digests, causal_trace_count and latest_trace_id are zero: a V10 session has
+  // no legacy digest and numbers no events.
+  RuntimeSummary summary = 1;
+  // Ascending, without repeats.
+  repeated EventReference events = 2;
+  bytes continuation_root = 3;
+  // The activity counters count what happened after this tick.
+  uint64 counted_from_tick = 4;
 }
 
 // The answer to QUERY_KIND_SCOPED_WORLD_CHUNKS.

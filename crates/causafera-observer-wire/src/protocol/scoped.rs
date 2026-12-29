@@ -5,12 +5,15 @@
 
 use std::collections::BTreeMap;
 
-use causafera_observer_api::{EventReference, ScopedFieldRaster, ScopedWorldSnapshot};
+use causafera_observer_api::{
+    EventReference, ScopedFieldRaster, ScopedRuntimeSummary, ScopedWorldSnapshot,
+};
 use causafera_types::TraceId;
 
 use super::{
-    Cursor, WIRE_LEN, WIRE_VARINT, WireError, decode_field_raster, decode_world_snapshot,
-    encode_field_raster, encode_world_snapshot, field_bytes, field_varint, to_u32, varint,
+    Cursor, WIRE_LEN, WIRE_VARINT, WireError, decode_field_raster, decode_observer_snapshot,
+    decode_world_snapshot, encode_field_raster, encode_observer_snapshot, encode_world_snapshot,
+    field_bytes, field_varint, to_u32, varint,
 };
 
 fn encode_event(event: &EventReference) -> Vec<u8> {
@@ -182,20 +185,79 @@ pub fn decode_scoped_world_snapshot(bytes: &[u8]) -> Result<ScopedWorldSnapshot,
         }
     }
     let mut world = world.ok_or(WireError::MissingField(1))?;
-    // Every trace field present names an entry of the table.
-    let listed = events.len() as u64;
-    for position in world
-        .event_fields_mut()
-        .into_iter()
-        .map(|field| TraceId::raw(*field))
-    {
-        if position == 0 || position > listed {
-            return Err(WireError::UnknownEventIndex(position));
-        }
-    }
+    listed(world.event_fields_mut(), events.len())?;
     Ok(ScopedWorldSnapshot {
         world,
         events,
         audited: audited.unwrap_or(false),
+    })
+}
+
+/// Every trace field present names an entry of the table.
+fn listed(fields: Vec<&mut TraceId>, entries: usize) -> Result<(), WireError> {
+    for position in fields.into_iter().map(|field| field.raw()) {
+        if position == 0 || position > entries as u64 {
+            return Err(WireError::UnknownEventIndex(position));
+        }
+    }
+    Ok(())
+}
+
+pub fn encode_scoped_runtime_summary(scoped: &ScopedRuntimeSummary) -> Vec<u8> {
+    let mut out = Vec::new();
+    field_bytes(&mut out, 1, &encode_observer_snapshot(&scoped.summary));
+    for event in &scoped.events {
+        field_bytes(&mut out, 2, &encode_event(event));
+    }
+    field_bytes(&mut out, 3, &scoped.continuation_root);
+    field_varint(&mut out, 4, scoped.counted_from_tick);
+    out
+}
+
+pub fn decode_scoped_runtime_summary(bytes: &[u8]) -> Result<ScopedRuntimeSummary, WireError> {
+    let mut cursor = Cursor::new(bytes);
+    let mut summary = None;
+    let mut events = Vec::new();
+    let mut root = None;
+    let mut counted_from = None;
+    while !cursor.is_empty() {
+        let (number, wire) = cursor.key()?;
+        match (number, wire) {
+            (1, WIRE_LEN) => {
+                if summary
+                    .replace(decode_observer_snapshot(cursor.bytes()?)?)
+                    .is_some()
+                {
+                    return Err(WireError::DuplicateField(number));
+                }
+            }
+            (2, WIRE_LEN) => events.push(decode_event(cursor.bytes()?)?),
+            (3, WIRE_LEN) => {
+                let held = cursor.bytes()?;
+                let digest = <[u8; 32]>::try_from(held)
+                    .map_err(|_| WireError::InvalidDigestLength(held.len()))?;
+                if root.replace(digest).is_some() {
+                    return Err(WireError::DuplicateField(number));
+                }
+            }
+            (4, WIRE_VARINT) => {
+                if counted_from.replace(cursor.varint()?).is_some() {
+                    return Err(WireError::DuplicateField(number));
+                }
+            }
+            _ => cursor.skip(wire)?,
+        }
+    }
+    let mut summary = summary.ok_or(WireError::MissingField(1))?;
+    // A V10 session numbers no events, so the legacy head means nothing here.
+    if summary.latest_trace != TraceId::new(0) {
+        return Err(WireError::UnexpectedFieldForSchema(1));
+    }
+    listed(summary.event_fields_mut(), events.len())?;
+    Ok(ScopedRuntimeSummary {
+        summary,
+        continuation_root: root.ok_or(WireError::MissingField(3))?,
+        counted_from_tick: counted_from.unwrap_or(0),
+        events,
     })
 }

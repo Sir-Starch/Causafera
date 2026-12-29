@@ -114,6 +114,7 @@ impl Runtime {
         }
         let mut runtime = Self::assemble(&config, state);
         runtime.restore_time(completed);
+        runtime.counted_from_tick = completed.raw();
         Ok(runtime)
     }
 }

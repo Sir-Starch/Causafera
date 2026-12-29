@@ -94,6 +94,8 @@ pub struct DurableSession {
     commits: Option<Commits>,
     checkpoint_interval: u64,
     pages: PageStore,
+    /// The continuation root of the last committed tick.
+    root: [u8; 32],
     /// Replayed ticks kept for repeated queries.
     pub(crate) replayed: ReplayCache,
     opened: Option<OpenReport>,
@@ -162,6 +164,7 @@ impl DurableSession {
             checkpoint_interval,
             commits: Some(Commits::Direct(Box::new(journal))),
             pages,
+            root: genesis.root,
             opened: None,
             last_write: WriteReport::pages(genesis, 1),
             lost: false,
@@ -201,6 +204,7 @@ impl DurableSession {
                 "the checkpoint holds another world's recipe",
             ));
         }
+        let root = tail.last().unwrap_or(checkpoint).record.continuation_root;
         for entry in replayed {
             runtime.advance_tick()?;
             if runtime.continuation_root()? != entry.record.continuation_root {
@@ -214,6 +218,7 @@ impl DurableSession {
             checkpoint_interval: journal.identity().checkpoint_interval,
             commits: Some(Commits::Direct(Box::new(journal))),
             pages,
+            root,
             opened: Some(opened),
             last_write: WriteReport::default(),
             lost: false,
@@ -349,7 +354,16 @@ impl DurableSession {
     /// The identity of the continuation at the last committed tick.
     pub fn continuation_root(&self) -> Result<[u8; 32], RuntimeError> {
         self.check()?;
-        self.runtime.continuation_root()
+        Ok(self.root)
+    }
+
+    /// The summary at the last committed tick, under the root already computed
+    /// for its commit.
+    pub fn observer_scoped_summary(
+        &self,
+    ) -> Result<causafera_observer_api::ScopedRuntimeSummary, RuntimeError> {
+        self.check()?;
+        self.runtime.scoped_summary_named(self.root)
     }
 
     /// Reads the directory once everything committed is durable.
@@ -397,6 +411,7 @@ impl DurableSession {
             None => return Err(RuntimeError::DurabilityLost),
         }
         self.last_write = written;
+        self.root = root;
         Ok(())
     }
 }

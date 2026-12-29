@@ -18,8 +18,8 @@ use causafera_observer_api::{
     MaterialSurfaceGateDelta, MaterialSurfaceThermalDelta, OBSERVER_PROTOCOL_V1,
     ObserverBootstrapReceipt, ObserverBootstrapSummary, ObserverChunkSummary, ObserverFieldRaster,
     ObserverHydrologyForcing, ObserverHydrologySummary, ObserverQuery, ObserverResponse,
-    ObserverSnapshot, ObserverWorldSnapshot, QueryKind, QueryStatus, ScopedWorldSnapshot,
-    StreamEnvelope, StreamKind, THERMAL_DELTA_SCHEMA_V1, ThermalFieldDelta,
+    ObserverSnapshot, ObserverWorldSnapshot, QueryKind, QueryStatus, ScopedRuntimeSummary,
+    ScopedWorldSnapshot, StreamEnvelope, StreamKind, THERMAL_DELTA_SCHEMA_V1, ThermalFieldDelta,
     validate_hydrology_carrier_key,
 };
 use causafera_types::{ChunkId, ExperimentId, SimulationTime, TraceId};
@@ -28,8 +28,8 @@ use thiserror::Error;
 mod scoped;
 
 pub use scoped::{
-    decode_scoped_field_raster, decode_scoped_world_snapshot, encode_scoped_field_raster,
-    encode_scoped_world_snapshot,
+    decode_scoped_field_raster, decode_scoped_runtime_summary, decode_scoped_world_snapshot,
+    encode_scoped_field_raster, encode_scoped_runtime_summary, encode_scoped_world_snapshot,
 };
 
 const WIRE_VARINT: u8 = 0;
@@ -96,6 +96,14 @@ impl ProtocolHandler {
             .insert(QueryKind::WorldChunks, encode_world_snapshot(snapshot));
     }
 
+    pub fn set_scoped_runtime_summary(&mut self, summary: &ScopedRuntimeSummary) {
+        self.current_time = summary.summary.time;
+        self.payloads.insert(
+            QueryKind::ScopedRuntimeSummary,
+            encode_scoped_runtime_summary(summary),
+        );
+    }
+
     pub fn set_scoped_world_snapshot(&mut self, snapshot: &ScopedWorldSnapshot) {
         self.current_time = snapshot.world.time;
         self.payloads.insert(
@@ -115,6 +123,7 @@ impl ProtocolHandler {
                 vec![
                     QueryKind::ScopedFieldRaster as u32,
                     QueryKind::ScopedWorldChunks as u32,
+                    QueryKind::ScopedRuntimeSummary as u32,
                 ]
             } else {
                 vec![
