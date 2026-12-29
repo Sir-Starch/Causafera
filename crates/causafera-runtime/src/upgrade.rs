@@ -142,7 +142,7 @@ fn carry_over(
     source_copied();
     let (runtime, recovery) = Runtime::open_bundle(staging)?;
     if recovery.lost.is_some() {
-        return refused("the bundle lost ticks; resume it first");
+        return refused("the bundle lost ticks; resume it for at least one tick first");
     }
     let fork_tick = runtime.current_time().raw();
     if fork_tick == 0 {

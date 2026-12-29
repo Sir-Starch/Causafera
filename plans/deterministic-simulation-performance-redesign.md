@@ -3172,4 +3172,7 @@ Two refusals the P6 acceptance names had no test. `an_upgrade_refuses_a_moving_s
 writes to the source between the copy and the comparison (a file appearing and one disappearing),
 through a hook `upgrade::upgrade` now takes, and alters every byte and the length of a proof. Both
 behaviours already held. With the comparison removed the test fails on the first case. A bundle that
-lost ticks, a large bundle and segment-by-segment verification of the source remain untested.
+lost ticks was tested afterwards
+(`an_upgrade_refuses_a_bundle_that_lost_ticks_until_it_is_resumed`): it is refused, opening and
+saving does not clear it, and one resumed tick does, so the refusal now says to run at least one. A
+large bundle and segment-by-segment verification of the source remain untested.

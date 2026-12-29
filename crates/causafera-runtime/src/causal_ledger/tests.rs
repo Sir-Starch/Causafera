@@ -1743,6 +1743,57 @@ fn an_upgraded_bundle_goes_on_as_the_v9_run_does() {
     assert!(descendants > 0, "no state named a descendant of the anchor");
 }
 
+/// A crash that lost ticks leaves a bundle whose end is not what its user
+/// last saw, so it is resumed before it is carried over.
+#[test]
+fn an_upgrade_refuses_a_bundle_that_lost_ticks_until_it_is_resumed() {
+    let root = std::env::temp_dir().join(format!("causafera-upgrade-lost-{}", std::process::id()));
+    let (source, destination) = (root.join("v9"), root.join("v10"));
+    let group = crate::BundleOptions {
+        durability: causafera_persistence::DurabilityMode::GroupCommit,
+        ..crate::BundleOptions::default()
+    };
+    // A group may be published before the crash, which then loses nothing, so
+    // crash until one is caught unpublished.
+    let lost = (0..32).any(|_| {
+        let _ = std::fs::remove_dir_all(&root);
+        let mut bundle =
+            Runtime::create_bundle(RuntimeConfig::new(85), &source, group).expect("a bundle");
+        bundle.run_ticks(2).expect("first ticks");
+        bundle.save_bundle().expect("saved");
+        bundle.run_ticks(1).expect("a tick after the save");
+        bundle.simulate_crash();
+        matches!(
+            crate::upgrade_bundle_to_v10(&source, &destination, 3),
+            Err(RuntimeError::Upgrade(reason)) if reason.contains("lost ticks")
+        )
+    });
+    assert!(lost, "no crash lost a tick");
+    let untouched = files(&source);
+    assert!(crate::upgrade_bundle_to_v10(&source, &destination, 3).is_err());
+    assert_eq!(files(&source), untouched);
+
+    // Opening and saving leaves the unpublished frames where they are; a tick
+    // writes over them.
+    let (mut resumed, _) = Runtime::open_bundle(&source).expect("open");
+    resumed.save_bundle().expect("saved");
+    drop(resumed);
+    let Err(RuntimeError::Upgrade(reason)) = crate::upgrade_bundle_to_v10(&source, &destination, 3)
+    else {
+        panic!("upgraded without a tick after the crash");
+    };
+    assert!(reason.contains("at least one tick"), "{reason}");
+
+    let (mut resumed, _) = Runtime::open_bundle(&source).expect("open");
+    resumed.run_ticks(1).expect("a tick");
+    resumed.save_bundle().expect("saved");
+    let tick = resumed.current_time().raw();
+    drop(resumed);
+    let proof = crate::upgrade_bundle_to_v10(&source, &destination, 3).expect("upgraded");
+    assert_eq!(proof.fork_tick, tick);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A source written while it is being carried over is refused and leaves no
 /// history, and a proof that was altered anywhere is not read.
 #[test]
