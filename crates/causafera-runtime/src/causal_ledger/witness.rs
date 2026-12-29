@@ -14,6 +14,7 @@ use causafera_domains::{
 use causafera_types::{EventKindId, TraceId};
 
 use super::DERIVED_EVENT_KINDS;
+use super::evidence::{TickEvidence, TransferEvents};
 use crate::{
     MaterialSurfaceGateTransition, MaterialSurfaceThermalTransition, MaterialSurfaceTransition,
     RuntimeError, RuntimeState,
@@ -41,6 +42,8 @@ pub(super) struct Recorded {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Capture {
     witnesses: Vec<Witness>,
+    pub(super) transfer_events: Vec<TransferEvents>,
+    pub(super) evidence: TickEvidence,
     /// V9 aggregation events are no V10 event: whoever cites one cites its
     /// causes instead.
     derived: BTreeMap<TraceId, Vec<EventAddressV1>>,
@@ -54,26 +57,13 @@ impl Capture {
         handle: TraceId,
         event: Recorded,
     ) -> Result<(), RuntimeError> {
-        let address = |held| {
-            table.address(held).ok_or(RuntimeError::InvalidSnapshot(
-                "a witness cites an event with no address",
-            ))
-        };
-        let mut causes = Vec::with_capacity(event.causes.len());
-        for cause in event.causes {
-            match self.derived.get(&cause) {
-                Some(behind) => causes.extend_from_slice(behind),
-                None => causes.push(address(cause)?),
-            }
-        }
-        causes.sort_unstable();
-        causes.dedup();
+        let causes = self.causes(table, &event.causes)?;
         if DERIVED_EVENT_KINDS.contains(&event.kind.raw()) {
             self.derived.insert(handle, causes);
             return Ok(());
         }
         self.witnesses.push(Witness {
-            address: address(handle)?,
+            address: address(table, handle)?,
             phase: event.phase,
             kind: event.kind,
             causes,
@@ -82,11 +72,38 @@ impl Capture {
         Ok(())
     }
 
-    /// The tick's witnesses in address order.
-    pub(super) fn finish(mut self) -> Vec<Witness> {
-        self.witnesses.sort_by_key(|witness| witness.address);
-        self.witnesses
+    /// The addresses behind `parents`, in order and without repeats.
+    pub(super) fn causes(
+        &self,
+        table: &CausalHandleTable,
+        parents: &[TraceId],
+    ) -> Result<Vec<EventAddressV1>, RuntimeError> {
+        let mut causes = Vec::with_capacity(parents.len());
+        for &cause in parents {
+            match self.derived.get(&cause) {
+                Some(behind) => causes.extend_from_slice(behind),
+                None => causes.push(address(table, cause)?),
+            }
+        }
+        causes.sort_unstable();
+        causes.dedup();
+        Ok(causes)
     }
+
+    /// The tick's witnesses in address order, and its evidence.
+    pub(super) fn finish(mut self) -> (Vec<Witness>, TickEvidence) {
+        self.witnesses.sort_by_key(|witness| witness.address);
+        (self.witnesses, self.evidence)
+    }
+}
+
+pub(super) fn address(
+    table: &CausalHandleTable,
+    held: TraceId,
+) -> Result<EventAddressV1, RuntimeError> {
+    table.address(held).ok_or(RuntimeError::InvalidSnapshot(
+        "a witness cites an event with no address",
+    ))
 }
 
 /// The evidence a state holds beside its continuation. A witnessed tick starts
@@ -121,6 +138,31 @@ impl RuntimeState {
             material_thermal_transitions: take(&mut self.material_surface_thermal_transitions),
         }
     }
+    /// Turns the evidence of an open witnessed tick into claims while every
+    /// event it names is still held. Does nothing outside one.
+    pub(crate) fn witness_evidence(&mut self) -> Result<(), RuntimeError> {
+        let Some(state) = self.traces.continuation.as_deref() else {
+            return Ok(());
+        };
+        let Some(capture) = state.capture.as_ref() else {
+            return Ok(());
+        };
+        let evidence = self.typed_evidence(
+            &capture.transfer_events,
+            |parents| capture.causes(&state.table, parents),
+            |held| address(&state.table, held),
+        )?;
+        if let Some(capture) = self
+            .traces
+            .continuation
+            .as_deref_mut()
+            .and_then(|state| state.capture.as_mut())
+        {
+            capture.evidence = evidence;
+        }
+        Ok(())
+    }
+
     pub(crate) fn put_back_evidence(&mut self, held: HeldEvidence) {
         self.hydrology.receipts = held.hydrology_receipts;
         self.hydrology.conservation_receipts = held.hydrology_conservation;

@@ -163,7 +163,8 @@ fn event(
         pages,
         (tick, tick),
         cancel,
-        &mut |entry, mut witnesses| {
+        &mut |entry, observed| {
+            let mut witnesses = observed.witnesses;
             if let Ok(position) = witnesses.binary_search_by_key(&address, |held| held.address) {
                 found = EventLookup::Found {
                     witness: witnesses.swap_remove(position),
@@ -220,7 +221,8 @@ fn parents(
         ticks_left -= u64::from(!own);
         let room = budget.results.get() - resolved.len();
         let mut found = false;
-        cancelled = walk(journal, pages, (tick, tick), cancel, &mut |_, witnesses| {
+        cancelled = walk(journal, pages, (tick, tick), cancel, &mut |_, observed| {
+            let witnesses = observed.witnesses;
             found = true;
             let (taken, left) = wanted.split_at(room.min(wanted.len()));
             resolved.extend(
@@ -265,7 +267,8 @@ fn search(
             pages,
             (from.tick, end),
             cancel,
-            &mut |entry, witnesses| {
+            &mut |entry, observed| {
+                let witnesses = observed.witnesses;
                 let tick = entry.record.tick;
                 if tick == parent.completed_tick
                     && witnesses

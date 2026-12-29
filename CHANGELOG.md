@@ -23,6 +23,8 @@ This project follows a structured changelog format. Each entry includes:
 - CORE, RUNTIME: a V10 commit resolves its event references in one pass over the handle table.
 - RUNTIME (experimental): a durable session answers for an event, its causes and, page by page, its
   effects, from verified replay, stating how far each search looked.
+- RUNTIME (experimental): `DurableSession::evidence` rebuilds what a committed tick moved and refused
+  (water, heat and material surfaces, with conservation) and names every cause by event address.
 - CLI (experimental): `create --history-format v10`, `open`, `resume`, `history` and
   `archive verify --full` for V10 histories.
 - GEOGRAPHY, CORE: a wet 9-chunk V10 tick went from about 17.2 to 13.6 ms by keeping the conveyance

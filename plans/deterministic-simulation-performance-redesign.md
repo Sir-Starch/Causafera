@@ -1699,7 +1699,8 @@ page, root or later tick reads them.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
   crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
   per-tick write counters). Input admission moves to the first input producer (D38).
-- [ ] P5: in progress; P5b (`1c2ebd0`) added event, parent and child queries (see "P5b execution"). P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
+- [ ] P5: in progress; P5d returns the typed evidence of a committed tick (see "P5d execution").
+  P5b (`1c2ebd0`) added event, parent and child queries (see "P5b execution"). P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
 - [x] P7: P7a (`8ea970c`, dense lateral routing), P7b (`7c58ed4`, anchor commit without maps), P7c
   (`8c9a8e0`, kept resolution plan and terrain), P7d (conveyance without per-edge maps), P7e
@@ -2749,3 +2750,24 @@ now requires each witness to equal the fully recorded event: address, phase, kin
 addresses and effects with their fingerprints, over the production loop, a wet and a rained-on
 world for six ticks and nine wet chunks for two. RED on the wet world at tick 2: the witness of a
 coarse process targeted node 3 and the record node 797 (D40).
+
+### P5d execution (2026-12-29)
+
+`DurableSession::evidence(tick, cancel)` and `Runtime::advance_tick_evidenced` return a
+`TickEvidence`: hydrology transfers with requested, accepted and unaccepted amounts, thermal
+transfers with rejected injections and material intake, both conservation receipts, boundary
+records and the three material surface transitions (`runtime/src/causal_ledger/evidence.rs`). Every
+reference is an `EventAddressV1`; no handle leaves the replay. The claims are translated at the end
+of the witnessed tick, before unused handles are collected, because collection keeps only what a
+later tick reads. Hydrology notes which events its receipts' proposals became while the tick is open.
+
+Evidence: over the four worlds of P5c the claims equal what a FullAudit session retains, field by
+field and with its handles turned into addresses, and every kind of claim is compared at least once,
+refused water among them. A cell's last change of the tick is one of the events named for it or the
+settlement citing one; pairing receipts with events in reverse order fails the test. Archive answers
+equal live ones over eight ticks and carry the journal's commit root.
+
+A tick's evidence is complete, so a claim it does not list did not happen in that tick. Not recorded
+by any producer, and therefore not answered: a demand of zero, and forcing that was never scheduled.
+Still open in P5: ranges, caching, job deduplication, CLI and observer access to evidence, and the
+coverage of long ancestry, branch prefixes and subjective-time queries.

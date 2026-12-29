@@ -62,7 +62,10 @@ pub use bootstrap::*;
 pub use bounded_snapshot::*;
 pub use bundle::{BundleOptions, BundleRecovery, BundleSave, CheckpointCadence, LostLogicalRange};
 pub use carrier::*;
-pub use causal_ledger::{AuditTap, Witness};
+pub use causal_ledger::{
+    AuditTap, HydrologyTransferEvidence, MaterialContactEvidence, MaterialExchangeEvidence,
+    MaterialGateEvidence, ThermalReservoirEvidence, ThermalTransferEvidence, TickEvidence, Witness,
+};
 mod continuation_pages;
 pub use config::*;
 pub use digests::*;
@@ -73,7 +76,8 @@ pub use event_order::{
 };
 pub use experiment::*;
 pub use historical_replay::{
-    ChildCursor, ChildPage, ChildStop, EventLookup, Parents, QueryBudget, TickWitnesses,
+    ChildCursor, ChildPage, ChildStop, EventLookup, HistoricalEvidence, Parents, QueryBudget,
+    TickWitnesses,
 };
 pub use history_transaction::{HistoryCommitPhase, RuntimeHistoryResume};
 pub use hydrology::*;

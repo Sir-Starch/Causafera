@@ -1,7 +1,7 @@
 //! A V10 session must compute exactly what a V9 session computes, causes
 //! included, while reading nothing from history.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -10,6 +10,8 @@ use causafera_core::{
     HistoryAnchorFields, HistoryDurability, HistoryError, HistoryFrontier, HistoryPage,
     HistoryQuery, HistoryRecord, OwnedCausalRecord, Phase, StateFingerprint,
 };
+use causafera_domains::HydrologyBucket;
+use causafera_geography::HydrologyCarrierKey;
 use causafera_types::{
     ChartChunkCoord, ChunkCoord, EventId, EventKindId, SimulationTime, StateObjectKindId,
     StatePropertyId, TraceId,
@@ -1027,6 +1029,266 @@ fn witnesses_are_the_events_the_full_audit_records() {
             }
         }
     }
+}
+
+/// A replayed tick's evidence is what the eager session retains, with every
+/// reference turned into the address of the same event.
+#[test]
+fn evidence_is_what_the_full_audit_session_retains() {
+    // Claims seen of each kind, so that no comparison passes by being empty.
+    let mut seen = BTreeMap::<&str, usize>::new();
+    for (name, config, ticks) in [
+        ("production loop", sourced(production_loop_config(7)), 6_u64),
+        ("wet", sourced(support_hydrology::wet_runtime_config()), 6),
+        ("rain", support_hydrology::enabled_runtime_config(), 6),
+        (
+            "nine wet chunks",
+            crate::hydrology_benchmark_config(1, crate::ActiveChunkShape::Area, true, true),
+            2,
+        ),
+    ] {
+        let mut full = Runtime::new_continuation(config.clone(), AuditTap::Full).expect("full");
+        let mut watched = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+        for tick in 1..=ticks {
+            let first = full.state.lock().expect("state").traces.next_trace_id();
+            full.advance_tick().expect("full");
+            let (witnesses, evidence) = watched.advance_tick_evidenced().expect("evidenced");
+            let at = format!("{name} tick {tick}");
+            let state = full.state.lock().expect("state");
+            let address = |trace| state.traces.address(trace).expect("an address");
+            let witnessed = witnesses
+                .iter()
+                .map(|witness| witness.address)
+                .collect::<BTreeSet<_>>();
+            let this_tick = |trace: TraceId| trace.raw() >= first;
+
+            let batch = state
+                .hydrology
+                .receipts
+                .last_key_value()
+                .filter(|(trace, _)| this_tick(**trace));
+            let receipts = batch.map_or(&[][..], |(_, receipts)| receipts);
+            assert_eq!(evidence.hydrology_transfers.len(), receipts.len(), "{at}");
+            let mut moved = BTreeMap::<_, BTreeSet<_>>::new();
+            for (found, receipt) in evidence.hydrology_transfers.iter().zip(receipts) {
+                assert_eq!(
+                    (found.process_kind, found.source, found.source_bucket),
+                    (
+                        receipt.process_kind(),
+                        receipt.source(),
+                        receipt.source_bucket()
+                    ),
+                    "{at}"
+                );
+                assert_eq!(
+                    (found.target, found.target_bucket),
+                    (receipt.target(), receipt.target_bucket()),
+                    "{at}"
+                );
+                assert_eq!(
+                    [
+                        found.requested,
+                        found.accepted,
+                        found.unaccepted,
+                        found.source_before,
+                        found.source_after,
+                        found.target_before,
+                        found.target_after,
+                    ],
+                    [
+                        receipt.requested(),
+                        receipt.accepted(),
+                        receipt.unaccepted(),
+                        receipt.source_before(),
+                        receipt.source_after(),
+                        receipt.target_before(),
+                        receipt.target_after(),
+                    ],
+                    "{at}"
+                );
+                let mut causes = receipt
+                    .causal_parents()
+                    .iter()
+                    .map(|&parent| address(parent))
+                    .collect::<Vec<_>>();
+                causes.sort_unstable();
+                causes.dedup();
+                assert_eq!(found.causes, causes, "{at}");
+                assert_eq!(
+                    found.forcing_origin,
+                    receipt.forcing_origin().map(address),
+                    "{at}"
+                );
+                for (event, key) in [
+                    (found.transfer_event, receipt.transfer_event()),
+                    (found.storage_event, receipt.storage_event()),
+                ] {
+                    assert_eq!(event.is_some(), key.is_some(), "{at}");
+                    assert!(event.is_none_or(|event| witnessed.contains(&event)), "{at}");
+                }
+                for (carrier, bucket) in [
+                    (found.source, found.source_bucket),
+                    (found.target, found.target_bucket),
+                ] {
+                    if let HydrologyCarrierKey::Cell(cell) = carrier {
+                        moved.entry((cell, bucket)).or_default().extend(
+                            [found.transfer_event, found.storage_event]
+                                .into_iter()
+                                .flatten(),
+                        );
+                    }
+                }
+                *seen.entry("hydrology transfer").or_default() += 1;
+                if found.unaccepted.get() > 0 {
+                    *seen.entry("unaccepted water").or_default() += 1;
+                }
+            }
+            // A cell's last change of this tick is one of the events the
+            // receipts name for it, or the settlement citing them.
+            for ((cell, bucket), events) in &moved {
+                let cell = state.hydrology.fields.cell(*cell).expect("an active cell");
+                let trace = match bucket {
+                    HydrologyBucket::Surface => cell.surface_last_change(),
+                    HydrologyBucket::Soil => cell.soil_last_change(),
+                    HydrologyBucket::Groundwater => cell.groundwater_last_change(),
+                    _ => continue,
+                };
+                if this_tick(trace) {
+                    let last = address(trace);
+                    let found = witnesses
+                        .binary_search_by_key(&last, |witness| witness.address)
+                        .map(|position| &witnesses[position])
+                        .expect("an event of this tick");
+                    assert!(
+                        events.contains(&last)
+                            || found.causes.iter().any(|cause| events.contains(cause)),
+                        "{at} {bucket:?}"
+                    );
+                    *seen.entry("stored in a cell").or_default() += 1;
+                }
+            }
+            assert_eq!(
+                evidence.hydrology_conservation,
+                batch.map(|(trace, _)| state.hydrology.conservation_receipts[trace]),
+                "{at}"
+            );
+
+            let thermal = state
+                .thermal_receipts
+                .last_key_value()
+                .filter(|(trace, _)| this_tick(**trace));
+            let receipts = thermal.map_or(&[][..], |(_, receipts)| receipts);
+            assert_eq!(evidence.thermal_transfers.len(), receipts.len(), "{at}");
+            for (found, receipt) in evidence.thermal_transfers.iter().zip(receipts) {
+                assert_eq!(
+                    (found.cell, found.pre_state, found.post_state),
+                    (receipt.cell, receipt.pre_state, receipt.post_state),
+                    "{at}"
+                );
+                assert_eq!(found.cell_change, receipt.cell_change_trace_id.map(address));
+                assert_eq!(found.faces, receipt.faces, "{at}");
+                assert_eq!(found.material, receipt.material, "{at}");
+                assert_eq!(found.reservoirs.len(), receipt.reservoirs.len(), "{at}");
+                for (found, record) in found.reservoirs.iter().zip(&receipt.reservoirs) {
+                    assert_eq!(
+                        (
+                            found.id,
+                            found.scheduled_injection,
+                            found.accepted_injection,
+                            found.rejected_injection,
+                            found.transfer_event,
+                        ),
+                        (
+                            record.id,
+                            record.scheduled_injection,
+                            record.accepted_injection,
+                            record.rejected_injection,
+                            record.transfer_trace_id.map(address),
+                        ),
+                        "{at}"
+                    );
+                    *seen.entry("reservoir transfer").or_default() += 1;
+                }
+                *seen.entry("thermal transfer").or_default() += 1;
+            }
+            assert_eq!(
+                evidence.thermal_conservation,
+                thermal.map(|(trace, _)| state.thermal_conservation_receipts[trace]),
+                "{at}"
+            );
+            assert_eq!(
+                evidence.thermal_boundaries, state.thermal_boundary_records,
+                "{at}"
+            );
+
+            let expected = state
+                .material_surface_transitions
+                .iter()
+                .filter(|transition| this_tick(transition.transition_trace))
+                .map(|transition| crate::MaterialContactEvidence {
+                    id: transition.id,
+                    occurred_at: transition.occurred_at,
+                    before_condition: transition.before_condition,
+                    after_condition: transition.after_condition,
+                    mana_total: transition.mana_total,
+                    contact: transition.contact_trace.map(address),
+                    mana_effect: transition.mana_effect_trace.map(address),
+                    transition: address(transition.transition_trace),
+                })
+                .collect::<Vec<_>>();
+            *seen.entry("material contact").or_default() += expected.len();
+            assert_eq!(evidence.material_contacts, expected, "{at}");
+            let expected = state
+                .material_surface_gate_transitions
+                .iter()
+                .filter(|transition| this_tick(transition.transition_trace))
+                .map(|transition| crate::MaterialGateEvidence {
+                    id: transition.id,
+                    occurred_at: transition.occurred_at,
+                    before_active: transition.before_active,
+                    after_active: transition.after_active,
+                    local_mana_before: transition.local_mana_before,
+                    local_mana_after: transition.local_mana_after,
+                    local_mana: address(transition.local_mana_trace),
+                    contact: transition.contact_trace.map(address),
+                    transition: address(transition.transition_trace),
+                })
+                .collect::<Vec<_>>();
+            *seen.entry("material gate").or_default() += expected.len();
+            assert_eq!(evidence.material_gates, expected, "{at}");
+            let expected = state
+                .material_surface_thermal_transitions
+                .iter()
+                .filter(|transition| this_tick(transition.transition_trace))
+                .map(|transition| crate::MaterialExchangeEvidence {
+                    id: transition.id,
+                    occurred_at: transition.occurred_at,
+                    before_retained: transition.before_retained,
+                    after_retained: transition.after_retained,
+                    cell_pre_state: transition.cell_pre_state,
+                    signed_flux: transition.signed_flux,
+                    cell: address(transition.cell_trace),
+                    transition: address(transition.transition_trace),
+                })
+                .collect::<Vec<_>>();
+            *seen.entry("material exchange").or_default() += expected.len();
+            assert_eq!(evidence.material_exchanges, expected, "{at}");
+        }
+    }
+    let missing = [
+        "hydrology transfer",
+        "unaccepted water",
+        "stored in a cell",
+        "thermal transfer",
+        "reservoir transfer",
+        "material contact",
+        "material gate",
+        "material exchange",
+    ]
+    .into_iter()
+    .filter(|kind| seen.get(kind).copied().unwrap_or(0) == 0)
+    .collect::<Vec<_>>();
+    assert!(missing.is_empty(), "never compared: {missing:?} ({seen:?})");
 }
 
 /// Every tick issues handles, and a saved session keeps only those its state

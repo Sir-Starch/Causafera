@@ -394,6 +394,9 @@ impl HydrologyRuntimeSystem {
         let after_resolution = advanced_resolution(&state.hydrology, representations, &traces)?;
 
         drop(anchors_cost);
+        state
+            .traces
+            .note_transfer_events(proposal.transfer_receipts(), &traces)?;
         let evidence = hydrology_tick_evidence(
             self.next_time,
             proposal,

@@ -394,19 +394,27 @@ impl Runtime {
     /// Commits one tick of an unaudited V10 session and returns why each of its
     /// events happened. The committed state is that of [`Self::advance_tick`].
     pub fn advance_tick_witnessed(&mut self) -> Result<Vec<crate::Witness>, RuntimeError> {
+        Ok(self.advance_tick_evidenced()?.0)
+    }
+
+    /// As [`Self::advance_tick_witnessed`], with the typed evidence of what the
+    /// tick moved.
+    pub fn advance_tick_evidenced(
+        &mut self,
+    ) -> Result<(Vec<crate::Witness>, crate::TickEvidence), RuntimeError> {
         let held = {
             let mut state = self.lock_state()?;
             state.traces.capture_witnesses()?;
             state.hold_evidence()
         };
         let committed = self.advance_tick();
-        let witnesses = {
+        let observed = {
             let mut state = self.lock_state()?;
             state.put_back_evidence(held);
             state.traces.take_witnesses()
         };
         committed?;
-        Ok(witnesses)
+        Ok(observed)
     }
 
     fn commit_next_tick(&mut self) -> Result<(), RuntimeError> {
@@ -438,6 +446,9 @@ impl Runtime {
         if state.advanced_through != self.scheduler.current_time() {
             return Err(RuntimeError::PhaseDesynchronized);
         }
+        // Before the collection below: it keeps what a later tick reads, and
+        // no later tick reads evidence.
+        state.witness_evidence()?;
         // Only a completed tick is collected: the handles of an open one can
         // still be undone. A refusal means the state names an event the table
         // lost, so the session cannot go on.

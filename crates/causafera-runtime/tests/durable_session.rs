@@ -296,6 +296,37 @@ fn a_committed_tick_can_be_explained_from_the_archive() {
     assert_eq!(session.continuation_root().unwrap(), uninterrupted(9));
 }
 
+/// What a committed tick moved and refused is rebuilt the same way, and is what
+/// a session watching that tick live would have been told.
+#[test]
+fn the_evidence_of_a_committed_tick_comes_from_the_archive() {
+    let directory = Directory::new("evidence");
+    let session = created(&directory, 8);
+    let mut live = Runtime::new_continuation(config(), AuditTap::None).unwrap();
+    for tick in 1..=8 {
+        let (_, expected) = live.advance_tick_evidenced().unwrap();
+        assert!(!expected.hydrology_transfers.is_empty(), "tick {tick}");
+        let answer = session.evidence(tick, &mut || false).unwrap().unwrap();
+        assert_eq!(answer.tick, tick);
+        assert_eq!(answer.evidence, expected, "tick {tick}");
+        assert!(answer.replayed_ticks <= INTERVAL, "tick {tick}");
+        assert_eq!(
+            answer.commit_root,
+            session
+                .witnesses(tick, &mut || false)
+                .unwrap()
+                .unwrap()
+                .commit_root
+        );
+    }
+    assert!(matches!(
+        session.evidence(9, &mut || false),
+        Err(RuntimeError::NoSuchTick { tick: 9 })
+    ));
+    assert!(session.evidence(8, &mut || true).unwrap().is_none());
+    assert_eq!(session.continuation_root().unwrap(), uninterrupted(8));
+}
+
 /// A session whose ticks are durable in batches. The interval is long, so that
 /// checkpoints do not close every batch early.
 fn grouping(directory: &Directory, interval: u64) -> DurableSession {

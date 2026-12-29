@@ -19,6 +19,7 @@ use causafera_core::{
     CausalEventDagProposal, CausalEventProposal, CausalEventProposalKey, CausalHandleTable,
     CausalTraceStore, EventAddressV1, Phase, SubjectRegistry,
 };
+use causafera_domains::HydrologyTransferReceipt;
 use causafera_geography::{HydrologyCarrierKey, HydrologyCellKey};
 use causafera_types::{EventKindId, SimulationTime, TraceId};
 
@@ -29,9 +30,14 @@ use crate::pattern_history::trace_descends_from;
 use crate::{RuntimeError, RuntimeState};
 
 mod dense_key;
+mod evidence;
 mod scope_hasher;
 mod witness;
 pub(crate) use dense_key::DenseKey;
+pub use evidence::{
+    HydrologyTransferEvidence, MaterialContactEvidence, MaterialExchangeEvidence,
+    MaterialGateEvidence, ThermalReservoirEvidence, ThermalTransferEvidence, TickEvidence,
+};
 pub use witness::Witness;
 
 /// The namespace of the registry that numbers hydrology's carriers.
@@ -301,11 +307,29 @@ impl CausalLedger {
         Ok(())
     }
 
-    pub(crate) fn take_witnesses(&mut self) -> Vec<Witness> {
+    pub(crate) fn take_witnesses(&mut self) -> (Vec<Witness>, TickEvidence) {
         self.continuation
             .as_mut()
             .and_then(|state| state.capture.take())
-            .map_or_else(Vec::new, witness::Capture::finish)
+            .map_or_else(Default::default, witness::Capture::finish)
+    }
+
+    /// Notes which of `committed` moved each receipt's water, if a witnessed
+    /// tick is open.
+    pub(crate) fn note_transfer_events(
+        &mut self,
+        receipts: &[HydrologyTransferReceipt],
+        committed: &BTreeMap<CausalEventProposalKey, TraceId>,
+    ) -> Result<(), RuntimeError> {
+        if let Some(capture) = self
+            .continuation
+            .as_mut()
+            .and_then(|state| state.capture.as_mut())
+        {
+            capture.transfer_events =
+                evidence::transfer_events(receipts, |key| committed.get(key).copied())?;
+        }
+        Ok(())
     }
 
     /// Commits events of a numeric tick, which have no parent lists, in the
