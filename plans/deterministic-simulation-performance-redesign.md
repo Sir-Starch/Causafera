@@ -2933,3 +2933,22 @@ Not done in P9: bootstrap is not streamed (a million-cell world is built in memo
 about 7 GB when a second copy is resumed beside it), a rectangle cannot grow during a world's life,
 and there is no certificate beyond the empty donor and empty block.
 
+### First W9 reading of the V10 durable session (2026-12-29)
+
+`DurableSession` on the nine-chunk conductive wet recipe (`hydrology_benchmark_config(1, Area,
+true, true)`), checkpoint interval 64, on the local NVMe filesystem, release, ticks 1 to 100 with
+cold start included, two runs of each durability, which agreed to 0.01 s:
+
+| Gate | Budget | EveryTick | GroupCommit |
+| --- | --- | --- | --- |
+| 100 ticks | <= 3.0 s | 1.68 s | 1.51 s |
+| Per tick p95 (median) | <= 30 ms | 20.0 (16.2) ms | 18 (14.4) ms |
+| Final save | <= 500 ms | 82 ms | 84 ms |
+| Clean saved-head open | <= 1000 ms | 29 ms | 30 ms |
+| Directory after 100 ticks | <= 64 MiB | 1.6 MiB | 1.6 MiB |
+
+One GroupCommit run of 1000 ticks: 13.2 s, p95 14.8 ms, 9.5 MiB (budget 128 MiB). The largest tick
+of each run, 90 to 96 ms, was not attributed. This is two runs on a machine that had just been
+loaded, not the protocol's repeated campaign: no confidence intervals, no peak memory, no query,
+observer or zero-old-history-read measurements. The executor package is not counted in the bytes.
+
