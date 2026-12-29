@@ -9,7 +9,7 @@ use causafera_persistence::{
 };
 use causafera_runtime::{
     ActiveChunkShape, AuditTap, Durability, DurableSession, Runtime, RuntimeConfig, RuntimeError,
-    hydrology_benchmark_config,
+    WriteReport, hydrology_benchmark_config,
 };
 
 const INTERVAL: u64 = 3;
@@ -387,4 +387,37 @@ fn leaving_the_grouping_mode_forces_what_was_queued() {
     session.advance_tick().unwrap();
     session.flush().unwrap();
     assert_eq!(session.durable_tick().unwrap(), 6);
+}
+
+#[test]
+fn a_session_reports_what_each_tick_wrote() {
+    let directory = Directory::new("writes");
+    let mut session = DurableSession::create(&directory.0, config(), INTERVAL).unwrap();
+    for tick in 1..=2 * INTERVAL {
+        session.advance_tick().unwrap();
+        let written = session.last_write();
+        assert_eq!(written.journal_rows, 1);
+        if tick % INTERVAL == 0 {
+            assert!(written.pages_written > 0);
+            assert!(written.page_bytes > 0);
+        } else {
+            assert_eq!(
+                written,
+                WriteReport {
+                    journal_rows: 1,
+                    ..WriteReport::default()
+                }
+            );
+        }
+    }
+    session.advance_tick().unwrap();
+    session.save().unwrap();
+    let saved = session.last_write();
+    assert_eq!(saved.journal_rows, 0);
+    assert!(saved.pages_written > 0);
+    // Saving the same head again finds every page already there.
+    session.save().unwrap();
+    let again = session.last_write();
+    assert_eq!(again.pages_written, 0);
+    assert_eq!(again.pages_reused, saved.pages_written + saved.pages_reused);
 }

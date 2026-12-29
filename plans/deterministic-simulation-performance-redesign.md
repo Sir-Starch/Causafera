@@ -1668,7 +1668,8 @@ sequence.
   execution" and "P3c execution").
 - [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
   complete, P4c (`55ba0c3`, crash matrix) and P4d (save, open report, scrub) complete;
-  P4e added `GroupCommit`. Input admission and per-tick write counters remain.
+  P4e (`2a5936f`) added `GroupCommit`. P4f added per-tick write
+  counters. Input admission remains, deferred until something produces external input.
 - [ ] P5: in progress; P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
 - [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (`7c58ed4`, anchor commit without maps)
@@ -2505,3 +2506,13 @@ The release workspace suite (all features, thousand-tick case skipped) passed 13
 ignored, with clippy and fmt clean; the stalled-writer test was added after that run, which the
 persistence suite (150 passed, 1 ignored) and its clippy cover. Not run: the thousand-tick case and
 `xtask ci`.
+
+### P4f execution (2026-12-29)
+
+`DurableSession::last_write` returns the journal rows, pages written, pages reused and encoded page
+and manifest bytes of the last `advance_tick` or `save`. A tick between checkpoints writes one row
+and no page. SQLite's own WAL bytes are not reported.
+
+Input admission is deferred, not done: no session accepts external input, every commit records the
+empty batch, and `require_applicable` refuses any other. Admission, ordering and deduplication are
+written together with the first producer of such input.

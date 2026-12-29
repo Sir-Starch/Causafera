@@ -13,7 +13,7 @@ use std::path::Path;
 use causafera_persistence::group_commit::GroupJournal;
 use causafera_persistence::{
     Journal, JournalEntry, JournalError, JournalIdentity, JournalTick, Page, PageStore,
-    PageStoreError, ScrubError, ScrubReport, failpoint, page_tree_root,
+    PageStoreError, PageWrite, ScrubError, ScrubReport, failpoint, page_tree_root,
 };
 
 use crate::{AuditTap, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary, TickWitnesses};
@@ -34,6 +34,29 @@ pub struct OpenReport {
     pub pages_read: u64,
     /// Page payload bytes.
     pub bytes_read: u64,
+}
+
+/// What one [`DurableSession::advance_tick`] or [`DurableSession::save`]
+/// wrote. Under [`Durability::Group`] its row may still be queued.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WriteReport {
+    pub journal_rows: u64,
+    pub pages_written: u64,
+    /// Pages the store already held with these bytes.
+    pub pages_reused: u64,
+    /// Encoded page objects and manifest.
+    pub page_bytes: u64,
+}
+
+impl WriteReport {
+    fn pages(written: PageWrite, journal_rows: u64) -> Self {
+        Self {
+            journal_rows,
+            pages_written: written.written_pages as u64,
+            pages_reused: written.reused_pages as u64,
+            page_bytes: written.written_bytes,
+        }
+    }
 }
 
 /// When a completed tick is made durable.
@@ -71,6 +94,7 @@ pub struct DurableSession {
     checkpoint_interval: u64,
     pages: PageStore,
     opened: Option<OpenReport>,
+    last_write: WriteReport,
     /// Set when memory is ahead of the journal.
     lost: bool,
 }
@@ -90,14 +114,14 @@ impl DurableSession {
         let runtime = Runtime::new_continuation(config, AuditTap::None)?;
         let pending = Journal::reserve(directory)?;
         let pages = PageStore::open(directory)?;
-        let genesis = pages.write(&runtime.continuation_pages()?)?.root;
+        let genesis = pages.write(&runtime.continuation_pages()?)?;
         let journal = pending.start(
             JournalIdentity {
                 executor_recipe: executor_recipe(&runtime)?,
                 trace_registry: crate::event_order::v10_trace_registry_digest(),
                 checkpoint_interval,
             },
-            record(runtime.current_time().raw(), genesis),
+            record(runtime.current_time().raw(), genesis.root),
         )?;
         Ok(Self {
             runtime,
@@ -105,6 +129,7 @@ impl DurableSession {
             commits: Some(Commits::Direct(Box::new(journal))),
             pages,
             opened: None,
+            last_write: WriteReport::pages(genesis, 1),
             lost: false,
         })
     }
@@ -155,6 +180,7 @@ impl DurableSession {
             commits: Some(Commits::Direct(Box::new(journal))),
             pages,
             opened: Some(opened),
+            last_write: WriteReport::default(),
             lost: false,
         })
     }
@@ -162,6 +188,11 @@ impl DurableSession {
     /// What [`Self::open`] read; `None` for a created session.
     pub fn open_report(&self) -> Option<OpenReport> {
         self.opened
+    }
+
+    /// What the last tick or save wrote; nothing for a session just opened.
+    pub fn last_write(&self) -> WriteReport {
+        self.last_write
     }
 
     /// Changes when later ticks are made durable. Leaving
@@ -226,6 +257,7 @@ impl DurableSession {
             Some(Commits::Grouped(group)) => group.with(Journal::checkpoint_head)??,
             None => return Err(RuntimeError::DurabilityLost),
         }
+        self.last_write = WriteReport::pages(written, 0);
         Ok(())
     }
 
@@ -294,10 +326,16 @@ impl DurableSession {
         failpoint::reach("tick.computed").map_err(PageStoreError::from)?;
         let pages: Vec<Page> = self.runtime.continuation_pages()?;
         let checkpoint = tick.is_multiple_of(self.checkpoint_interval);
-        let root = if checkpoint {
-            self.pages.write(&pages)?.root
+        let (root, written) = if checkpoint {
+            let written = self.pages.write(&pages)?;
+            (written.root, WriteReport::pages(written, 1))
         } else {
-            page_tree_root(&pages.iter().map(|page| (page.key, page.digest())).collect())
+            let digests = pages.iter().map(|page| (page.key, page.digest())).collect();
+            let row_only = WriteReport {
+                journal_rows: 1,
+                ..WriteReport::default()
+            };
+            (page_tree_root(&digests), row_only)
         };
         match self.commits.as_mut() {
             Some(Commits::Direct(journal)) => {
@@ -306,6 +344,7 @@ impl DurableSession {
             Some(Commits::Grouped(group)) => group.submit(record(tick, root), checkpoint)?,
             None => return Err(RuntimeError::DurabilityLost),
         }
+        self.last_write = written;
         Ok(())
     }
 }
