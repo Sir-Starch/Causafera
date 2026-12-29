@@ -243,7 +243,7 @@ impl HydrologyRuntimeSystem {
                     resolution: &resolution,
                     resolution_policy: hydrology.resolution_policy,
                     previous_conservation: hydrology.fields.conservation_last_change(),
-                    limits: HydrologyEvolutionLimits::default(),
+                    limits: evolution_limits(state.traces.table().is_some()),
                     forcing_origin: state.traces.forcing_origin_identity(),
                 },
             )?
@@ -784,6 +784,20 @@ fn evaluated_resolution(
         );
     }
     Ok(evaluated)
+}
+
+/// The bounds one tick is solved within.
+///
+/// A legacy history persists a receipt for every transfer, and its cap on a
+/// tick's transfers is for those. A V10 session persists none, so it is held
+/// only to what the largest admitted world can move: a cell takes part in fewer
+/// than sixteen transfers a tick.
+fn evolution_limits(v10: bool) -> HydrologyEvolutionLimits {
+    let mut limits = HydrologyEvolutionLimits::default();
+    if v10 {
+        limits.max_transfers_per_tick = causafera_geography::MAX_HYDROLOGY_CELLS * 16;
+    }
+    limits
 }
 
 impl TerrainCache {

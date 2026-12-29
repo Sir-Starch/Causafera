@@ -1659,6 +1659,14 @@ worth counting (about 27 a tick on the timing runs), and the mana and thermal pa
 they did. Those two are now most of a tick's allocations, and mana is about 0.74 ms of a 13 ms wet
 9-chunk tick. They are taken up if a later profile makes them hot.
 
+### D39 — Part of P9 is taken before P8 (2026-12-29)
+
+P8 is accepted on a large world, and a V10 session could not run one: past about 33 wet chunks a tick
+proposes more transfers than the legacy bound of 262144 allows. That bound belongs to the receipts a
+legacy history persists. A V10 session persists none, so its bound is sixteen transfers for each cell
+of the largest admitted world. The other P9 items (region recipes, the raised chunk and cell limits,
+wake-up certificates) stay in P9.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -2636,3 +2644,10 @@ session with no audit tap went from 6626 allocations of 39.1 MB in all to 4600 o
 Time, same method as P7e, three alternating runs against the P7f build: wet 9-chunk 13.15 to 13.35
 before and 13.00 to 13.05 after; wet 1-chunk 1.13 to 1.14 before and 1.07 to 1.08 after, in
 milliseconds per tick.
+
+### P9a execution (2026-12-29)
+
+RED: `v10_scale`, a 49-chunk wet V10 session, refused its first tick with 385122 transfers against
+262144. `evolution_limits` now raises the bound for a V10 session, witnessed or not; legacy sessions
+keep theirs. The same test saves and resumes that world and advances both to the same root. The
+legacy chunk limit (128) and cell limit (131072) still apply to V10.

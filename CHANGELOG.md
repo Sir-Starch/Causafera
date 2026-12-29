@@ -31,6 +31,8 @@ This project follows a structured changelog format. Each entry includes:
   each resident cell (wet 9-chunk: 110799 to 6638 allocations per tick).
 - GEOGRAPHY, DOMAINS: conveyance edges are held in key-ordered vectors instead of trees.
   `HydrologyConveyanceGraph::edges` now returns a slice.
+- RUNTIME (experimental): a V10 session is no longer held to the legacy bound on transfers per tick,
+  so wet worlds of more than about 33 chunks advance.
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 

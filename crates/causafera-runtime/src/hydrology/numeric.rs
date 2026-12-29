@@ -9,9 +9,8 @@
 use std::collections::BTreeMap;
 
 use causafera_domains::{
-    HydrologyEventPlan, HydrologyEvolutionLimits, HydrologyEvolutionModel,
-    HydrologyEvolutionRequest, HydrologyOrigin, HydrologyPlanCache, HydrologyRepresentationChange,
-    process, substage,
+    HydrologyEventPlan, HydrologyEvolutionModel, HydrologyEvolutionRequest, HydrologyOrigin,
+    HydrologyPlanCache, HydrologyRepresentationChange, process, substage,
 };
 use causafera_geography::{
     HydrologyCarrierKey, HydrologyForcingRecord, HydrologyResolutionState, TerrainChunk,
@@ -49,7 +48,7 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
             resolution: inputs.resolution,
             resolution_policy: hydrology.resolution_policy,
             previous_conservation: hydrology.fields.conservation_last_change(),
-            limits: HydrologyEvolutionLimits::default(),
+            limits: super::evolution_limits(true),
             forcing_origin: state.traces.forcing_origin_identity(),
         },
         inputs.plan,
