@@ -1699,7 +1699,7 @@ page, root or later tick reads them.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
   crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
   per-tick write counters). Input admission moves to the first input producer (D38).
-- [ ] P5: in progress; P5d returns the typed evidence of a committed tick (see "P5d execution").
+- [ ] P5: in progress; P5d (`f5d26f0`) returns the typed evidence of a committed tick (see "P5d execution").
   P5b (`1c2ebd0`) added event, parent and child queries (see "P5b execution"). P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
 - [x] P7: P7a (`8ea970c`, dense lateral routing), P7b (`7c58ed4`, anchor commit without maps), P7c
@@ -2769,5 +2769,10 @@ equal live ones over eight ticks and carry the journal's commit root.
 
 A tick's evidence is complete, so a claim it does not list did not happen in that tick. Not recorded
 by any producer, and therefore not answered: a demand of zero, and forcing that was never scheduled.
-Still open in P5: ranges, caching, job deduplication, CLI and observer access to evidence, and the
-coverage of long ancestry, branch prefixes and subjective-time queries.
+Still open in P5: ranges, caching, job deduplication, observer access to evidence, and the coverage
+of long ancestry, branch prefixes and subjective-time queries.
+
+P6b: `history evidence --tick N --limit K` prints the claims of a tick, at most `K` of each kind with
+their totals, both balances and the commit root (`causafera-cli/src/history/evidence.rs`). The test
+drives the binary: the events its heat claims name are events `history tick` lists, under the same
+commit.

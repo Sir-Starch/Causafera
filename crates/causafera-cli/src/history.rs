@@ -15,6 +15,8 @@ use clap::{Args, Subcommand, ValueEnum};
 use crate::CliError;
 use crate::bundles::DurabilityArg;
 
+mod evidence;
+
 #[derive(Clone, Copy, ValueEnum)]
 pub enum HistoryFormat {
     V10,
@@ -46,6 +48,16 @@ pub enum HistoryQuery {
         path: PathBuf,
         #[arg(long)]
         tick: u64,
+        #[arg(long, default_value = "20")]
+        limit: NonZeroUsize,
+    },
+    /// Show what one committed tick moved and refused, and the balances.
+    Evidence {
+        #[arg(long)]
+        path: PathBuf,
+        #[arg(long)]
+        tick: u64,
+        /// Claims printed of each kind.
         #[arg(long, default_value = "20")]
         limit: NonZeroUsize,
     },
@@ -196,6 +208,13 @@ pub fn query(query: &HistoryQuery) -> Result<(), CliError> {
                 answer.witnesses.len(),
                 hex(&answer.commit_root),
             );
+        }
+        HistoryQuery::Evidence { path, tick, limit } => {
+            let session = DurableSession::open(path)?;
+            let answer = session
+                .evidence(*tick, &mut || false)?
+                .ok_or(CliError::QueryCancelled)?;
+            evidence::print(&answer, limit.get());
         }
         HistoryQuery::Event { event } => {
             let session = DurableSession::open(&event.path)?;

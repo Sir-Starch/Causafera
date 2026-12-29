@@ -172,6 +172,49 @@ fn history_is_queried_by_event_address() {
 }
 
 #[test]
+fn the_evidence_of_a_tick_names_events_the_tick_lists() {
+    let temp = TempDir::new("evidence");
+    let path = temp.join("history");
+    create(&path, "6", "group");
+    let listed = succeeded(&[
+        "history", "tick", "--path", &path, "--tick", "3", "--limit", "100000",
+    ]);
+    let events = fields(&listed, "event");
+
+    let shown = succeeded(&[
+        "history", "evidence", "--path", &path, "--tick", "3", "--limit", "100000",
+    ]);
+    let heat = shown
+        .lines()
+        .filter(|line| line.starts_with("heat "))
+        .count();
+    assert!(heat > 0, "{shown}");
+    assert_eq!(field(&shown, "heat_claims"), heat.to_string());
+    assert_eq!(field(&shown, "commit"), field(&listed, "commit"));
+    let changes = fields(&shown, "change")
+        .into_iter()
+        .filter(|change| *change != "none")
+        .collect::<Vec<_>>();
+    assert!(!changes.is_empty(), "{shown}");
+    assert!(changes.iter().all(|change| events.contains(change)));
+
+    // The limit shortens the lists and not what they are counted from.
+    let limited = succeeded(&[
+        "history", "evidence", "--path", &path, "--tick", "3", "--limit", "1",
+    ]);
+    assert_eq!(
+        limited
+            .lines()
+            .filter(|line| line.starts_with("heat "))
+            .count(),
+        1
+    );
+    assert_eq!(field(&limited, "heat_claims"), heat.to_string());
+
+    failed(&["history", "evidence", "--path", &path, "--tick", "9"]);
+}
+
+#[test]
 fn what_cannot_be_answered_is_refused() {
     let temp = TempDir::new("refusals");
     let path = temp.join("history");

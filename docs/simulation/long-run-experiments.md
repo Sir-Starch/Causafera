@@ -86,6 +86,7 @@ cargo run -p causafera-cli -- history tick --path run.v10 --tick 500
 cargo run -p causafera-cli -- history event --path run.v10 --event <address>
 cargo run -p causafera-cli -- history parents --path run.v10 --event <address>
 cargo run -p causafera-cli -- history children --path run.v10 --event <address> --max-ticks 64
+cargo run -p causafera-cli -- history evidence --path run.v10 --tick 500
 cargo run -p causafera-cli -- archive verify --full --path run.v10
 ```
 
