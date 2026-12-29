@@ -2354,3 +2354,12 @@ reaches leaves opening intact and fails the scrub at that checkpoint's tick.
 
 The checkpoint mark is not part of `CommitRoot`: it says where a resume may start, not what happened.
 A scrub cannot detect a journal truncated to an earlier head; that needs a root held elsewhere.
+
+### P3g execution (2026-12-29)
+
+Building the address dictionaries was about 9 of the 12 ms that encoding the wet 9-chunk
+continuation took: several `BTreeMap`s per page over 45k references. It now sorts and deduplicates
+vectors; the page format is unchanged. Encoding with its root went from 13.4 to 6.2 ms, and a durable
+tick from 65.0 to 58.1 ms against 47.1 ms in memory (wet 9-chunk, 100 ticks, one release run on a
+loaded machine; 1-chunk: 7.4 to 6.7 ms against 4.1 ms). Encoding, not `fsync`, was most of the
+durable overhead, so it came before `GroupCommit`.

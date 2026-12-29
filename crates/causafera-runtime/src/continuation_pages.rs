@@ -7,7 +7,7 @@
 //! depend on how the run happened to number its handles, and the root over the
 //! pages is the continuation identity.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use causafera_core::{CausalAddressError, CausalHandleTable, CausalTraceSnapshot, EventAddressV1};
@@ -189,25 +189,32 @@ fn dictionary(
     handles: &[TraceId],
     table: &CausalHandleTable,
     anchored: bool,
-) -> Result<(Vec<(EventAddressV1, bool)>, BTreeMap<TraceId, u64>), RuntimeError> {
-    let mut entries = BTreeMap::new();
-    let mut addresses = BTreeMap::new();
-    for &handle in handles {
-        let address = table
-            .address(handle)
-            .ok_or(CausalAddressError::UnknownHandle(handle.raw()))?;
-        entries.insert(address, anchored && table.descends_from_anchor(handle));
-        addresses.insert(handle, address);
-    }
-    let positions = entries
-        .keys()
-        .zip(0_u64..)
-        .collect::<BTreeMap<&EventAddressV1, u64>>();
-    let index = addresses
+) -> Result<(Vec<(EventAddressV1, bool)>, HashMap<TraceId, u64>), RuntimeError> {
+    // Many carriers name the same event, so look each handle up once.
+    let mut held = handles.to_vec();
+    held.sort_unstable_by_key(|handle| handle.raw());
+    held.dedup();
+    let mut addressed = held
+        .into_iter()
+        .map(|handle| {
+            let address = table
+                .address(handle)
+                .ok_or(CausalAddressError::UnknownHandle(handle.raw()))?;
+            Ok((address, handle))
+        })
+        .collect::<Result<Vec<_>, RuntimeError>>()?;
+    // A table holds one handle for an address.
+    addressed.sort_unstable_by_key(|(address, _)| *address);
+    let index = addressed
         .iter()
-        .map(|(handle, address)| (*handle, positions[address]))
+        .zip(0_u64..)
+        .map(|((_, handle), position)| (*handle, position))
         .collect();
-    Ok((entries.into_iter().collect(), index))
+    let entries = addressed
+        .into_iter()
+        .map(|(address, handle)| (address, anchored && table.descends_from_anchor(handle)))
+        .collect();
+    Ok((entries, index))
 }
 
 /// Rewrites the references of one section into indices of its dictionary.
