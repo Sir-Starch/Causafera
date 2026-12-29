@@ -244,10 +244,8 @@ fn forcing_claims(
                     .settlement_traces
                     .push(transfer.settlement_trace(conservation_trace));
             }
-            if matches!(
-                transfer.process_kind,
-                process::EVAPOTRANSPIRATION_SURFACE | process::EVAPOTRANSPIRATION_SOIL
-            ) && transfer.forcing_origin == Some(forcing.origin_trace())
+            if is_evapotranspiration(transfer.process_kind)
+                && transfer.forcing_origin == Some(forcing.origin_trace())
             {
                 claim.accepted_evapotranspiration = claim
                     .accepted_evapotranspiration
@@ -271,6 +269,14 @@ fn forcing_claims(
         claims = HydrologyForcingClaim::unknown()?;
     }
     Ok(claims)
+}
+
+/// Whether a transfer's loss is charged to the forcing that asked for it.
+pub(crate) fn is_evapotranspiration(process_kind: u32) -> bool {
+    matches!(
+        process_kind,
+        process::EVAPOTRANSPIRATION_SURFACE | process::EVAPOTRANSPIRATION_SOIL
+    )
 }
 
 fn evidence(

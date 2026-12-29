@@ -8,11 +8,13 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 use causafera_core::EventAddressV1;
+use causafera_explanation::ExplanationReport;
 use causafera_runtime::{
     ActiveChunkShape, AncestryPage, AncestryStop, AuditTap, ChildStop, DurableSession, EventLookup,
     QueryBudget, ReplayJob, ReplayStop, ReplayedTick, Runtime, RuntimeConfig, RuntimeError,
     Witness, hydrology_benchmark_config,
 };
+use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId};
 
 const INTERVAL: u64 = 3;
 const TICKS: u64 = 10;
@@ -676,4 +678,61 @@ fn ancestry_pages_through_everything_behind_an_event() {
         other.more_ancestry(&resumed, budget(1, 1), &mut || false),
         Err(RuntimeError::IncompatibleJournal(_))
     ));
+}
+
+/// Every claim, without what it cites.
+fn claimed(report: &ExplanationReport) -> Vec<String> {
+    report
+        .frames
+        .iter()
+        .flat_map(|frame| &frame.claims)
+        .map(|claim| {
+            format!(
+                "{:?} {:?} {:?} {:?}",
+                claim.schema, claim.value, claim.confidence, claim.comparison
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_v10_session_explains_its_water_as_v9_does() {
+    let directory = Directory::new("water");
+    let session = session(&directory);
+    let mut legacy = Runtime::new(config()).unwrap();
+    legacy.run_ticks(TICKS).unwrap();
+    let chunk = ChartChunkCoord::new(SpatialChartId::new(1), ChunkCoord::new(0, 0, 0));
+
+    for scope in [None, Some(chunk)] {
+        let expected = legacy.observer_hydrology_explanation(scope).unwrap();
+        let found = session
+            .hydrology_explanation(scope, &mut || false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(claimed(&found.report), claimed(&expected), "{scope:?}");
+        assert!(!claimed(&found.report).is_empty());
+
+        assert!(found.events.windows(2).all(|pair| pair[0] < pair[1]));
+        let cited: BTreeSet<u64> = found
+            .report
+            .frames
+            .iter()
+            .flat_map(|frame| &frame.claims)
+            .flat_map(|claim| &claim.evidence_traces)
+            .map(|trace| trace.raw())
+            .collect();
+        assert!(!cited.is_empty());
+        // Positions count from one and every listed event is cited.
+        assert_eq!(cited, (1..=found.events.len() as u64).collect());
+        for &address in &found.events {
+            assert!(matches!(
+                session.event(address, &mut || false).unwrap(),
+                EventLookup::Found { .. } | EventLookup::Genesis
+            ));
+        }
+    }
+    assert_eq!(
+        session.hydrology_explanation(None, &mut || true).unwrap(),
+        None
+    );
 }

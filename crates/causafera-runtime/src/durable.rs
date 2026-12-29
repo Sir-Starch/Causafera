@@ -105,7 +105,6 @@ pub struct DurableSession {
 }
 
 impl DurableSession {
-    #[cfg(test)]
     pub(crate) fn runtime(&self) -> &Runtime {
         &self.runtime
     }

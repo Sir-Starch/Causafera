@@ -75,7 +75,9 @@ store unless `run --history` names a bundle.
 ### Experimental V10 histories
 
 A V10 history is a directory with a commit journal (`journal.sqlite`) and the pages of its
-checkpoints. It is experimental, and it does not keep why anything happened. The reasons are recomputed by replay when asked.
+checkpoints. It is experimental, and it does not keep why anything happened. The reasons are recomputed by replay when asked. The library
+(`DurableSession::hydrology_explanation`) explains the water after the last tick in the claims V9
+makes; no command prints it.
 
 ```text
 cargo run -p causafera-cli -- create --history-format v10 --path run.v10 --seed 42 --ticks 1000

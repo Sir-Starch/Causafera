@@ -13,10 +13,12 @@ use crate::{DurableSession, Runtime, RuntimeError, TickEvidence, Witness};
 
 mod ancestry;
 mod cache;
+mod explanation;
 mod query;
 
 pub use ancestry::{AncestryCursor, AncestryPage, AncestryStop};
 pub(crate) use cache::ReplayCache;
+pub use explanation::AddressedExplanation;
 pub use query::{ChildCursor, ChildPage, ChildStop, EventLookup, Parents, QueryBudget};
 
 /// The events of one committed tick.

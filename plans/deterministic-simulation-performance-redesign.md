@@ -1734,6 +1734,14 @@ and carrier numbers computed instead of registered. Both change how V10 names ev
 format decision of their own and are not made as a tuning step. The row stays unmet and this plan is
 not completed while it does.
 
+### D46 — V10 reproduces which transfers V9 names (2026-12-29)
+
+A V10 water explanation picks the same first page of transfers as V9, including past 256 transfers,
+where V9's little-endian evidence key makes the page indices 0, 256, 512 and so on rather than
+0–63. Rejected: taking the first 64 in execution order for V10 only. It reads better, but the two
+formats would then explain one world differently, and which transfers a report names would have
+changed without a version saying so.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1769,7 +1777,7 @@ not completed while it does.
   (`2e83288`, kept conveyance graph and handle order), P7f (`7d725a7`, no allocation per resident
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
-- [ ] P6: in progress; P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
+- [ ] P6: in progress; P6i adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
   adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8: the million-cell gate is met on 8 workers since P8d (`0825dc5`, see "P8d execution"), and
   large worlds start with them (D44); the per-cell clause of the memory row is not met (D45); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
@@ -3176,3 +3184,22 @@ lost ticks was tested afterwards
 (`an_upgrade_refuses_a_bundle_that_lost_ticks_until_it_is_resumed`): it is refused, opening and
 saving does not clear it, and one resumed tick does, so the refusal now says to run at least one. A
 large bundle and segment-by-segment verification of the source remain untested.
+
+### P6i execution: V10 explains its water (2026-12-29)
+
+`DurableSession::hydrology_explanation(scope, cancel)` answers the claims
+`Runtime::observer_hydrology_explanation` makes, after the head tick, from the head state and
+replayed evidence: storage, every applied forcing record (the tick that applied it is replayed),
+conservation and transfers. The report's `evidence_traces` are positions in a table of
+`EventAddressV1` returned with it, so no number passes for a `TraceId`. The test compares every
+claim's schema, value, confidence and comparison with V9 over the same world, whole and by chunk.
+
+V9 pages transfer evidence by key bytes, and the key ends in the transfer index written
+little-endian. Past 256 transfers its first page of 64 is therefore indices 0, 256, 512 and so on,
+not 0–63. V10 reproduces that selection: which transfers a report names is part of the Explanation
+output, and changing it is a versioned change to make for both formats or neither.
+
+Cost: one replayed tick for the head and one per distinct tick that applied a forcing record, each
+from its nearest checkpoint, so a schedule of many records far apart makes the question slow. It
+takes `cancel`. The other V10 views (material-surface loop, the two thermal ones, bootstrap record)
+and a command for this one are not written; V9 has no command for it either.
