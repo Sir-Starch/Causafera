@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P9e resolution plan memory
+
+- The kept hydrology resolution plan no longer stores a constitutive key for every cell. A
+  1,048,576-cell world peaks at about 3.9 GB against 5.4 before; results are unchanged.
+  `HydrologyResolutionPlan::groups` now returns an iterator, and `members` looks up one group.
+
 ### Detailed Development: Performance redesign, P9c dry ground
 
 - An unaudited V10 tick no longer lists or sorts demands on cells that hold no water, nor evaluates

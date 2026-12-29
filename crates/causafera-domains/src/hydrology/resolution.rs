@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use causafera_geography::{
     HydraulicSubstrateCell, HydraulicSubstrateKey, HydrologyBoundaryCondition,
     HydrologyBoundaryMap, HydrologyCellKey, HydrologyExteriorFaceKey, HydrologyFieldSet,
-    HydrologyGridMetric, HydrologyResolutionState,
+    HydrologyGridMetric, HydrologyResolutionState, SURFACE_CELL_COUNT,
 };
 use causafera_types::{
     CHUNK_SIZE, ChartChunkCoord, SpatialChartId, WaterAccumulator, WaterVolumeError,
@@ -218,10 +218,25 @@ fn encode_metric(metric: HydrologyGridMetric) -> [u8; 26] {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HydrologyResolutionPlan {
     levels: BTreeMap<ChartChunkCoord, u8>,
-    groups: BTreeMap<(HydrologyBlockKey, HydrologyConstitutiveKey), Vec<HydrologyCellKey>>,
-    /// The reverse index. Searching `groups` for a cell would be linear in the
-    /// number of groups on a path that runs once per targeted cell.
-    membership: BTreeMap<HydrologyCellKey, (HydrologyBlockKey, HydrologyConstitutiveKey)>,
+    /// The distinct constitutive keys of the coarse cells, ascending. A key is
+    /// hundreds of bytes and many cells share one, so groups name it by place.
+    keys: Vec<HydrologyConstitutiveKey>,
+    /// Ascending by block, then constitutive key.
+    groups: Vec<Group>,
+    /// The members of every group, one run after another, in cell order.
+    members: Vec<HydrologyCellKey>,
+    /// The reverse index: for every coarse chunk, each cell's group by ordinal.
+    /// Searching `groups` for a cell would be linear in the number of groups on
+    /// a path that runs once per targeted cell.
+    membership: BTreeMap<ChartChunkCoord, Vec<u32>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Group {
+    block: HydrologyBlockKey,
+    key: u32,
+    /// Where this group's run of members ends; it begins where the last ended.
+    end: u32,
 }
 
 impl HydrologyResolutionPlan {
@@ -258,11 +273,9 @@ impl HydrologyResolutionPlan {
             levels.insert(*chunk, level);
         }
 
-        let mut groups: BTreeMap<
-            (HydrologyBlockKey, HydrologyConstitutiveKey),
-            Vec<HydrologyCellKey>,
-        > = BTreeMap::new();
-        let mut membership = BTreeMap::new();
+        // Each coarse cell with its block and the order its key was first seen.
+        let mut seen = BTreeMap::<HydrologyConstitutiveKey, u32>::new();
+        let mut cells = Vec::new();
         for (chunk, field) in state.fields() {
             let level = levels[chunk];
             if level == 0 {
@@ -274,19 +287,50 @@ impl HydrologyResolutionPlan {
                 let block = HydrologyBlockKey::of(cell, level)?;
                 let constitutive =
                     HydrologyConstitutiveKey::of(cell, metric, ground, state, boundaries)?;
-                groups.entry((block, constitutive)).or_default().push(cell);
-                membership.insert(cell, (block, constitutive));
+                let next = seen.len() as u32;
+                let key = *seen.entry(constitutive).or_insert(next);
+                cells.push((block, key, cell));
             }
         }
-        // Members arrive in canonical cell order because the field set and the
-        // ordinal walk are both ordered, and every weight, ceiling, and grant
-        // downstream is positional.
-        for members in groups.values() {
-            debug_assert!(members.windows(2).all(|pair| pair[0] < pair[1]));
+        // Renumber the keys in their own order, so that ordering groups by
+        // number is ordering them by key.
+        let mut ranks = vec![0_u32; seen.len()];
+        let mut keys = Vec::with_capacity(seen.len());
+        for (rank, (constitutive, first_seen)) in seen.into_iter().enumerate() {
+            ranks[first_seen as usize] = rank as u32;
+            keys.push(constitutive);
         }
+        for entry in &mut cells {
+            entry.1 = ranks[entry.1 as usize];
+        }
+        // Cells arrive in canonical order because the field set and the ordinal
+        // walk are both ordered, and a stable sort keeps members that way: every
+        // weight, ceiling, and grant downstream is positional.
+        cells.sort_by_key(|&(block, key, _)| (block, key));
+        let mut groups = Vec::<Group>::new();
+        let mut members = Vec::with_capacity(cells.len());
+        let mut membership = BTreeMap::<ChartChunkCoord, Vec<u32>>::new();
+        for (block, key, cell) in cells {
+            if groups
+                .last()
+                .is_none_or(|group| (group.block, group.key) != (block, key))
+            {
+                groups.push(Group { block, key, end: 0 });
+            }
+            let at = groups.len() - 1;
+            members.push(cell);
+            groups[at].end = members.len() as u32;
+            membership
+                .entry(cell.chunk())
+                .or_insert_with(|| vec![0; SURFACE_CELL_COUNT])[usize::from(cell.cell_ordinal())] =
+                at as u32;
+        }
+        groups.shrink_to_fit();
         Ok(Self {
             levels,
+            keys,
             groups,
+            members,
             membership,
         })
     }
@@ -296,7 +340,32 @@ impl HydrologyResolutionPlan {
         &self,
         cell: HydrologyCellKey,
     ) -> Option<(HydrologyBlockKey, HydrologyConstitutiveKey)> {
-        self.membership.get(&cell).copied()
+        let at = *self
+            .membership
+            .get(&cell.chunk())?
+            .get(usize::from(cell.cell_ordinal()))?;
+        let group = self.groups.get(at as usize)?;
+        Some((group.block, self.keys[group.key as usize]))
+    }
+
+    fn members_at(&self, at: usize) -> &[HydrologyCellKey] {
+        let start = at
+            .checked_sub(1)
+            .map_or(0, |before| self.groups[before].end as usize);
+        &self.members[start..self.groups[at].end as usize]
+    }
+
+    /// One group's members in canonical cell order, or none if it is no group.
+    pub fn members(
+        &self,
+        block: HydrologyBlockKey,
+        constitutive: HydrologyConstitutiveKey,
+    ) -> &[HydrologyCellKey] {
+        self.groups
+            .binary_search_by(|group| {
+                (group.block, self.keys[group.key as usize]).cmp(&(block, constitutive))
+            })
+            .map_or(&[], |at| self.members_at(at))
     }
 
     /// The level one chunk is evaluated at this tick.
@@ -327,10 +396,21 @@ impl HydrologyResolutionPlan {
         Ok(HydrologyBlockKey::of(a, level)? == HydrologyBlockKey::of(b, level)?)
     }
 
+    /// Every group, by block and then constitutive key, with its members.
     pub fn groups(
         &self,
-    ) -> &BTreeMap<(HydrologyBlockKey, HydrologyConstitutiveKey), Vec<HydrologyCellKey>> {
-        &self.groups
+    ) -> impl Iterator<
+        Item = (
+            (HydrologyBlockKey, HydrologyConstitutiveKey),
+            &[HydrologyCellKey],
+        ),
+    > {
+        self.groups.iter().enumerate().map(|(at, group)| {
+            (
+                (group.block, self.keys[group.key as usize]),
+                self.members_at(at),
+            )
+        })
     }
 
     /// How many constitutive groups this tick evaluates vertical processes over.

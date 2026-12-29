@@ -2952,3 +2952,20 @@ of each run, 90 to 96 ms, was not attributed. This is two runs on a machine that
 loaded, not the protocol's repeated campaign: no confidence intervals, no peak memory, no query,
 observer or zero-old-history-read measurements. The executor package is not counted in the bytes.
 
+### P9e resolution plan memory (2026-12-29)
+
+After four ticks a 256-chunk world held 836 MB of heap against 168 MB after bootstrap. The two
+largest holders were the kept resolution plan, two maps with a constitutive key of some hundreds of
+bytes for each cell, and the causal handle table, one growing vector. RED:
+`a_resolution_plan_holds_few_bytes_for_each_coarse_cell` found 817 bytes a cell. The plan now keeps
+each distinct key once, groups as runs over one member list and four bytes a cell for the reverse
+index, in the same order.
+
+Measured once each, release, six ticks, before then after: 1024 chunks peak 5.4 then 3.87 GB and
+resident 4.6 then 2.9 GB; 256 chunks peak 1.2 then 1.0 GB. Tick times were not slower. The peak of
+the 1,048,576-cell world is inside the 4 GiB budget; the steady figure is still near 2.8 KB a cell
+against about 1 KiB asked. Not reduced: the handle table.
+
+Full release workspace suite (skipping the thousand-tick case): 1368 passed, 0 failed, 6 ignored;
+hydrology boundary audit 6 pass; workspace clippy with `-D warnings` clean.
+

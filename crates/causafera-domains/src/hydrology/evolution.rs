@@ -1139,10 +1139,7 @@ fn members_of(
     block: HydrologyBlockKey,
     constitutive: HydrologyConstitutiveKey,
 ) -> &[HydrologyCellKey] {
-    plan.groups()
-        .get(&(block, constitutive))
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+    plan.members(block, constitutive)
 }
 
 /// Accept queued coarse source water, one `(record, kind, group)` at a time.
@@ -1681,8 +1678,8 @@ fn coarse_vertical_pass<W: Witnessing>(
         }
         coarse.push(HydrologyCoarseProcess {
             tick: batch.tick,
-            block: *block,
-            constitutive: *constitutive,
+            block,
+            constitutive,
             substage_ordinal: spec.substage_ordinal,
             process_kind: spec.process_kind,
             forcing: None,

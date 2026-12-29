@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use causafera_domains::{
-    HydrologyEvolutionModel, ThermalActiveRegion, ThermalBoundaryBehavior, ThermalEnergy,
-    ThermalEvolutionRequest, ThermalField, ThermalFieldSet, ThermalParameters,
+    HydrologyEvolutionModel, HydrologyResolutionPlan, ThermalActiveRegion, ThermalBoundaryBehavior,
+    ThermalEnergy, ThermalEvolutionRequest, ThermalField, ThermalFieldSet, ThermalParameters,
 };
 use causafera_geography::HydrologyFieldSet;
 use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId, TraceId};
@@ -16,6 +16,7 @@ use support::{ChunkBuilder, Forcing, Ground, Scenario, cell, field_set, storage}
 
 thread_local! {
     static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    static LIVE_BYTES: Cell<i64> = const { Cell::new(0) };
 }
 
 struct Counting;
@@ -25,11 +26,13 @@ struct Counting;
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCATIONS.with(|count| count.set(count.get() + 1));
+        LIVE_BYTES.with(|live| live.set(live.get() + layout.size() as i64));
         // SAFETY: the caller's contract is passed on.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        LIVE_BYTES.with(|live| live.set(live.get() - layout.size() as i64));
         // SAFETY: the caller's contract is passed on.
         unsafe { System.dealloc(pointer, layout) }
     }
@@ -190,4 +193,44 @@ fn a_thermal_flux_costs_the_numeric_tick_no_allocation() {
     // thing that may have grown.
     assert!(flowing <= still + 16, "{still} still, {flowing} flowing");
     assert!(flowing < witnessed, "{flowing} against {witnessed}");
+}
+
+/// A resolution plan is kept between ticks, so what it holds for each coarse
+/// cell is part of a large world's working memory. Constitutive keys are some
+/// hundreds of bytes and few; a cell may not carry its own copy.
+#[test]
+fn a_resolution_plan_holds_few_bytes_for_each_coarse_cell() {
+    let ground = Ground::default();
+    let chunks = [0, 1, 2, 3];
+    let state = field_set(
+        chunks
+            .iter()
+            .map(|&x| {
+                ChunkBuilder::new(x)
+                    .with(0, ground.build(), storage(1, 1, 1))
+                    .build()
+            })
+            .collect(),
+    );
+    for level in [1, 4] {
+        let scenario = Scenario::new(&chunks).at_level(&chunks, level);
+        let request = scenario.request(1);
+        let before = LIVE_BYTES.with(Cell::get);
+        let plan = HydrologyResolutionPlan::build(
+            &state,
+            request.boundaries,
+            request.metrics,
+            request.resolution,
+            request.resolution_policy,
+        )
+        .expect("a plan");
+        let held = LIVE_BYTES.with(Cell::get) - before;
+        let cells = chunks.len() as i64 * 1024;
+        assert!(!plan.is_all_fine());
+        assert!(
+            held <= 64 * cells,
+            "level {level}: {} bytes a cell",
+            held / cells
+        );
+    }
 }
