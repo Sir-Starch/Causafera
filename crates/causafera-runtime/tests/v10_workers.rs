@@ -22,7 +22,7 @@ fn roots(radius: u8, wet: bool, workers: usize) -> Vec<[u8; 32]> {
 fn the_number_of_field_workers_does_not_change_a_run() {
     for (radius, wet) in [(1, true), (1, false), (2, true)] {
         let expected = roots(radius, wet, 1);
-        for workers in [2, 3, 8, 32] {
+        for workers in [2, 3, 4, 8, 16, 32] {
             assert_eq!(
                 roots(radius, wet, workers),
                 expected,

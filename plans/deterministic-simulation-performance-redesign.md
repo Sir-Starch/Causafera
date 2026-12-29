@@ -1699,8 +1699,8 @@ wake-up certificates) stay in P9.
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
 - [ ] P6: in progress; P6a (`a59dc62`) added the V10 command line (see "P6a execution").
-- [ ] P8: in progress; P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle
-  commit and P8c the conveyance and block lookups (see "P8a execution" to "P8c execution").
+- [ ] P8: gate unresolved, workers off by default (see "P8 status"); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle
+  commit and P8c (`069085f`) the conveyance and block lookups (see "P8a execution" to "P8c execution").
 - [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39).
 - [ ] P10–P11: not started; mandatory dependency gates retained.
 
@@ -2697,3 +2697,18 @@ the pinned digests are as they were.
 Measured, milliseconds per tick, three alternating runs against the P8b build: wet 9-chunk 12.54 to
 12.68 before and 10.24 to 10.31 after; wet 1-chunk 1.04 to 1.05 and 0.81. As in P8a: wet 25-chunk
 50.6 to 41.3 with 1 worker and 40.4 to 33.8 with 8; wet 81-chunk 215 to 175 and 169 to 137.
+
+### P8 status (2026-12-29)
+
+The gate is unresolved and field workers stay off by default. After P8c the parallel stages give
+wet 81-chunk ticks of 175 ms with 1 worker and 137 ms with 8, about 1.27x, against the required 2x
+on 16 cores; more workers than 8 add nothing. The measurement the gate names, a world of a million
+cells, needs P9's limits and has not been taken.
+
+Done of P8's text: independent demands and sorts in parallel with results taken in canonical order,
+equal continuation roots for 1, 2, 3, 4, 8, 16 and 32 workers, and a first-error rule that does not
+depend on the threads. Not done: a single simulation executor owning the runtime, parallel
+conveyance, vertical passes and receiver application, parallel delta application, varied tile sizes
+(tiles are chunks), and the CPU, allocation and NUMA report. Each of those stages writes shared
+accumulators in canonical order; splitting them per chunk is the work a further attempt at the gate
+would start with.
