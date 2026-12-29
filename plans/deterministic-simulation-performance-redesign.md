@@ -1776,7 +1776,7 @@ reopened with its producer.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
   crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
   per-tick write counters). Input admission moves to the first input producer (D38).
-- [ ] P5: in progress; P5i pages the witnesses of one tick (see "P5i execution"). P5h follows a whole chain of causes (see "P5h execution"), P5g keeps replayed ticks in a bounded cache (see "P5g execution"). P5f
+- [ ] P5: in progress; P5i (`7067a69`) pages the witnesses of one tick (see "P5i execution"); what is left waits for its producers (D47). P5h follows a whole chain of causes (see "P5h execution"), P5g keeps replayed ticks in a bounded cache (see "P5g execution"). P5f
   (`e1017b5`) made audited ticks cheaper and took the query gate readings (see "P5f execution").
   P5e streams a range of committed ticks (see "P5e execution"). P5d
   (`f5d26f0`) returns the typed evidence of a committed tick (see "P5d execution").
