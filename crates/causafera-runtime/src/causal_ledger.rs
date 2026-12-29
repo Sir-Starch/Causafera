@@ -257,6 +257,12 @@ impl CausalLedger {
 
     /// Commits the events a numeric hydrology tick anchors values to, without
     /// parents. Only an unaudited session may.
+    ///
+    /// Handles are issued in key order, while a witnessed batch issues them
+    /// parents first. So the two taps number these events differently and only
+    /// their addresses agree. Nothing authoritative may order by a handle across
+    /// a causal batch: handle order means something only inside a flat batch,
+    /// where it is proposal-key order in every mode.
     pub(crate) fn commit_hydrology_dense(
         &mut self,
         time: SimulationTime,

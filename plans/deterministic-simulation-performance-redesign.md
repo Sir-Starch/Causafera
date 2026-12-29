@@ -1581,6 +1581,31 @@ a future proposal, not a claimed completion of hydrology depth.
   audit its record store is unbounded, because nothing publishes it; P5 bounds it. The experiment
   source receipt folds the event's address, not its number, into its fingerprint.
 
+### D33 — Handle order is not part of a run's identity (2026-12-29)
+
+A witnessed hydrology batch numbers its events parents first, and aggregation events take numbers
+of their own. The unaudited path has neither parents nor aggregation events and numbers in key
+order. Measured on the one-chunk wet benchmark after four ticks, the two orders disagree, while
+every value and every address agrees. So a V10 `TraceId` supports equality only. Ordering by it is
+defined inside one flat batch, where all modes use proposal-key order; the thermal latest-reservoir
+and mana first-descendant choices rely on exactly that. Persisted forms and roots (P3, P4) order by
+address. A fixed handle order across taps was rejected because it would require the dense path to
+reconstruct the parent graph it exists to avoid.
+
+### D34 — What P2 leaves to later stages (2026-12-29)
+
+P2 closes on its execution boundary: a V10 session commits ticks without V9 history, and without
+audit it builds no evidence. These parts of its text are not done and move with their dependency:
+
+- Read-model caching by continuation root, and any V10 read model or export at all, wait for roots
+  (P3) and versioned formats (P6). Until then a V10 session refuses them.
+- Extraction of future-influencing origins from a saved V10 state waits for a V10 save (P3, P4). The
+  comparison tests destructure every continuation field, which is the list a save must cover.
+- Ownership-moving page replacements are P3. Reusable numeric workspaces are P7.
+- "No per-cell event allocations" is met for evidence only. A changed value still allocates a
+  proposal key and a handle entry until P3 and P7 replace them.
+- `SelectedAudit` has no consumer before P5 and is not built.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1597,8 +1622,8 @@ a future proposal, not a claimed completion of hydrology depth.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
-  P2d1 (`d40edfd`), P2d2 (`131367a`) and P2d3 complete (see their execution records); P2e not
-  started.
+  P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e complete; P2 is closed with the
+  carry-overs of D34.
 - [ ] P3–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2110,3 +2135,31 @@ dense workspaces of P7 and the paged state of P3.
 Checks, in release: runtime, core and domains, all targets, 827 passed, 0 failed, 2 ignored,
 `a_thousand_tick` skipped; workspace clippy with `-D warnings`; `cargo fmt --check`;
 `git diff --check`. Not run: tests of the other crates.
+
+### P2e execution (2026-12-29)
+
+`Runtime::advance_tick` commits a tick and returns `TickCommitSummary`; `tick()` adds the read
+model; `run_ticks` builds only the final one (before, it built one per tick and one more). A V10
+session refuses `tick`, `run_ticks`, snapshots, exports, history handles and observer views with
+`RuntimeError::ContinuationSession`, before anything is committed: they are V9-shaped and would name
+events V9 history never recorded. A full audit that runs out of budget refuses the tick whole,
+including records earlier systems had appended.
+
+End to end, `examples/continuation_cost`, release, Ryzen 9 7950X3D, in-memory sessions, one warm-up
+tick then eight timed; median milliseconds per tick (five repetitions; a repeat of one to three
+agreed within 4%). All four engines ended with identical water in every cell.
+
+| Workload | V9 `tick()` | V9 `advance_tick()` | V10 full audit | V10 no audit |
+|---|---:|---:|---:|---:|
+| wet1 | 565.2 | 562.1 | 69.6 | 4.91 |
+| wet9 | 5367 | 5351 | 842 | 53.1 |
+| dry9 | 1045 | 1042 | 325 | 23.8 |
+
+These compare unequal services: V10 keeps no history, publishes nothing and cannot be saved, while
+V9 does all three in memory. P4 and P5 put a price on durability and replay, so the ratio is an upper
+bound on what the finished design can gain, not a result of it.
+
+Checks, in release: the whole workspace with all features and targets, 1250 passed, 0 failed,
+6 ignored, `a_thousand_tick` skipped, every V9 golden unchanged; workspace clippy with
+`-D warnings`; `cargo fmt --check`; `git diff --check`. Not run: the thousand-tick case, the full
+debug-profile suite, `cargo run -p xtask -- ci`, the source-test audit and pnpm checks.

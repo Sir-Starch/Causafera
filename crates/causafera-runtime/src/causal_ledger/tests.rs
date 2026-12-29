@@ -299,6 +299,10 @@ fn seal_history(runtime: &Runtime) {
     history.sealed.store(true, Ordering::SeqCst);
 }
 
+fn advance(runtime: &mut Runtime, ticks: u64) -> Result<(), RuntimeError> {
+    (0..ticks).try_for_each(|_| runtime.advance_tick().map(drop))
+}
+
 /// Runs V9, V10 with full audit and V10 without audit side by side and compares
 /// their continuations after every tick.
 fn assert_v10_matches_v9(name: &str, config: RuntimeConfig, ticks: u64) {
@@ -309,8 +313,8 @@ fn assert_v10_matches_v9(name: &str, config: RuntimeConfig, ticks: u64) {
     for tick in 0..=ticks {
         if tick > 0 {
             legacy.tick().expect("V9 tick");
-            full.tick().expect("audited tick");
-            none.tick().expect("unaudited tick");
+            full.advance_tick().expect("audited tick");
+            none.advance_tick().expect("unaudited tick");
         }
         let legacy = legacy.state.lock().expect("state");
         let full = full.state.lock().expect("state");
@@ -345,6 +349,17 @@ fn a_v10_wet_run_matches_v9() {
 }
 
 #[test]
+fn a_v10_benchmark_run_matches_v9() {
+    for forced in [true, false] {
+        assert_v10_matches_v9(
+            "benchmark",
+            crate::hydrology_benchmark_config(0, crate::ActiveChunkShape::Line, forced, true),
+            9,
+        );
+    }
+}
+
+#[test]
 fn a_v10_rained_on_run_matches_v9() {
     // Forcing arrives on tick three, so settlements and unforced ticks both occur.
     assert_v10_matches_v9(
@@ -363,7 +378,7 @@ fn the_compared_hydrology_worlds_change_resolution() {
         AuditTap::Full,
     )
     .expect("full");
-    runtime.run_ticks(6).expect("run");
+    advance(&mut runtime, 6).expect("run");
     let state = runtime.state.lock().expect("state");
     let mut counts = [0_usize; 2];
     for raw in 0..state.traces.next_trace_id() {
@@ -388,7 +403,7 @@ fn every_address_of_a_run_is_unique_and_ordered_by_the_frozen_table() {
         AuditTap::Full,
     )
     .expect("full");
-    runtime.run_ticks(3).expect("run");
+    advance(&mut runtime, 3).expect("run");
     let state = runtime.state.lock().expect("state");
     let order = crate::v10_ordering_table().expect("ordering table");
     let mut seen = BTreeSet::new();
@@ -416,7 +431,7 @@ fn an_unaudited_tick_builds_no_witnesses() {
     let config = sourced(production_loop_config(7));
     let witnesses = |tap| {
         let mut runtime = Runtime::new_continuation(config.clone(), tap).expect("V10");
-        runtime.run_ticks(3).expect("run");
+        advance(&mut runtime, 3).expect("run");
         let state = runtime.state.lock().expect("state");
         [
             state.thermal_receipts.values().map(Vec::len).sum::<usize>(),
@@ -433,7 +448,7 @@ fn an_unaudited_hydrology_tick_builds_no_witnesses() {
         let mut runtime =
             Runtime::new_continuation(support_hydrology::wet_runtime_config(), tap).expect("V10");
         let genesis_node = runtime.hydrology_state().next_node_id;
-        runtime.run_ticks(2).expect("run");
+        advance(&mut runtime, 2).expect("run");
         let hydrology = runtime.hydrology_state();
         [
             hydrology.receipts.values().map(Vec::len).sum::<usize>(),
@@ -450,8 +465,8 @@ fn a_refused_v10_tick_leaves_nothing_behind() {
         let config = sourced(support_hydrology::wet_runtime_config());
         let mut control = Runtime::new_continuation(config.clone(), tap).expect("control");
         let mut runtime = Runtime::new_continuation(config, tap).expect("refused");
-        control.run_ticks(2).expect("run");
-        runtime.run_ticks(2).expect("run");
+        advance(&mut control, 2).expect("run");
+        advance(&mut runtime, 2).expect("run");
         let snapshot = |runtime: &Runtime| {
             let state = runtime.state.lock().expect("state");
             let next = state.traces.next_trace_id();
@@ -470,7 +485,9 @@ fn a_refused_v10_tick_leaves_nothing_behind() {
             state.hydrology.resolution_policy.max_level = 0;
             policy
         };
-        runtime.tick().expect_err("the policy admits no level");
+        runtime
+            .advance_tick()
+            .expect_err("the policy admits no level");
         {
             let mut state = runtime.state.lock().expect("state");
             state.hydrology.resolution_policy = policy;
@@ -480,10 +497,51 @@ fn a_refused_v10_tick_leaves_nothing_behind() {
         assert_same_sections(2, "refused", &before.1, &after.1);
 
         // The retried ticks take the same names as in the run never refused.
-        control.run_ticks(2).expect("run");
-        runtime.run_ticks(2).expect("retry");
+        advance(&mut control, 2).expect("run");
+        advance(&mut runtime, 2).expect("retry");
         let (expected, retried) = (snapshot(&control), snapshot(&runtime));
         assert_eq!(expected.0, retried.0, "{tap:?}");
         assert_same_sections(4, "retried", &expected.1, &retried.1);
     }
+}
+
+/// An audit that cannot record a tick refuses the whole tick: the records the
+/// earlier systems had already appended leave with it.
+#[test]
+fn a_failing_audit_cancels_the_tick_whole() {
+    let config = sourced(support_hydrology::wet_runtime_config());
+    let mut control = Runtime::new_continuation(config.clone(), AuditTap::Full).expect("control");
+    let mut runtime = Runtime::new_continuation(config, AuditTap::Full).expect("refused");
+    advance(&mut control, 2).expect("run");
+    advance(&mut runtime, 2).expect("run");
+    let snapshot = |runtime: &Runtime| {
+        let state = runtime.state.lock().expect("state");
+        let counts = (state.traces.next_trace_id(), state.traces.len());
+        let sections = projection(&state, &|trace| {
+            format!("{:?}", state.traces.address(trace).expect("a held handle"))
+        });
+        (counts, sections)
+    };
+    let before = snapshot(&runtime);
+
+    {
+        let mut state = runtime.state.lock().expect("state");
+        // Room for a few more records, far fewer than one wet tick appends.
+        let budget = state.traces.hot_bytes() + 4_096;
+        state.traces.store_mut().set_hot_budget(budget);
+    }
+    runtime.advance_tick().expect_err("the audit is full");
+    {
+        let mut state = runtime.state.lock().expect("state");
+        state.traces.store_mut().set_hot_budget(usize::MAX);
+    }
+    let after = snapshot(&runtime);
+    assert_eq!(before.0, after.0, "a refused tick kept handles or records");
+    assert_same_sections(2, "refused", &before.1, &after.1);
+
+    advance(&mut control, 2).expect("run");
+    advance(&mut runtime, 2).expect("retry");
+    let (expected, retried) = (snapshot(&control), snapshot(&runtime));
+    assert_eq!(expected.0, retried.0);
+    assert_same_sections(4, "retried", &expected.1, &retried.1);
 }

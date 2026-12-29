@@ -5,6 +5,13 @@ use causafera_observer_api::*;
 use causafera_resolution::*;
 use causafera_types::*;
 
+/// What one committed tick reports without building a read model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TickCommitSummary {
+    /// The last completed tick.
+    pub completed: SimulationTime,
+}
+
 /// No longer `Copy`: the bounded bootstrap summary carries a receipt list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeSnapshot {

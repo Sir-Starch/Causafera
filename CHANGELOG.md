@@ -26,6 +26,9 @@ This project follows a structured changelog format. Each entry includes:
 - RUNTIME (experimental): `Runtime::new_continuation(config, AuditTap)` commits ticks without V9
   history or evidence. Without audit, hydrology and thermal ticks build no witnesses. Its state is
   not persisted yet; `Runtime::new` and bundles are unchanged.
+- RUNTIME: `Runtime::advance_tick` commits a tick without building a read model, and `run_ticks`
+  now builds only the last one. A V10 session refuses the V9-shaped read models, exports and history
+  handles.
 
 ### Detailed Development: Performance redesign, P1 contracts
 

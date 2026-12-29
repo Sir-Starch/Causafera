@@ -338,7 +338,7 @@ impl Runtime {
     }
 
     pub fn history_reader(&self) -> Result<Arc<dyn HistoryReader>, RuntimeError> {
-        let state = self.lock_state()?;
+        let state = self.lock_legacy()?;
         if let Some(error) = state.failure.clone() {
             return Err(error);
         }
@@ -348,7 +348,7 @@ impl Runtime {
     /// Consume this session and retain its exact durable history for a bounded resume.
     pub fn into_history_resume(self) -> Result<RuntimeHistoryResume, RuntimeError> {
         let resume = {
-            let mut state = self.lock_state()?;
+            let mut state = self.lock_legacy()?;
             if let Some(error) = state.failure.clone() {
                 return Err(error);
             }
@@ -358,9 +358,28 @@ impl Runtime {
         Ok(resume)
     }
 
+    /// Commit one tick and then build its read model.
+    ///
+    /// A caller that does not need the read model uses [`Self::advance_tick`].
     pub fn tick(&mut self) -> Result<RuntimeSnapshot, RuntimeError> {
         let _cost = causafera_core::cost_profile::span("runtime.tick");
 
+        drop(self.lock_legacy()?);
+        self.commit_next_tick()?;
+        Ok(self.lock_state()?.snapshot(self.scheduler.current_time()))
+    }
+
+    /// Commit one tick and build no read model.
+    pub fn advance_tick(&mut self) -> Result<TickCommitSummary, RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("runtime.tick");
+
+        self.commit_next_tick()?;
+        Ok(TickCommitSummary {
+            completed: self.scheduler.current_time(),
+        })
+    }
+
+    fn commit_next_tick(&mut self) -> Result<(), RuntimeError> {
         if self.scheduler.current_time().raw() >= MAX_RUNTIME_TICKS {
             return Err(RuntimeError::TickLimitExceeded);
         }
@@ -389,22 +408,25 @@ impl Runtime {
         if state.advanced_through != self.scheduler.current_time() {
             return Err(RuntimeError::PhaseDesynchronized);
         }
-        Ok(state.snapshot(self.scheduler.current_time()))
+        Ok(())
     }
 
+    /// Commit `ticks` ticks and build the read model of the last one only.
     pub fn run_ticks(&mut self, ticks: u64) -> Result<RuntimeSnapshot, RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("runtime.run_ticks");
+
         if ticks == 0 || ticks > MAX_RUNTIME_TICKS.saturating_sub(self.current_time().raw()) {
             return Err(RuntimeError::InvalidTickCount { ticks });
         }
-        let mut snapshot = self.snapshot()?;
+        drop(self.lock_legacy()?);
         for _ in 0..ticks {
-            snapshot = self.tick()?;
+            self.advance_tick()?;
         }
-        Ok(snapshot)
+        Ok(self.lock_state()?.snapshot(self.scheduler.current_time()))
     }
 
     pub fn snapshot(&self) -> Result<RuntimeSnapshot, RuntimeError> {
-        let mut state = self.lock_state()?;
+        let mut state = self.lock_legacy()?;
         if let Some(error) = state.failure.clone() {
             return Err(error);
         }
@@ -412,7 +434,7 @@ impl Runtime {
     }
 
     pub fn observer_world_snapshot(&self) -> Result<ObserverWorldSnapshot, RuntimeError> {
-        let state = self.lock_state()?;
+        let state = self.lock_legacy()?;
         if let Some(error) = state.failure.clone() {
             return Err(error);
         }
@@ -425,7 +447,7 @@ impl Runtime {
         &self,
         request: &FieldRasterRequest,
     ) -> Result<Option<ObserverFieldRaster>, RuntimeError> {
-        let state = self.lock_state()?;
+        let state = self.lock_legacy()?;
         if let Some(error) = state.failure.clone() {
             return Err(error);
         }
@@ -456,7 +478,7 @@ impl Runtime {
         conservation_trace: TraceId,
     ) -> Result<ExplanationReport, RuntimeError> {
         let (time, world_seed, history) = {
-            let state = self.lock_state()?;
+            let state = self.lock_legacy()?;
             if let Some(error) = state.failure.clone() {
                 return Err(error);
             }
@@ -601,7 +623,7 @@ impl Runtime {
         scope: Option<ChartChunkCoord>,
     ) -> Result<ExplanationReport, RuntimeError> {
         let (time, world_seed, hydrology, history) = {
-            let state = self.lock_state()?;
+            let state = self.lock_legacy()?;
             if let Some(error) = state.failure.clone() {
                 return Err(error);
             }
@@ -627,7 +649,7 @@ impl Runtime {
         scope: Option<ChartChunkCoord>,
     ) -> Result<ExplanationReport, RuntimeError> {
         let (time, world_seed, hydrology, history) = {
-            let state = self.lock_state()?;
+            let state = self.lock_legacy()?;
             if let Some(error) = state.failure.clone() {
                 return Err(error);
             }
@@ -666,7 +688,7 @@ impl Runtime {
         transition_trace: TraceId,
     ) -> Result<ExplanationReport, RuntimeError> {
         let (time, world_seed, retained_energy, history) = {
-            let state = self.lock_state()?;
+            let state = self.lock_legacy()?;
             if let Some(error) = state.failure.clone() {
                 return Err(error);
             }
@@ -776,7 +798,7 @@ impl Runtime {
         build: impl FnOnce(&RuntimeState, SimulationTime) -> Result<ExplanationReport, RuntimeError>,
     ) -> Result<ExplanationReport, RuntimeError> {
         let (report, history) = {
-            let state = self.lock_state()?;
+            let state = self.lock_legacy()?;
             if let Some(error) = state.failure.clone() {
                 return Err(error);
             }
@@ -804,7 +826,7 @@ impl Runtime {
         surface: Option<MaterialSurfaceId>,
     ) -> Result<ExplanationReport, RuntimeError> {
         let (time, history, transition, receipts) = {
-            let state = self.lock_state()?;
+            let state = self.lock_legacy()?;
             if let Some(error) = state.failure.clone() {
                 return Err(error);
             }
@@ -860,7 +882,7 @@ impl Runtime {
             None => (None, None, None),
         };
         let report = {
-            let state = self.lock_state()?;
+            let state = self.lock_legacy()?;
             if let Some(error) = state.failure.clone() {
                 return Err(error);
             }
@@ -882,7 +904,7 @@ impl Runtime {
     }
 
     pub fn export_snapshot(&self) -> Result<RuntimeSnapshotData, RuntimeError> {
-        let state = self.lock_state()?;
+        let state = self.lock_legacy()?;
         if let Some(error) = state.failure.clone() {
             return Err(error);
         }
@@ -901,7 +923,7 @@ impl Runtime {
     /// and pays for a scan of everything ever committed. It is never on the tick
     /// path and nothing bounded may call it.
     pub fn export_snapshot_with_full_history(&self) -> Result<RuntimeSnapshotData, RuntimeError> {
-        let state = self.lock_state()?;
+        let state = self.lock_legacy()?;
         if let Some(error) = state.failure.clone() {
             return Err(error);
         }
@@ -929,7 +951,7 @@ impl Runtime {
     pub fn export_bounded_envelope(
         &self,
     ) -> Result<causafera_persistence::SnapshotEnvelope, RuntimeError> {
-        let mut state = self.lock_state()?;
+        let mut state = self.lock_legacy()?;
         if let Some(error) = state.failure.clone() {
             return Err(error);
         }
@@ -1095,6 +1117,16 @@ impl Runtime {
     pub(crate) fn lock_state(&self) -> Result<MutexGuard<'_, RuntimeState>, RuntimeError> {
         self.state.lock().map_err(|_| RuntimeError::StatePoisoned)
     }
+
+    /// The state behind a V9-shaped read model, export or history handle, which
+    /// a V10 session does not have until those formats are versioned for it.
+    fn lock_legacy(&self) -> Result<MutexGuard<'_, RuntimeState>, RuntimeError> {
+        let state = self.lock_state()?;
+        if state.traces.is_continuation() {
+            return Err(RuntimeError::ContinuationSession);
+        }
+        Ok(state)
+    }
 }
 
 impl Default for Runtime {
@@ -1221,6 +1253,8 @@ pub enum RuntimeError {
     CausalAddress(#[from] causafera_core::CausalAddressError),
     #[error("event kind {kind} has no V10 address")]
     UnaddressedEvent { kind: u64 },
+    #[error("a V10 continuation session has no legacy read model, export or history")]
+    ContinuationSession,
     #[error("mana physical effect refers to unknown cause {cause}")]
     UnknownManaPhysicalEffectCause { cause: TraceId },
     #[error("mana evolution failed: {0:?}")]
