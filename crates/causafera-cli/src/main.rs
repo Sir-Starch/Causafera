@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use thiserror::Error;
 
 mod bundles;
+mod history;
 
 use bundles::DurabilityArg;
 
@@ -82,6 +83,23 @@ pub enum Commands {
         /// Convert a legacy single-file snapshot into a new bundle at this path.
         #[arg(long)]
         migrate_to: Option<String>,
+    },
+    /// Create an experimental V10 history, run it and save it.
+    Create(history::CreateArgs),
+    /// Open a V10 history, verify it and report what that read.
+    Open {
+        #[arg(long)]
+        path: std::path::PathBuf,
+    },
+    /// Ask why something happened in a V10 history.
+    History {
+        #[command(subcommand)]
+        query: history::HistoryQuery,
+    },
+    /// Check a V10 history directory.
+    Archive {
+        #[command(subcommand)]
+        command: history::ArchiveCommand,
     },
 }
 
@@ -208,12 +226,21 @@ fn run() -> Result<(), CliError> {
             ticks,
             migrate_to,
         } => {
-            if let Some(destination) = migrate_to {
+            if causafera_persistence::Journal::present(std::path::Path::new(&path)) {
+                if migrate_to.is_some() {
+                    return Err(CliError::NotALegacySnapshot { path });
+                }
+                history::resume(std::path::Path::new(&path), ticks)?;
+            } else if let Some(destination) = migrate_to {
                 bundles::migrate_run_and_save(&path, &destination, ticks)?;
             } else {
                 bundles::open_run_and_save(&path, ticks)?;
             }
         }
+        Commands::Create(args) => history::create(&args)?,
+        Commands::Open { path } => history::open(&path)?,
+        Commands::History { query } => history::query(&query)?,
+        Commands::Archive { command } => history::archive(&command)?,
     }
     Ok(())
 }
@@ -339,6 +366,16 @@ pub enum CliError {
         "{path} is a legacy single-file snapshot; use `resume --migrate-to <new-dir>` to convert it"
     )]
     LegacySnapshotFile { path: String },
+    #[error("{path} is not empty")]
+    DirectoryNotEmpty { path: String },
+    #[error("{path} is a V10 history, not a legacy snapshot")]
+    NotALegacySnapshot { path: String },
+    #[error("the query was cancelled")]
+    QueryCancelled,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Scrub(#[from] causafera_persistence::ScrubError),
     #[error(transparent)]
     Runtime(#[from] RuntimeError),
     #[error(transparent)]

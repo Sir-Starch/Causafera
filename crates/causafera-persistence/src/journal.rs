@@ -280,6 +280,11 @@ impl Journal {
         })
     }
 
+    /// Whether `directory` holds a journal database, without opening it.
+    pub fn present(directory: &Path) -> bool {
+        directory.join(DATABASE).is_file()
+    }
+
     /// Opens an existing journal for writing. Only the head is read and checked;
     /// [`Self::since_checkpoint`] checks the tail a resume replays.
     pub fn open(directory: &Path) -> Result<Self, JournalError> {

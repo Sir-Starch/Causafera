@@ -1,0 +1,332 @@
+//! Experimental V10 histories: a directory holding a commit journal and the
+//! pages of its checkpoints. V9 bundles are handled by [`crate::bundles`].
+
+use std::fs;
+use std::num::{NonZeroU64, NonZeroUsize};
+use std::path::{Path, PathBuf};
+
+use causafera_core::EventAddressV1;
+use causafera_runtime::{
+    ChildStop, DEFAULT_CHECKPOINT_INTERVAL, Durability, DurableSession, EventLookup, QueryBudget,
+    RuntimeConfig, Witness,
+};
+use clap::{Args, Subcommand, ValueEnum};
+
+use crate::CliError;
+use crate::bundles::DurabilityArg;
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum HistoryFormat {
+    V10,
+}
+
+#[derive(Args)]
+pub struct CreateArgs {
+    /// The format of the new history; only the experimental V10 is offered.
+    #[arg(long, value_enum)]
+    history_format: HistoryFormat,
+    /// A directory that does not exist yet or is empty.
+    #[arg(long)]
+    path: PathBuf,
+    #[arg(long, default_value_t = 0)]
+    seed: u64,
+    #[arg(long, default_value_t = 100)]
+    ticks: u64,
+    #[arg(long, default_value_t = DEFAULT_CHECKPOINT_INTERVAL)]
+    checkpoint_interval: u64,
+    #[arg(long, value_enum, default_value_t = DurabilityArg::Group)]
+    durability: DurabilityArg,
+}
+
+#[derive(Subcommand)]
+pub enum HistoryQuery {
+    /// List the events of one committed tick.
+    Tick {
+        #[arg(long)]
+        path: PathBuf,
+        #[arg(long)]
+        tick: u64,
+        #[arg(long, default_value = "20")]
+        limit: NonZeroUsize,
+    },
+    /// Show one event with its causes and effects.
+    Event {
+        #[command(flatten)]
+        event: EventArgs,
+    },
+    /// Show the events that caused one event.
+    Parents {
+        #[command(flatten)]
+        event: EventArgs,
+        #[command(flatten)]
+        budget: BudgetArgs,
+    },
+    /// Search for the events one event caused.
+    Children {
+        #[command(flatten)]
+        event: EventArgs,
+        #[command(flatten)]
+        budget: BudgetArgs,
+    },
+}
+
+#[derive(Args)]
+pub struct EventArgs {
+    #[arg(long)]
+    path: PathBuf,
+    /// tick.producer.operation.subject.ordinal.substage, as `history tick` prints it.
+    #[arg(long, value_parser = parse_address)]
+    event: EventAddressV1,
+}
+
+#[derive(Args)]
+pub struct BudgetArgs {
+    /// Ticks whose events may be rebuilt.
+    #[arg(long, default_value = "64")]
+    max_ticks: NonZeroU64,
+    /// Events that may be returned.
+    #[arg(long, default_value = "100")]
+    limit: NonZeroUsize,
+}
+
+impl BudgetArgs {
+    fn budget(&self) -> QueryBudget {
+        QueryBudget {
+            ticks: self.max_ticks,
+            results: self.limit,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+pub enum ArchiveCommand {
+    /// Check the commit chain and every checkpoint page.
+    Verify {
+        /// Required: no cheaper verification is offered.
+        #[arg(long, required = true)]
+        full: bool,
+        #[arg(long)]
+        path: PathBuf,
+    },
+}
+
+pub fn create(args: &CreateArgs) -> Result<(), CliError> {
+    let HistoryFormat::V10 = args.history_format;
+    let occupied = match fs::read_dir(&args.path) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    if occupied {
+        return Err(CliError::DirectoryNotEmpty {
+            path: args.path.display().to_string(),
+        });
+    }
+    let mut session = DurableSession::create(
+        &args.path,
+        RuntimeConfig::new(args.seed),
+        args.checkpoint_interval,
+    )?;
+    advance(&mut session, args.ticks, args.durability)?;
+    println!(
+        "history_status=created format=v10 path={} tick={} continuation={}",
+        args.path.display(),
+        session.current_time().raw(),
+        hex(&session.continuation_root()?),
+    );
+    Ok(())
+}
+
+pub fn open(path: &Path) -> Result<(), CliError> {
+    let session = DurableSession::open(path)?;
+    let read = session.open_report();
+    println!(
+        "open_status=ok tick={} checkpoint_tick={} replayed_ticks={} pages_read={} bytes_read={} continuation={}",
+        session.current_time().raw(),
+        read.map_or(0, |report| report.checkpoint_tick),
+        read.map_or(0, |report| report.replayed_ticks),
+        read.map_or(0, |report| report.pages_read),
+        read.map_or(0, |report| report.bytes_read),
+        hex(&session.continuation_root()?),
+    );
+    Ok(())
+}
+
+pub fn resume(path: &Path, ticks: u64) -> Result<(), CliError> {
+    let mut session = DurableSession::open(path)?;
+    advance(&mut session, ticks, DurabilityArg::Group)?;
+    println!(
+        "resume_status=ok format=v10 tick={} continuation={}",
+        session.current_time().raw(),
+        hex(&session.continuation_root()?),
+    );
+    Ok(())
+}
+
+/// Runs `ticks` and saves, so that the next open replays nothing.
+fn advance(
+    session: &mut DurableSession,
+    ticks: u64,
+    durability: DurabilityArg,
+) -> Result<(), CliError> {
+    session.set_durability(match durability {
+        DurabilityArg::Group => Durability::Group,
+        DurabilityArg::EveryTick => Durability::EveryTick,
+    })?;
+    for _ in 0..ticks {
+        session.advance_tick()?;
+    }
+    session.save()?;
+    Ok(())
+}
+
+pub fn query(query: &HistoryQuery) -> Result<(), CliError> {
+    match query {
+        HistoryQuery::Tick { path, tick, limit } => {
+            let session = DurableSession::open(path)?;
+            let answer = session
+                .witnesses(*tick, &mut || false)?
+                .ok_or(CliError::QueryCancelled)?;
+            let shown = answer.witnesses.len().min(limit.get());
+            for witness in &answer.witnesses[..shown] {
+                println!("{}", summary(witness));
+            }
+            println!(
+                "tick={tick} events={} shown={shown} commit={}",
+                answer.witnesses.len(),
+                hex(&answer.commit_root),
+            );
+        }
+        HistoryQuery::Event { event } => {
+            let session = DurableSession::open(&event.path)?;
+            match session.event(event.event, &mut || false)? {
+                EventLookup::Found {
+                    witness,
+                    commit_root,
+                } => {
+                    println!(
+                        "status=found {} commit={}",
+                        summary(&witness),
+                        hex(&commit_root)
+                    );
+                    for cause in &witness.causes {
+                        println!("cause={}", address_text(*cause));
+                    }
+                    for effect in &witness.effects {
+                        println!(
+                            "effect target={:?} before={} after={}",
+                            effect.target(),
+                            hex(&effect.before().bytes()),
+                            hex(&effect.after().bytes()),
+                        );
+                    }
+                }
+                EventLookup::Genesis => println!("status=genesis"),
+                EventLookup::Absent => println!("status=absent"),
+                EventLookup::Cancelled => return Err(CliError::QueryCancelled),
+            }
+        }
+        HistoryQuery::Parents { event, budget } => {
+            let session = DurableSession::open(&event.path)?;
+            let parents = session
+                .parents(event.event, budget.budget(), &mut || false)?
+                .ok_or(CliError::QueryCancelled)?;
+            println!("child {}", summary(&parents.event));
+            for witness in &parents.resolved {
+                println!("{}", summary(witness));
+            }
+            for cause in &parents.genesis {
+                println!("genesis_cause={}", address_text(*cause));
+            }
+            for cause in &parents.unresolved {
+                println!("unresolved_cause={}", address_text(*cause));
+            }
+            println!(
+                "causes={} resolved={} genesis={} unresolved={}",
+                parents.event.causes.len(),
+                parents.resolved.len(),
+                parents.genesis.len(),
+                parents.unresolved.len(),
+            );
+        }
+        HistoryQuery::Children { event, budget } => {
+            let session = DurableSession::open(&event.path)?;
+            let page = session.children(event.event, budget.budget(), &mut || false)?;
+            for witness in &page.children {
+                println!("{}", summary(witness));
+            }
+            println!(
+                "children={} searched_through={} head={} complete={}",
+                page.children.len(),
+                page.searched_through,
+                page.through,
+                page.stop == ChildStop::Complete,
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn archive(command: &ArchiveCommand) -> Result<(), CliError> {
+    let ArchiveCommand::Verify { full: _, path } = command;
+    let session = DurableSession::open(path)?;
+    let report = session.scrub(&mut || false)?;
+    println!(
+        "archive_status={} commits={} checkpoints={} pages={} bytes={}",
+        if report.completed {
+            "verified"
+        } else {
+            "partial"
+        },
+        report.commits,
+        report.checkpoints,
+        report.pages_verified,
+        report.bytes_verified,
+    );
+    Ok(())
+}
+
+fn summary(witness: &Witness) -> String {
+    format!(
+        "event={} phase={:?} kind={} causes={} effects={}",
+        address_text(witness.address),
+        witness.phase,
+        witness.kind.raw(),
+        witness.causes.len(),
+        witness.effects.len(),
+    )
+}
+
+fn address_text(address: EventAddressV1) -> String {
+    format!(
+        "{}.{}.{}.{}.{}.{}",
+        address.completed_tick,
+        address.stable_producer_id,
+        address.operation_schema_id,
+        address.stable_subject_id,
+        address.operation_ordinal,
+        address.substage,
+    )
+}
+
+fn parse_address(text: &str) -> Result<EventAddressV1, String> {
+    fn parsed(text: &str) -> Option<EventAddressV1> {
+        let mut parts = text.split('.');
+        let address = EventAddressV1 {
+            completed_tick: parts.next()?.parse().ok()?,
+            stable_producer_id: parts.next()?.parse().ok()?,
+            operation_schema_id: parts.next()?.parse().ok()?,
+            stable_subject_id: parts.next()?.parse().ok()?,
+            operation_ordinal: parts.next()?.parse().ok()?,
+            substage: parts.next()?.parse().ok()?,
+        };
+        parts.next().is_none().then_some(address)
+    }
+    parsed(text).ok_or_else(|| {
+        "an event address is tick.producer.operation.subject.ordinal.substage".to_owned()
+    })
+}
+
+fn hex(bytes: &[u8; 32]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}

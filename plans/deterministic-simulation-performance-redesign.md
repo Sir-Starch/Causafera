@@ -1671,14 +1671,15 @@ sequence.
   complete, P4c (`55ba0c3`, crash matrix) and P4d (save, open report, scrub) complete;
   P4e (`2a5936f`) added `GroupCommit`. P4f (`a71dbeb`) added per-tick write
   counters. Input admission remains, deferred until something produces external input.
-- [ ] P5: in progress; P5b added event, parent and child queries (see "P5b execution"). P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
+- [ ] P5: in progress; P5b (`1c2ebd0`) added event, parent and child queries (see "P5b execution"). P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
 - [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (`7c58ed4`, anchor commit without maps)
   P7c (`8c9a8e0`, kept resolution plan and
   terrain) and P7d (conveyance without per-edge maps) complete (see "P7a execution" to "P7d
   execution"). Taken before P6:
   it depends on P2–P3 contracts and not on the API work.
-- [ ] P6, P8–P11: not started; mandatory dependency gates retained.
+- [ ] P6: in progress; P6a added the V10 command line (see "P6a execution").
+- [ ] P8–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
 
@@ -2557,3 +2558,15 @@ read tick) each fail the paging test.
 Still open in P5: ranges, typed hydrology, thermal and material evidence views, conservation and
 negative evaluations, caching, job deduplication, the eager/lazy comparison of fingerprints. A child
 search replays every tick it covers; its cost has not been measured.
+
+### P6a execution (2026-12-29)
+
+The CLI creates, opens, resumes, queries and verifies V10 histories (`causafera-cli/src/history.rs`);
+`resume` recognizes a V10 directory by its journal, and `create` refuses a directory that is not
+empty. `save` is not a separate V10 command: `create` and `resume` end by checkpointing the head.
+`history children` returns one budgeted page and states how far it searched; it takes no cursor
+across invocations. Tests drive the real binary (`causafera-cli/tests/history_cli.rs`), and the
+commands are documented in `docs/simulation/long-run-experiments.md`.
+
+Still open in P6: observer, wire and Explanation references to V10 events, asynchronous query jobs,
+`upgrade-to-v10` and migration proofs, summary and raster provenance.

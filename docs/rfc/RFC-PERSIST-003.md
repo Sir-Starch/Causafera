@@ -263,6 +263,7 @@ prefix.
 | Scrub | Chain from genesis and every checkpoint page; no external witness of the head |
 | `GroupCommit` | `group_commit::GroupJournal`: one writer thread, one transaction per batch of at most 32 ticks |
 | Input admission | Not written (P4); no producer of external input exists |
+| Command line | `create`, `open`, `resume`, `history`, `archive verify --full`; no upgrade from V9 (P6) |
 | Historical witnesses | By replay: one tick, one event, its parents, and its children in pages with stated coverage; no typed evidence or cache (P5) |
 | Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |
 

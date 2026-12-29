@@ -1,0 +1,229 @@
+//! The experimental V10 history commands, driven through the real binary.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("causafera-cli-v10-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("temporary directory");
+        Self(path)
+    }
+
+    fn join(&self, name: &str) -> String {
+        path_arg(&self.0.join(name)).to_owned()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn path_arg(path: &Path) -> &str {
+    path.to_str().expect("a UTF-8 path")
+}
+
+fn causafera(arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_causafera"))
+        .args(arguments)
+        .output()
+        .expect("the causafera binary runs")
+}
+
+fn succeeded(arguments: &[&str]) -> String {
+    let output = causafera(arguments);
+    assert!(
+        output.status.success(),
+        "{arguments:?}\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn failed(arguments: &[&str]) -> String {
+    let output = causafera(arguments);
+    assert!(!output.status.success(), "{arguments:?} succeeded");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Every value of `key=` in `output`, in order.
+fn fields<'a>(output: &'a str, key: &str) -> Vec<&'a str> {
+    let prefix = format!("{key}=");
+    output
+        .lines()
+        .flat_map(str::split_whitespace)
+        .filter_map(|token| token.strip_prefix(prefix.as_str()))
+        .collect()
+}
+
+fn field<'a>(output: &'a str, key: &str) -> &'a str {
+    fields(output, key)
+        .first()
+        .copied()
+        .unwrap_or_else(|| panic!("no `{key}=` in:\n{output}"))
+}
+
+fn create(path: &str, ticks: &str, durability: &str) -> String {
+    succeeded(&[
+        "create",
+        "--history-format",
+        "v10",
+        "--path",
+        path,
+        "--seed",
+        "3",
+        "--ticks",
+        ticks,
+        "--checkpoint-interval",
+        "4",
+        "--durability",
+        durability,
+    ])
+}
+
+#[test]
+fn create_open_and_resume_continue_one_history() {
+    let temp = TempDir::new("lifecycle");
+    let split = temp.join("split");
+    let whole = temp.join("whole");
+
+    let created = create(&split, "6", "group");
+    assert_eq!(field(&created, "tick"), "6");
+    let opened = succeeded(&["open", "--path", &split]);
+    assert_eq!(field(&opened, "tick"), "6");
+    // Creating saved the head, so nothing had to be replayed.
+    assert_eq!(field(&opened, "replayed_ticks"), "0");
+    assert_eq!(
+        field(&opened, "continuation"),
+        field(&created, "continuation")
+    );
+
+    let resumed = succeeded(&["resume", "--path", &split, "--ticks", "3"]);
+    assert_eq!(field(&resumed, "tick"), "9");
+    let uninterrupted = create(&whole, "9", "every-tick");
+    assert_eq!(
+        field(&resumed, "continuation"),
+        field(&uninterrupted, "continuation")
+    );
+
+    let verified = succeeded(&["archive", "verify", "--full", "--path", &split]);
+    assert_eq!(field(&verified, "archive_status"), "verified");
+    // Genesis and nine ticks.
+    assert_eq!(field(&verified, "commits"), "10");
+}
+
+#[test]
+fn history_is_queried_by_event_address() {
+    let temp = TempDir::new("queries");
+    let path = temp.join("history");
+    create(&path, "6", "group");
+
+    let listed = succeeded(&[
+        "history", "tick", "--path", &path, "--tick", "3", "--limit", "100000",
+    ]);
+    let events = fields(&listed, "event");
+    assert!(!events.is_empty());
+    assert_eq!(field(&listed, "events"), events.len().to_string());
+
+    // An event that has a cause, so that both directions are exercised.
+    let child = listed
+        .lines()
+        .find(|line| line.starts_with("event=") && !line.contains(" causes=0 "))
+        .map(|line| field(line, "event"))
+        .expect("some event has a cause");
+    let found = succeeded(&["history", "event", "--path", &path, "--event", child]);
+    assert_eq!(field(&found, "status"), "found");
+    // Genesis causes come first and have no events to search from.
+    let cause = fields(&found, "cause")
+        .into_iter()
+        .find(|cause| !cause.starts_with("0."))
+        .expect("a cause made by an earlier tick");
+
+    let parents = succeeded(&["history", "parents", "--path", &path, "--event", child]);
+    assert_eq!(field(&parents, "unresolved"), "0");
+
+    let children = succeeded(&["history", "children", "--path", &path, "--event", cause]);
+    assert!(fields(&children, "event").contains(&child), "{children}");
+    assert_eq!(field(&children, "complete"), "true");
+    assert_eq!(field(&children, "searched_through"), "6");
+
+    // A budget that stops early says how far it looked.
+    let partial = succeeded(&[
+        "history",
+        "children",
+        "--path",
+        &path,
+        "--event",
+        cause,
+        "--max-ticks",
+        "1",
+    ]);
+    assert_eq!(field(&partial, "complete"), "false");
+    let searched: u64 = field(&partial, "searched_through").parse().unwrap();
+    assert!(searched < 6);
+}
+
+#[test]
+fn what_cannot_be_answered_is_refused() {
+    let temp = TempDir::new("refusals");
+    let path = temp.join("history");
+    create(&path, "2", "group");
+
+    let occupied = failed(&[
+        "create",
+        "--history-format",
+        "v10",
+        "--path",
+        &path,
+        "--ticks",
+        "1",
+    ]);
+    assert!(occupied.contains("is not empty"), "{occupied}");
+    failed(&["create", "--path", &temp.join("unnamed")]);
+
+    let bundle = temp.join("bundle");
+    succeeded(&["save", "--ticks", "1", "--path", &bundle]);
+    let v9 = failed(&["open", "--path", &bundle]);
+    assert!(v9.contains("journal"), "{v9}");
+
+    let address = failed(&["history", "event", "--path", &path, "--event", "3.1"]);
+    assert!(address.contains("event address"), "{address}");
+    let later = failed(&[
+        "history",
+        "event",
+        "--path",
+        &path,
+        "--event",
+        "9.1.1.1.1.0",
+    ]);
+    assert!(later.contains("tick 9"), "{later}");
+    let absent = succeeded(&[
+        "history",
+        "event",
+        "--path",
+        &path,
+        "--event",
+        "1.4000000.1.1.1.0",
+    ]);
+    assert_eq!(field(&absent, "status"), "absent");
+}
+
+#[test]
+fn help_names_the_history_commands() {
+    let history = succeeded(&["history", "--help"]);
+    for command in ["tick", "event", "parents", "children"] {
+        assert!(history.contains(command), "{history}");
+    }
+    let verify = succeeded(&["archive", "verify", "--help"]);
+    assert!(verify.contains("--full"), "{verify}");
+    let create = succeeded(&["create", "--help"]);
+    assert!(create.contains("--history-format"), "{create}");
+}

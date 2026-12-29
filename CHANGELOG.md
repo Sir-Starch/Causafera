@@ -23,6 +23,8 @@ This project follows a structured changelog format. Each entry includes:
 - CORE, RUNTIME: a V10 commit resolves its event references in one pass over the handle table.
 - RUNTIME (experimental): a durable session answers for an event, its causes and, page by page, its
   effects, from verified replay, stating how far each search looked.
+- CLI (experimental): `create --history-format v10`, `open`, `resume`, `history` and
+  `archive verify --full` for V10 histories.
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 

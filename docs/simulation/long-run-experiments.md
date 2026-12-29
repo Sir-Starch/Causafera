@@ -72,6 +72,32 @@ duplicating records. The proof names gaps in typed legacy evidence, so a complet
 does not imply complete historical Explanation. `run` and `lab` keep their history in a temporary
 store unless `run --history` names a bundle.
 
+### Experimental V10 histories
+
+A V10 history is a directory with a commit journal (`journal.sqlite`) and the pages of its
+checkpoints. It is experimental: no V9 bundle is converted to it, and it does not keep why anything
+happened. The reasons are recomputed by replay when asked.
+
+```text
+cargo run -p causafera-cli -- create --history-format v10 --path run.v10 --seed 42 --ticks 1000
+cargo run -p causafera-cli -- open --path run.v10
+cargo run -p causafera-cli -- resume --path run.v10 --ticks 1000
+cargo run -p causafera-cli -- history tick --path run.v10 --tick 500
+cargo run -p causafera-cli -- history event --path run.v10 --event <address>
+cargo run -p causafera-cli -- history parents --path run.v10 --event <address>
+cargo run -p causafera-cli -- history children --path run.v10 --event <address> --max-ticks 64
+cargo run -p causafera-cli -- archive verify --full --path run.v10
+```
+
+`create` refuses a directory that is not empty. `create` and `resume` save the head, so the next
+`open` replays nothing; `--durability` and the 32-tick bound of `group` mean the same as for
+bundles. `history tick` prints event addresses
+(`tick.producer.operation.subject.ordinal.substage`) that the other queries take. An address at
+tick 0 belongs to the genesis state, which has no events to show. `children` reports
+`searched_through` and `complete`: with `complete=false`, later ticks may hold further effects, and
+raising `--max-ticks` or `--limit` searches further. Every command opens the directory as its only
+writer, so it is refused while another process is using it.
+
 ## Bounded material-surface diagnostic
 
 The production `Runtime::new` benchmark harness was run twice in release mode with one promoted
