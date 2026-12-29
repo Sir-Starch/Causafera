@@ -1196,15 +1196,22 @@ impl HydrologyCarrierKey {
         let mut out = Vec::with_capacity(
             Self::encoded_len(self.variant()).expect("every constructed variant is known"),
         );
+        self.encode_into(&mut out);
+        out
+    }
+
+    /// [`Self::encode`] into a buffer the caller reuses; `out` is cleared.
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
+        out.clear();
         out.push(self.variant());
         match *self {
-            Self::Cell(cell) => cell.write_body(&mut out),
+            Self::Cell(cell) => cell.write_body(out),
             Self::Edge(edge) => {
-                edge.low().write_body(&mut out);
-                edge.high().write_body(&mut out);
+                edge.low().write_body(out);
+                edge.high().write_body(out);
             }
             Self::ExteriorFace(face) => {
-                face.cell().write_body(&mut out);
+                face.cell().write_body(out);
                 out.push(face.direction().code());
             }
             Self::ForcingRecord {
@@ -1226,7 +1233,6 @@ impl HydrologyCarrierKey {
             out.len(),
             Self::encoded_len(self.variant()).expect("every constructed variant is known")
         );
-        out
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, HydrologyStateError> {

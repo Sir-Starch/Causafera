@@ -1675,7 +1675,8 @@ sequence.
   execution").
 - [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (`7c58ed4`, anchor commit without maps)
   P7c (`8c9a8e0`, kept resolution plan and
-  terrain) and P7d (conveyance without per-edge maps) complete (see "P7a execution" to "P7d
+  terrain), P7d (conveyance without per-edge maps), P7e (`2e83288`, kept conveyance graph and
+  handle order) and P7f (no allocation per resident cell) complete (see "P7a execution" to "P7f
   execution"). Taken before P6:
   it depends on P2–P3 contracts and not on the API work.
 - [ ] P6: in progress; P6a (`a59dc62`) added the V10 command line (see "P6a execution").
@@ -2584,3 +2585,25 @@ Evidence: an in-memory V10 session with no audit tap, median of five 40-tick sam
 release, three alternating runs of the previous commit and this one on an AMD 7950X3D (load average
 1 to 5): wet 9-chunk 17.10 to 17.34 before and 13.54 to 13.59 after; wet 1-chunk 1.47 to 1.48
 before and 1.19 to 1.20 after, in milliseconds per tick.
+
+### P7f execution (2026-12-29)
+
+A steady tick still allocated for every resident cell: a capped allocation built its own vectors on
+each call, and every anchored value encoded its carrier into a new vector and then into a heap
+proposal key. The hydrology solver now reuses one set of buffers for its capped allocations,
+`HydrologyCarrierKey::encode_into` writes into a kept buffer, the dense commit names values by a
+fixed-size runtime key (`causal_ledger/dense_key.rs`, ordered as the proposal keys are, which a test
+compares pair by pair) and the ledger's per-tick ordinal counter keeps its memory between ticks.
+Proposal keys, handles, numeric results and roots are unchanged (`v10_reference`, `proposal_key`).
+
+Rejected: storing short proposal keys inline in `CausalEventProposalKey`. It removed the same
+allocations but made the key 64 bytes wide inside the solver's own structures, and the wet 9-chunk
+tick went from about 13.6 to 13.95 ms.
+
+Evidence: `numeric_allocations` counts heap allocations over 20 ticks after 20 in an in-memory V10
+session with no audit tap. Per tick, wet 1-chunk went from 12363 to 863 and wet 9-chunk from 110799
+to 6638. The test bounds the growth at less than one allocation per added cell. What still grows is
+per chunk, per node of the maps keyed by conveyance edge and in the mana field, so "no per-transfer
+allocations" is not yet shown for conveyance. Time, same method as P7e, three alternating runs
+against the P7e build: wet 9-chunk 13.57 to 13.61 before and 13.34 to 13.36 after; wet 1-chunk 1.19
+before and 1.13 to 1.15 after, in milliseconds per tick.

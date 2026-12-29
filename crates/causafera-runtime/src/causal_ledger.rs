@@ -12,7 +12,7 @@
 //! the same four came before it in the tick. Both taps derive it the same way.
 //! See `docs/rfc/RFC-PERSIST-003.md`, "Event addresses".
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use causafera_core::{
     CausalCommitError, CausalDagBatchLimits, CausalEffect, CausalEventDagCause,
@@ -28,7 +28,9 @@ use crate::event_order::{
 use crate::pattern_history::trace_descends_from;
 use crate::{RuntimeError, RuntimeState};
 
+mod dense_key;
 mod witness;
+pub(crate) use dense_key::DenseKey;
 pub use witness::Witness;
 
 /// The namespace of the registry that numbers hydrology's carriers.
@@ -57,7 +59,9 @@ struct Continuation {
     table: CausalHandleTable,
     subjects: SubjectRegistry,
     ordinal_tick: u64,
-    ordinals: BTreeMap<OrdinalScope, u32>,
+    /// Looked up and cleared, never iterated. Clearing keeps its memory, so a
+    /// tick allocates nothing for the scopes it names.
+    ordinals: HashMap<OrdinalScope, u32>,
     /// The table size at which unnamed handles are next collected.
     collect_above: usize,
 }
@@ -114,20 +118,20 @@ impl Continuation {
     fn hydrology_address(
         &mut self,
         time: SimulationTime,
-        key: &CausalEventProposalKey,
+        (substage, process_kind, carrier_key): (u8, u32, &[u8]),
         derived: bool,
     ) -> Result<EventAddressV1, RuntimeError> {
-        let subject = self.subjects.id(key.carrier_key()).unwrap_or(0);
+        let subject = self.subjects.id(carrier_key).unwrap_or(0);
         let operation = if derived {
-            DERIVED_OPERATION | key.process_kind()
+            DERIVED_OPERATION | process_kind
         } else {
-            key.process_kind()
+            process_kind
         };
         self.address(
             time.raw(),
             HYDROLOGY_PRODUCER_ID,
             operation,
-            u16::from(key.substage_ordinal()),
+            u16::from(substage),
             subject,
         )
     }
@@ -331,7 +335,7 @@ impl CausalLedger {
     pub(crate) fn commit_hydrology_dense<'a>(
         &mut self,
         time: SimulationTime,
-        keys: impl IntoIterator<Item = &'a CausalEventProposalKey>,
+        keys: impl IntoIterator<Item = &'a DenseKey>,
     ) -> Result<Vec<TraceId>, RuntimeError> {
         let Some(state) = self
             .continuation
@@ -344,7 +348,8 @@ impl CausalLedger {
         };
         keys.into_iter()
             .map(|key| {
-                let address = state.hydrology_address(time, key, false)?;
+                let named = (key.substage(), key.process_kind(), key.carrier_key());
+                let address = state.hydrology_address(time, named, false)?;
                 Ok(state.table.commit(address, &[])?)
             })
             .collect()
@@ -430,7 +435,13 @@ impl CausalLedger {
         let mut pending = BTreeMap::new();
         for event in ordered {
             let derived = DERIVED_EVENT_KINDS.contains(&event.kind().raw());
-            let address = state.hydrology_address(time, event.key(), derived)?;
+            let key = event.key();
+            let named = (
+                key.substage_ordinal(),
+                key.process_kind(),
+                key.carrier_key(),
+            );
+            let address = state.hydrology_address(time, named, derived)?;
             if pending
                 .insert(event.key().clone(), (address, event.causes().to_vec()))
                 .is_some()
@@ -586,7 +597,7 @@ impl Continuation {
             table,
             subjects: SubjectRegistry::bootstrap(HYDROLOGY_SUBJECT_NAMESPACE, hydrology_carriers)?,
             ordinal_tick: 0,
-            ordinals: BTreeMap::new(),
+            ordinals: HashMap::new(),
         })
     }
 }

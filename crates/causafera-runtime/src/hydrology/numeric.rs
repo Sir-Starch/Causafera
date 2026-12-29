@@ -8,7 +8,6 @@
 
 use std::collections::BTreeMap;
 
-use causafera_core::CausalEventProposalKey;
 use causafera_domains::{
     HydrologyEventPlan, HydrologyEvolutionLimits, HydrologyEvolutionModel,
     HydrologyEvolutionRequest, HydrologyOrigin, HydrologyPlanCache, HydrologyRepresentationChange,
@@ -20,8 +19,11 @@ use causafera_geography::{
 use causafera_types::{ChartChunkCoord, SimulationTime, TraceId};
 
 use super::{HydrologyBucket, advanced_resolution, applied};
+use crate::causal_ledger::DenseKey;
 use crate::hydrology_events::HYDROLOGY_BATCH_SEQUENCE_OBJECT_ID;
 use crate::{RuntimeError, RuntimeState};
+
+const TOO_LONG: RuntimeError = RuntimeError::InvalidSnapshot("a carrier key is too long");
 
 pub(super) struct Inputs<'a> {
     pub(super) time: SimulationTime,
@@ -58,32 +60,39 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
     let mut keys = Vec::with_capacity(tick.cell_origins.len() + tick.edge_origins.len() + 1);
     let mut cell_slots = Vec::with_capacity(tick.cell_origins.len());
     let mut previous = None;
+    let mut carrier_bytes = Vec::new();
     for (cell, _, origin) in &tick.cell_origins {
         // One operation usually moves several buckets of a cell, which arrive
         // together; `anchor` finds the repeats that do not.
         if previous != Some((*cell, *origin)) {
-            keys.push(key(*origin, HydrologyCarrierKey::Cell(*cell))?);
+            keys.push(key(
+                *origin,
+                HydrologyCarrierKey::Cell(*cell),
+                &mut carrier_bytes,
+            )?);
             previous = Some((*cell, *origin));
         }
         cell_slots.push(keys.len() - 1);
     }
     let first_edge = keys.len();
     for (edge, origin) in &tick.edge_origins {
-        keys.push(key(*origin, HydrologyCarrierKey::Edge(*edge))?);
+        keys.push(key(
+            *origin,
+            HydrologyCarrierKey::Edge(*edge),
+            &mut carrier_bytes,
+        )?);
     }
     let first_representation = keys.len();
-    keys.extend(
-        inputs
-            .representations
-            .iter()
-            .map(|(_, event)| event.key.clone()),
-    );
+    for (_, event) in inputs.representations {
+        keys.push(DenseKey::of(&event.key).ok_or(TOO_LONG)?);
+    }
     keys.push(key(
         HydrologyOrigin {
             substage: substage::CONSERVATION,
             process_kind: process::CONSERVATION,
         },
         HydrologyCarrierKey::BatchNode(HYDROLOGY_BATCH_SEQUENCE_OBJECT_ID),
+        &mut carrier_bytes,
     )?);
     let traces = anchor(state, inputs.time, &keys)?;
     let conservation_trace = traces[keys.len() - 1];
@@ -106,9 +115,10 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
     }
 
     let forcing = applied(&state.hydrology.forcing, &tick.applied_forcing)?;
-    let level_traces = keys[first_representation..]
+    let level_traces = inputs
+        .representations
         .iter()
-        .cloned()
+        .map(|(_, event)| event.key.clone())
         .zip(traces[first_representation..].iter().copied())
         .collect();
     let resolution = advanced_resolution(&state.hydrology, inputs.representations, &level_traces)?;
@@ -129,7 +139,7 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
 fn anchor(
     state: &mut RuntimeState,
     time: SimulationTime,
-    keys: &[CausalEventProposalKey],
+    keys: &[DenseKey],
 ) -> Result<Vec<TraceId>, RuntimeError> {
     let mut order = (0..keys.len()).collect::<Vec<_>>();
     order.sort_unstable_by(|&left, &right| keys[left].cmp(&keys[right]));
@@ -149,11 +159,8 @@ fn anchor(
 fn key(
     origin: HydrologyOrigin,
     carrier: HydrologyCarrierKey,
-) -> Result<CausalEventProposalKey, RuntimeError> {
-    Ok(CausalEventProposalKey::new(
-        origin.substage,
-        origin.process_kind,
-        &carrier.encode(),
-        0,
-    )?)
+    buffer: &mut Vec<u8>,
+) -> Result<DenseKey, RuntimeError> {
+    carrier.encode_into(buffer);
+    DenseKey::new(origin.substage, origin.process_kind, buffer, 0).ok_or(TOO_LONG)
 }

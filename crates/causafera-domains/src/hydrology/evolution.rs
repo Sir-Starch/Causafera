@@ -18,6 +18,7 @@ use causafera_types::{
     ChartChunkCoord, TraceId, WaterAccumulator, WaterVolume, WaterVolumeError, checked_water_mul,
 };
 
+use super::resolution::CappedAllocation;
 use super::{
     ForcingOriginIdentity, HydrologyBucket, HydrologyCellChange, HydrologyConservationParts,
     HydrologyConservationReceipt, HydrologyEdgeChange, HydrologyError, HydrologyEventEffect,
@@ -30,7 +31,7 @@ use super::{
 use super::{
     HydrologyBlockKey, HydrologyCellProjection, HydrologyCoarseMember, HydrologyCoarseProcess,
     HydrologyConstitutiveKey, HydrologyEdgeProjection, HydrologyResolutionPlan,
-    HydrologySubstageProjection, allocate_capped, clamp_to_allocatable,
+    HydrologySubstageProjection, clamp_to_allocatable,
 };
 use super::{HydrologyForcingAccount, HydrologyNumericTick, HydrologyOrigin, HydrologyPlanCache};
 
@@ -1123,13 +1124,19 @@ fn coarse_source_pass<W: Witnessing>(
     grants: &mut CoarseGrants,
     coarse: &mut Vec<HydrologyCoarseProcess>,
 ) -> Result<(), HydrologyError> {
+    let mut buffers = GroupBuffers::default();
     for ((scheduled_tick, forcing_id, process_kind, block, constitutive), shares) in queue {
         if *process_kind != process::PRECIPITATION && *process_kind != process::EXTERNAL_INFLOW {
             continue;
         }
         let members = members_of(plan, *block, *constitutive);
-        let mut weights = Vec::with_capacity(members.len());
-        let mut ceilings = Vec::with_capacity(members.len());
+        let GroupBuffers {
+            weights,
+            ceilings,
+            capped,
+        } = &mut buffers;
+        weights.clear();
+        ceilings.clear();
         for member in members {
             let requested = shares
                 .iter()
@@ -1152,12 +1159,12 @@ fn coarse_source_pass<W: Witnessing>(
                 .add(*weight)
                 .map(|sum| sum.get())
         })?;
-        let accepted_total = clamp_to_allocatable(candidate, &weights, &ceilings)?;
-        let allocated = allocate_capped(accepted_total, &weights, &ceilings)?;
+        let accepted_total = clamp_to_allocatable(candidate, weights, ceilings)?;
+        let allocated = capped.allocate(accepted_total, weights, ceilings)?;
         require_exact_grants(allocated.iter().map(|share| share.granted), accepted_total)?;
 
         let mut record_members = Vec::new();
-        for (member, share) in members.iter().zip(&allocated) {
+        for (member, share) in members.iter().zip(allocated) {
             let granted = WaterVolume::from_i128(share.granted)?;
             let entry = cell_work(work, *member).expect("a group member is resident");
             let before = entry.storage.surface;
@@ -1444,6 +1451,14 @@ const COARSE_PERCOLATION: CoarseVertical = CoarseVertical {
     to: HydrologyProperty::Groundwater,
 };
 
+/// The buffers one substage reuses for every coarse group it settles.
+#[derive(Default)]
+struct GroupBuffers {
+    weights: Vec<i128>,
+    ceilings: Vec<i128>,
+    capped: CappedAllocation,
+}
+
 /// Run one coarse within-cell transfer over every constitutive group.
 ///
 /// The group's raw candidate comes from the Section 5 equation applied to the
@@ -1461,9 +1476,15 @@ fn coarse_vertical_pass<W: Witnessing>(
 ) -> Result<(), HydrologyError> {
     let _cost = causafera_core::cost_profile::span("legacy.hydrology.coarse_vertical_pass");
 
+    let mut buffers = GroupBuffers::default();
     for ((block, constitutive), members) in plan.groups() {
-        let mut weights = Vec::with_capacity(members.len());
-        let mut ceilings = Vec::with_capacity(members.len());
+        let GroupBuffers {
+            weights,
+            ceilings,
+            capped,
+        } = &mut buffers;
+        weights.clear();
+        ceilings.clear();
         let mut group_from = WaterAccumulator::ZERO;
         let mut group_limit = WaterAccumulator::ZERO;
         let mut group_room = WaterAccumulator::ZERO;
@@ -1507,12 +1528,12 @@ fn coarse_vertical_pass<W: Witnessing>(
                 None => 0,
             },
         };
-        let accepted_total = clamp_to_allocatable(candidate, &weights, &ceilings)?;
-        let allocated = allocate_capped(accepted_total, &weights, &ceilings)?;
+        let accepted_total = clamp_to_allocatable(candidate, weights, ceilings)?;
+        let allocated = capped.allocate(accepted_total, weights, ceilings)?;
         require_exact_grants(allocated.iter().map(|share| share.granted), accepted_total)?;
 
         let mut record_members = Vec::new();
-        for (member, share) in members.iter().zip(&allocated) {
+        for (member, share) in members.iter().zip(allocated) {
             let granted = WaterVolume::from_i128(share.granted)?;
             let requested = WaterVolume::from_i128(share.weight)?;
             let entry = cell_work(work, *member).expect("a group member is resident");
@@ -1805,18 +1826,22 @@ fn coarse_evapotranspiration<W: Witnessing>(
     // covers both bucket passes, and finding it by scanning the batch would be
     // quadratic in the number of coarse cells.
     let mut et_events: BTreeMap<HydrologyCellKey, usize> = BTreeMap::new();
+    let mut buffers = GroupBuffers::default();
     for ((scheduled_tick, forcing_id, block, constitutive), demands) in &queue {
         let members = members_of(plan, *block, *constitutive);
-        let mut remaining_demand: Vec<i128> = members
-            .iter()
-            .map(|member| {
-                demands
-                    .get(member)
-                    .copied()
-                    .unwrap_or(WaterVolume::ZERO)
-                    .as_i128()
-            })
-            .collect();
+        let GroupBuffers {
+            weights: remaining_demand,
+            ceilings,
+            capped,
+        } = &mut buffers;
+        remaining_demand.clear();
+        remaining_demand.extend(members.iter().map(|member| {
+            demands
+                .get(member)
+                .copied()
+                .unwrap_or(WaterVolume::ZERO)
+                .as_i128()
+        }));
 
         for (process_kind, property) in [
             (
@@ -1825,7 +1850,7 @@ fn coarse_evapotranspiration<W: Witnessing>(
             ),
             (process::EVAPOTRANSPIRATION_SOIL, HydrologyProperty::Soil),
         ] {
-            let mut ceilings = Vec::with_capacity(members.len());
+            ceilings.clear();
             for member in members {
                 let entry = cell_work(work, *member).expect("a group member is resident");
                 ceilings.push(bucket_value(&entry.storage, property).as_i128());
@@ -1835,12 +1860,12 @@ fn coarse_evapotranspiration<W: Witnessing>(
                     .add(*demand)
                     .map(|sum| sum.get())
             })?;
-            let accepted_total = clamp_to_allocatable(candidate, &remaining_demand, &ceilings)?;
-            let allocated = allocate_capped(accepted_total, &remaining_demand, &ceilings)?;
+            let accepted_total = clamp_to_allocatable(candidate, remaining_demand, ceilings)?;
+            let allocated = capped.allocate(accepted_total, remaining_demand, ceilings)?;
             require_exact_grants(allocated.iter().map(|share| share.granted), accepted_total)?;
 
             let mut record_members = Vec::new();
-            for (index, (member, share)) in members.iter().zip(&allocated).enumerate() {
+            for (index, (member, share)) in members.iter().zip(allocated).enumerate() {
                 let granted = WaterVolume::from_i128(share.granted)?;
                 let requested = WaterVolume::from_i128(share.weight)?;
                 let entry = cell_work(work, *member).expect("a group member is resident");

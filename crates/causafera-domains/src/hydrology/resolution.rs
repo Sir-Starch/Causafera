@@ -409,6 +409,44 @@ pub fn allocate_capped(
     weights: &[i128],
     ceilings: &[i128],
 ) -> Result<Vec<CappedShare>, HydrologyError> {
+    let mut allocation = CappedAllocation::default();
+    allocation.allocate(total, weights, ceilings)?;
+    Ok(allocation.shares)
+}
+
+/// The buffers of [`allocate_capped`], for a caller that repeats it.
+#[derive(Default)]
+pub(super) struct CappedAllocation {
+    shares: Vec<CappedShare>,
+    eligible: Vec<usize>,
+    order: Vec<usize>,
+}
+
+impl CappedAllocation {
+    pub(super) fn allocate(
+        &mut self,
+        total: i128,
+        weights: &[i128],
+        ceilings: &[i128],
+    ) -> Result<&[CappedShare], HydrologyError> {
+        let Self {
+            shares,
+            eligible,
+            order,
+        } = self;
+        allocate_into(total, weights, ceilings, shares, eligible, order)?;
+        Ok(shares)
+    }
+}
+
+fn allocate_into(
+    total: i128,
+    weights: &[i128],
+    ceilings: &[i128],
+    shares: &mut Vec<CappedShare>,
+    eligible: &mut Vec<usize>,
+    order: &mut Vec<usize>,
+) -> Result<(), HydrologyError> {
     if weights.len() != ceilings.len() {
         return Err(HydrologyError::ResolutionShapeMismatch);
     }
@@ -429,28 +467,29 @@ pub fn allocate_capped(
         return Err(HydrologyError::AllocationExceedsCeilings);
     }
 
-    let mut shares: Vec<CappedShare> = weights
-        .iter()
-        .zip(ceilings)
-        .map(|(weight, ceiling)| CappedShare {
-            weight: *weight,
-            ceiling: *ceiling,
-            granted: 0,
-        })
-        .collect();
+    shares.clear();
+    shares.extend(
+        weights
+            .iter()
+            .zip(ceilings)
+            .map(|(weight, ceiling)| CappedShare {
+                weight: *weight,
+                ceiling: *ceiling,
+                granted: 0,
+            }),
+    );
     let mut remaining = total;
 
     // At most one round per member can cap, because a capped member is full and
     // drops out; the round that caps nobody terminates the loop.
     for _ in 0..=shares.len() {
         if remaining == 0 {
-            return Ok(shares);
+            return Ok(());
         }
-        let eligible: Vec<usize> = (0..shares.len())
-            .filter(|&index| {
-                shares[index].weight > 0 && shares[index].granted < shares[index].ceiling
-            })
-            .collect();
+        eligible.clear();
+        eligible.extend((0..shares.len()).filter(|&index| {
+            shares[index].weight > 0 && shares[index].granted < shares[index].ceiling
+        }));
         if eligible.is_empty() {
             // Positive total, and every member that could take a share by weight
             // is full. Room may exist on zero-weight members, but handing them
@@ -459,14 +498,14 @@ pub fn allocate_capped(
             return Err(HydrologyError::UnallocatableTotal);
         }
         let mut weight_sum = WaterAccumulator::ZERO;
-        for &index in &eligible {
+        for &index in eligible.iter() {
             weight_sum = weight_sum.add(shares[index].weight)?;
         }
         let weight_sum = weight_sum.get();
 
         let before = remaining;
         let mut capped = false;
-        for &index in &eligible {
+        for &index in eligible.iter() {
             let product = causafera_types::checked_water_mul(before, shares[index].weight)?;
             let base = causafera_types::checked_water_div_floor(product, weight_sum)?;
             let room = shares[index].ceiling - shares[index].granted;
@@ -485,8 +524,10 @@ pub fn allocate_capped(
         // Nobody capped, so every eligible member has at least one unit of room
         // left and the shortfall is smaller than the number of members. One unit
         // each, by descending remainder then ascending cell key.
-        let mut order = eligible.clone();
-        order.sort_by(|&left, &right| {
+        order.clear();
+        order.extend_from_slice(eligible);
+        // No two indices compare equal, so an unstable sort gives one order.
+        order.sort_unstable_by(|&left, &right| {
             let left_remainder = causafera_types::checked_water_rem_floor(
                 causafera_types::checked_water_mul(before, shares[left].weight)
                     .unwrap_or(i128::MAX),
@@ -503,7 +544,7 @@ pub fn allocate_capped(
                 .cmp(&left_remainder)
                 .then_with(|| left.cmp(&right))
         });
-        for index in order {
+        for &index in order.iter() {
             if remaining == 0 {
                 break;
             }
@@ -521,7 +562,7 @@ pub fn allocate_capped(
         shares.iter().map(|share| share.granted).sum::<i128>(),
         total
     );
-    Ok(shares)
+    Ok(())
 }
 
 /// The largest total the reducer can actually place: `min(candidate, sum of the

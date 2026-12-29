@@ -27,6 +27,8 @@ This project follows a structured changelog format. Each entry includes:
   `archive verify --full` for V10 histories.
 - GEOGRAPHY, CORE: a wet 9-chunk V10 tick went from about 17.2 to 13.6 ms by keeping the conveyance
   graph and the handle table's order instead of rebuilding and searching trees.
+- DOMAINS, GEOGRAPHY, RUNTIME: a steady V10 hydrology tick with no audit tap no longer allocates for
+  each resident cell (wet 9-chunk: 110799 to 6638 allocations per tick).
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 
