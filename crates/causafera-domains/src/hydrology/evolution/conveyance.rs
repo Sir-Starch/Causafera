@@ -62,13 +62,9 @@ pub(super) fn substage_conveyance<W: Witnessing>(
         }
         // The outlet's own outgoing edge continues the channel; a local minimum
         // spills onto the outlet cell's surface instead.
-        let (target, target_at) = match request.conveyance.outgoing(edge.outlet) {
-            Some(downstream) => {
-                let at = keys
-                    .binary_search(&downstream.key())
-                    .expect("the work holds every edge of the graph");
-                (FlowTarget::Edge(downstream.key()), at)
-            }
+        // The work holds the graph's edges in the graph's order.
+        let (target, target_at) = match request.conveyance.downstream(source_at) {
+            Some(at) => (FlowTarget::Edge(keys[at]), at),
             None => (FlowTarget::Cell(edge.outlet), 0),
         };
         releases.push(Release {
@@ -184,9 +180,7 @@ pub(super) fn substage_conveyance<W: Witnessing>(
     };
 
     for release in releases.iter().filter(|release| release.accepted != 0) {
-        let edge = edges
-            .get_mut(&release.source)
-            .expect("the source edge exists");
+        let edge = edges.at_mut(release.source_at);
         edge.origin = Some(HydrologyOrigin {
             substage: substage::CONVEYANCE_ROUTING,
             process_kind: process::CONVEYANCE_RELEASE,

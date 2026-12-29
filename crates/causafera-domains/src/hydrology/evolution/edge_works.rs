@@ -32,6 +32,11 @@ impl EdgeWorks {
         self.position(key).map(|at| &mut self.0[at].1)
     }
 
+    /// The edge at a position in key order.
+    pub(super) fn at_mut(&mut self, at: usize) -> &mut EdgeWork {
+        &mut self.0[at].1
+    }
+
     pub(super) fn iter(&self) -> impl Iterator<Item = (&HydrologyEdgeKey, &EdgeWork)> {
         self.0.iter().map(|(key, work)| (key, work))
     }

@@ -929,7 +929,52 @@ pub struct HydrologyConveyanceGraph {
     edges: Vec<HydrologyConveyanceEdge>,
     /// Fixed by the faces and outlets, so graphs that differ only in water
     /// share it.
-    outgoing: Arc<BTreeMap<HydrologyCellKey, HydrologyEdgeKey>>,
+    topology: Arc<ConveyanceTopology>,
+}
+
+/// Where water leaving each cell and each edge goes, by position in the edges.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ConveyanceTopology {
+    /// For each chunk with an edge leaving one of its cells, per cell ordinal,
+    /// the position of that edge or [`NO_EDGE`].
+    outgoing: BTreeMap<ChartChunkCoord, Vec<u32>>,
+    /// For each edge, the position of the edge leaving its outlet or
+    /// [`NO_EDGE`].
+    downstream: Vec<u32>,
+}
+
+const NO_EDGE: u32 = u32::MAX;
+
+impl ConveyanceTopology {
+    /// `edges` are in key order, and no two leave one cell.
+    fn of(edges: &[HydrologyConveyanceEdge]) -> Self {
+        let mut outgoing: BTreeMap<ChartChunkCoord, Vec<u32>> = BTreeMap::new();
+        for (at, edge) in (0..NO_EDGE).zip(edges) {
+            let source = edge.source();
+            outgoing
+                .entry(source.chunk())
+                .or_insert_with(|| vec![NO_EDGE; SURFACE_CELL_COUNT])
+                [usize::from(source.cell_ordinal())] = at;
+        }
+        let mut topology = Self {
+            outgoing,
+            downstream: Vec::new(),
+        };
+        topology.downstream = edges
+            .iter()
+            .map(|edge| {
+                topology
+                    .leaving(edge.outlet)
+                    .map_or(NO_EDGE, |at| at as u32)
+            })
+            .collect();
+        topology
+    }
+
+    fn leaving(&self, cell: HydrologyCellKey) -> Option<usize> {
+        let at = self.outgoing.get(&cell.chunk())?[usize::from(cell.cell_ordinal())];
+        (at != NO_EDGE).then_some(at as usize)
+    }
 }
 
 /// Rendered as the map from face to edge that it is, however it is held: the
@@ -945,10 +990,31 @@ impl std::fmt::Debug for HydrologyConveyanceGraph {
                     .finish()
             }
         }
+        struct BySource<'a>(&'a HydrologyConveyanceGraph);
+        impl std::fmt::Debug for BySource<'_> {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let BySource(graph) = self;
+                formatter
+                    .debug_map()
+                    .entries(
+                        graph
+                            .topology
+                            .outgoing
+                            .values()
+                            .flatten()
+                            .filter(|&&at| at != NO_EDGE)
+                            .map(|&at| {
+                                let edge = &graph.edges[at as usize];
+                                (edge.source(), edge.key)
+                            }),
+                    )
+                    .finish()
+            }
+        }
         formatter
             .debug_struct("HydrologyConveyanceGraph")
             .field("edges", &ByFace(&self.edges))
-            .field("outgoing", &self.outgoing)
+            .field("outgoing", &BySource(self))
             .finish()
     }
 }
@@ -956,7 +1022,7 @@ impl std::fmt::Debug for HydrologyConveyanceGraph {
 impl HydrologyConveyanceGraph {
     /// Visits every causal reference the edges hold, in edge-key order.
     pub fn visit_traces(&mut self, visit: &mut dyn FnMut(&mut TraceId)) {
-        let Self { edges, outgoing: _ } = self;
+        let Self { edges, topology: _ } = self;
         for edge in edges {
             let HydrologyConveyanceEdge {
                 key: _,
@@ -980,7 +1046,7 @@ impl HydrologyConveyanceGraph {
             });
         }
         let mut by_key = BTreeMap::new();
-        let mut outgoing: BTreeMap<HydrologyCellKey, HydrologyEdgeKey> = BTreeMap::new();
+        let mut sources = BTreeSet::new();
         for edge in edges {
             // One edge per canonical face. The key is the face, so a second
             // edge on it is a duplicate however its endpoints were ordered.
@@ -990,13 +1056,14 @@ impl HydrologyConveyanceGraph {
             // One outgoing edge per cell. Baseflow and conveyance release both
             // ask a cell for "its" outgoing edge, so a second one would make
             // that question ambiguous and the answer order-dependent.
-            if outgoing.insert(edge.source(), edge.key()).is_some() {
+            if !sources.insert(edge.source()) {
                 return Err(HydrologyStateError::MultipleOutgoingEdges);
             }
         }
+        let edges: Vec<_> = by_key.into_values().collect();
         Ok(Self {
-            edges: by_key.into_values().collect(),
-            outgoing: Arc::new(outgoing),
+            topology: Arc::new(ConveyanceTopology::of(&edges)),
+            edges,
         })
     }
 
@@ -1025,7 +1092,7 @@ impl HydrologyConveyanceGraph {
         }
         Ok(Self {
             edges,
-            outgoing: Arc::clone(&self.outgoing),
+            topology: Arc::clone(&self.topology),
         })
     }
 
@@ -1045,7 +1112,14 @@ impl HydrologyConveyanceGraph {
     /// The one edge water leaves `cell` through, if it has one. A local minimum
     /// has none and retains its water.
     pub fn outgoing(&self, cell: HydrologyCellKey) -> Option<&HydrologyConveyanceEdge> {
-        self.outgoing.get(&cell).and_then(|key| self.edge(*key))
+        self.topology.leaving(cell).map(|at| &self.edges[at])
+    }
+
+    /// The position in [`Self::edges`] of the edge leaving the outlet of the
+    /// edge at `at`, or `None` where the outlet has none.
+    pub fn downstream(&self, at: usize) -> Option<usize> {
+        let next = self.topology.downstream[at];
+        (next != NO_EDGE).then_some(next as usize)
     }
 
     pub fn len(&self) -> usize {
@@ -1893,6 +1967,32 @@ mod tests {
             ]),
             Err(HydrologyStateError::MultipleOutgoingEdges)
         );
+    }
+
+    #[test]
+    fn an_edge_names_the_edge_leaving_its_outlet_by_position() {
+        let [a, b, c] = [1, 2, 3].map(|x| cell(0, 0, x, 1));
+        let across = cell(1, 0, 0, 1);
+        let last = cell(0, 0, 31, 1);
+        // A chain of three inside a chunk, and one edge that drains across a
+        // seam into a cell that has none.
+        let graph = HydrologyConveyanceGraph::new(vec![
+            edge(b, c, c, 0, 100).unwrap(),
+            edge(a, b, b, 0, 100).unwrap(),
+            edge(last, across, across, 0, 100).unwrap(),
+        ])
+        .unwrap();
+        let mut followed = 0;
+        for (at, held) in graph.edges().iter().enumerate() {
+            let next = graph.downstream(at).map(|next| graph.edges()[next].key());
+            assert_eq!(next, graph.outgoing(held.outlet()).map(|next| next.key()));
+            followed += usize::from(next.is_some());
+        }
+        assert_eq!(followed, 1);
+        assert_eq!(graph.outgoing(a).map(|held| held.outlet()), Some(b));
+        assert_eq!(graph.outgoing(c), None);
+        assert_eq!(graph.outgoing(across), None);
+        assert_eq!(graph.outgoing(cell(5, 5, 0, 0)), None);
     }
 
     #[test]

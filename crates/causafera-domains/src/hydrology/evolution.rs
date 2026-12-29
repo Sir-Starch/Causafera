@@ -1524,11 +1524,21 @@ fn coarse_vertical_pass<W: Witnessing>(
         let mut group_room = WaterAccumulator::ZERO;
         let mut fraction = None;
 
+        // A block lies inside one chunk, so its chunk is looked up once.
+        let chunk = members.first().map(|member| member.chunk());
+        let (Some(field), Some(entries)) = (
+            chunk.and_then(|chunk| state.fields().get(&chunk)),
+            chunk.and_then(|chunk| work.get_mut(&chunk)),
+        ) else {
+            return Err(HydrologyError::ForcingTargetNotResident);
+        };
+
         for member in members {
-            let ground = state
-                .ground(*member)
+            debug_assert_eq!(Some(member.chunk()), chunk);
+            let ground = field
+                .ground(member.cell_ordinal())
                 .ok_or(HydrologyError::ForcingTargetNotResident)?;
-            let entry = cell_work(work, *member).expect("a group member is resident");
+            let entry = &entries[usize::from(member.cell_ordinal())];
             let held = bucket_value(&entry.storage, spec.from);
             let room = bucket_value(&entry.storage, spec.to)
                 .remaining_below(bucket_capacity(ground, spec.to));
@@ -1570,7 +1580,7 @@ fn coarse_vertical_pass<W: Witnessing>(
         for (member, share) in members.iter().zip(allocated) {
             let granted = WaterVolume::from_i128(share.granted)?;
             let requested = WaterVolume::from_i128(share.weight)?;
-            let entry = cell_work(work, *member).expect("a group member is resident");
+            let entry = &mut entries[usize::from(member.cell_ordinal())];
             let from_before = bucket_value(&entry.storage, spec.from);
             let to_before = bucket_value(&entry.storage, spec.to);
             *bucket_slot(&mut entry.storage, spec.from) = from_before.checked_sub(granted)?;

@@ -1699,7 +1699,8 @@ wake-up certificates) stay in P9.
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
 - [ ] P6: in progress; P6a (`a59dc62`) added the V10 command line (see "P6a execution").
-- [ ] P8: in progress; P8a added field workers, off by default (see "P8a execution").
+- [ ] P8: in progress; P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle
+  commit and P8c the conveyance and block lookups (see "P8a execution" to "P8c execution").
 - [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39).
 - [ ] P10–P11: not started; mandatory dependency gates retained.
 
@@ -2683,3 +2684,16 @@ changes an address (`v10_reference`, `v10_workers`).
 Measured as in P8a, milliseconds per tick: wet 81-chunk 233 to 215 with 1 worker and 187 to 169 with
 8; wet 25-chunk 56.3 to 50.6 and 45.3 to 40.4. Against the P7g build, three alternating runs: wet
 9-chunk 12.96 to 13.05 before and 12.59 to 12.66 after; wet 1-chunk 1.07 to 1.09 and 1.04 to 1.05.
+
+### P8c execution (2026-12-29)
+
+Conveyance looked the edge below each outlet up in a tree and then searched the edge keys for it,
+and the coarse vertical pass looked every member of a block up in the two chunk trees three times,
+although a block lies in one chunk. The graph now holds, per chunk, the position of the edge leaving
+each cell and, per edge, the position of the edge below it (`downstream`, compared with `outgoing`
+by test); conveyance works by position, and a block resolves its chunk once. The graph's `Debug` and
+the pinned digests are as they were.
+
+Measured, milliseconds per tick, three alternating runs against the P8b build: wet 9-chunk 12.54 to
+12.68 before and 10.24 to 10.31 after; wet 1-chunk 1.04 to 1.05 and 0.81. As in P8a: wet 25-chunk
+50.6 to 41.3 with 1 worker and 40.4 to 33.8 with 8; wet 81-chunk 215 to 175 and 169 to 137.

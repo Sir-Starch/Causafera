@@ -36,6 +36,8 @@ This project follows a structured changelog format. Each entry includes:
 - RUNTIME (experimental): `Runtime::set_field_workers` spreads parts of a V10 hydrology tick over a
   thread pool without changing any result. Off by default.
 - CORE, RUNTIME: a V10 tick names its events faster on large worlds (wet 81-chunk: 233 to 215 ms).
+- GEOGRAPHY, DOMAINS: hydrology ticks no longer search trees for conveyance neighbours or block
+  members (wet 9-chunk V10 tick: about 12.6 to 10.3 ms).
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 
