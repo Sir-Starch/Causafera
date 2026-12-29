@@ -2921,3 +2921,15 @@ after (`route` 147 to 71 ms, `coarse_vertical_pass` 80 to 58); wet not slower. W
 Full release workspace suite (skipping the thousand-tick case): 1367 passed, 0 failed, 6 ignored;
 hydrology boundary audit 6 pass; workspace clippy with `-D warnings` clean.
 
+### P9d workload acceptance and P9 status (2026-12-29)
+
+`v10_dry_wake` now holds the witnessed and unaudited paths to equal roots on every tick for a wet
+world, a wet world in which every fifth cell starts dry and passes nothing sideways, and a dry world
+a forcing front enters. On the 1,048,576-cell wet world the counters read 2.98, 2.60, 2.35 and 2.35
+million transfers moving water in ticks one to four: the run is active, not dormant. Focused test
+and clippy only; no runtime source changed.
+
+Not done in P9: bootstrap is not streamed (a million-cell world is built in memory, 5.4 GB peak and
+about 7 GB when a second copy is resumed beside it), a rectangle cannot grow during a world's life,
+and there is no certificate beyond the empty donor and empty block.
+

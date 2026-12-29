@@ -1,46 +1,84 @@
-//! A dry world does less work, and water that reaches it is not missed.
+//! Dry ground costs less, and water that reaches it is not missed.
 //!
 //! The full-audit session records every demand, including those on cells that
 //! hold nothing; the unaudited one leaves them out. Both must keep the same
 //! world on every tick, through the arrival of water and its spread.
 
-use causafera_runtime::{ActiveChunkShape, AuditTap, Runtime, hydrology_benchmark_config};
-use causafera_types::WaterVolume;
+use causafera_geography::HydrologyCellKey;
+use causafera_runtime::{
+    ActiveChunkShape, AuditTap, HydrologyBootstrapOverride, Runtime, RuntimeConfig,
+    hydrology_benchmark_config,
+};
+use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId, WaterVolume};
 
-#[test]
-fn water_arriving_in_a_dry_world_is_moved_the_same_with_and_without_witnesses() {
-    let mut config = hydrology_benchmark_config(1, ActiveChunkShape::Area, true, true);
+fn nine_chunks() -> RuntimeConfig {
+    hydrology_benchmark_config(1, ActiveChunkShape::Area, true, true)
+}
+
+fn dry() -> RuntimeConfig {
+    let mut config = nine_chunks();
     let ground = config.hydrology.bootstrap_parameters.as_mut().unwrap();
     ground.initial_surface = WaterVolume::ZERO;
     ground.initial_soil = WaterVolume::ZERO;
     ground.initial_groundwater = WaterVolume::ZERO;
     ground.conveyance_initial_storage = WaterVolume::ZERO;
+    config
+}
 
-    let mut audited = Runtime::new_continuation(config.clone(), AuditTap::Full).unwrap();
-    let mut numeric = Runtime::new_continuation(config, AuditTap::None).unwrap();
-    let mut roots = Vec::new();
-    for tick in 1..=8 {
-        audited.advance_tick().unwrap();
-        numeric.advance_tick().unwrap();
-        let root = numeric.continuation_root().unwrap();
-        assert_eq!(root, audited.continuation_root().unwrap(), "tick {tick}");
-        roots.push(root);
+/// Wet ground in which every fifth cell starts dry and passes nothing sideways.
+fn patchy(mut config: RuntimeConfig) -> RuntimeConfig {
+    let ground = config.hydrology.bootstrap_parameters.as_mut().unwrap();
+    for x in -1..=1 {
+        for y in -1..=1 {
+            let chunk = ChartChunkCoord::new(SpatialChartId::new(1), ChunkCoord::new(x, y, 0));
+            for ordinal in (0..1024).step_by(5) {
+                ground.cell_overrides.insert(
+                    HydrologyCellKey::new(chunk, ordinal).unwrap(),
+                    HydrologyBootstrapOverride {
+                        initial_surface: Some(WaterVolume::ZERO),
+                        initial_soil: Some(WaterVolume::ZERO),
+                        initial_groundwater: Some(WaterVolume::ZERO),
+                        base_surface_transmissivity_mm3_per_second: Some(0),
+                        ..HydrologyBootstrapOverride::default()
+                    },
+                );
+            }
+        }
     }
-    // The forcing is scheduled for tick 3, so the comparison crosses its arrival.
-    assert_ne!(roots[1], roots[3]);
+    config
+}
+
+#[test]
+fn every_workload_is_moved_the_same_with_and_without_witnesses() {
+    for (name, config) in [
+        ("wet", nine_chunks()),
+        ("patchy", patchy(nine_chunks())),
+        // Dry until the forcing of tick 3, then a front spreading from it.
+        ("front", dry()),
+    ] {
+        let mut audited = Runtime::new_continuation(config.clone(), AuditTap::Full).unwrap();
+        let mut numeric = Runtime::new_continuation(config, AuditTap::None).unwrap();
+        let mut roots = Vec::new();
+        for tick in 1..=6 {
+            audited.advance_tick().unwrap();
+            numeric.advance_tick().unwrap();
+            let root = numeric.continuation_root().unwrap();
+            assert_eq!(
+                root,
+                audited.continuation_root().unwrap(),
+                "{name}, tick {tick}"
+            );
+            roots.push(root);
+        }
+        assert_ne!(roots[1], roots[3], "{name}");
+    }
 }
 
 /// What a tick did is visible: how much of the world it left alone, and how
 /// many transfers actually moved water.
 #[test]
 fn a_tick_reports_what_it_skipped_and_what_it_moved() {
-    let mut config = hydrology_benchmark_config(1, ActiveChunkShape::Area, true, true);
-    let ground = config.hydrology.bootstrap_parameters.as_mut().unwrap();
-    ground.initial_surface = WaterVolume::ZERO;
-    ground.initial_soil = WaterVolume::ZERO;
-    ground.initial_groundwater = WaterVolume::ZERO;
-    ground.conveyance_initial_storage = WaterVolume::ZERO;
-    let mut runtime = Runtime::new_continuation(config, AuditTap::None).unwrap();
+    let mut runtime = Runtime::new_continuation(dry(), AuditTap::None).unwrap();
 
     let mut ticks = Vec::new();
     for _ in 1..=4 {
