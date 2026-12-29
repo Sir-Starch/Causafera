@@ -56,9 +56,11 @@ pub const SURFACE_CELL_COUNT: usize = CHUNK_SIZE as usize * CHUNK_SIZE as usize;
 // ---------------------------------------------------------------------------
 
 pub const MAX_HYDROLOGY_CHARTS: usize = 64;
-pub const MAX_HYDROLOGY_CHUNKS: usize = 128;
-pub const MAX_HYDROLOGY_CELLS: usize = 131_072;
-pub const MAX_HYDROLOGY_EDGES: usize = 262_144;
+// The first three hold the largest rectangle recipe, 32 by 32 chunks. A legacy
+// world stays far below them: its shapes end at 81 chunks.
+pub const MAX_HYDROLOGY_CHUNKS: usize = 1_024;
+pub const MAX_HYDROLOGY_CELLS: usize = 1_048_576;
+pub const MAX_HYDROLOGY_EDGES: usize = 2_097_152;
 pub const MAX_HYDROLOGY_FORCING_RECORDS: usize = 8_192;
 pub const MAX_HYDROLOGY_TARGETS_PER_FORCING: usize = 4_096;
 pub const MAX_HYDROLOGY_TOTAL_FORCING_MEMBERS: usize = 262_144;

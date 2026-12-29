@@ -1,3 +1,4 @@
+use crate::ChunkRectangle;
 use causafera_core::phases::Phase;
 use causafera_core::provenance::{
     CausalEffect, CausalEventSnapshot, CausalTraceSnapshot, StateFingerprint,
@@ -88,6 +89,16 @@ pub const HYDROLOGY_SECTION_ID: u16 = 0x000F;
 /// chunk set, so this is now load-bearing rather than cosmetic — a resumed
 /// snapshot would otherwise reconstruct a different plan than it was saved with.
 pub(crate) const RUNTIME_RECIPE_SECTION_MAJOR: u16 = 7;
+/// The recipe section of a world whose chunks are named as a rectangle. It is
+/// written for no other recipe, so those keep their bytes and fingerprints.
+pub(crate) const RECTANGLE_RECIPE_SECTION_MAJOR: u16 = 8;
+
+pub(crate) fn runtime_recipe_section_major(config: &RuntimeConfig) -> u16 {
+    match config.active_chunk_shape {
+        ActiveChunkShape::Line | ActiveChunkShape::Area => RUNTIME_RECIPE_SECTION_MAJOR,
+        ActiveChunkShape::Rectangle(_) => RECTANGLE_RECIPE_SECTION_MAJOR,
+    }
+}
 pub(crate) const MANA_SECTION_MAJOR: u16 = 2;
 pub(crate) const PHYSICAL_COUNTERS_SECTION_MAJOR: u16 = 3;
 /// Bumped to 3 when `MaterialSurface` gained `thermal` (conserved retained-heat exchange,
@@ -327,7 +338,7 @@ pub fn decode_trace_store(
 pub fn encode_runtime_recipe_section(snapshot: &RuntimeRecipeSnapshot) -> Vec<u8> {
     let mut buf = Vec::new();
     let mut enc = LittleEndianEncoder::new(&mut buf);
-    enc.write_u16(RUNTIME_RECIPE_SECTION_MAJOR);
+    enc.write_u16(runtime_recipe_section_major(&snapshot.config));
     enc.write_u64(snapshot.seed);
     encode_runtime_config(&mut enc, &snapshot.config);
     enc.write_u64(snapshot.completed_time.raw());
@@ -345,13 +356,19 @@ pub fn decode_runtime_recipe_section(
     bytes: &[u8],
 ) -> Result<RuntimeRecipeSnapshot, PersistenceError> {
     let mut dec = LittleEndianDecoder::new(bytes);
-    if dec.read_u16()? != RUNTIME_RECIPE_SECTION_MAJOR {
+    let major = dec.read_u16()?;
+    if major != RUNTIME_RECIPE_SECTION_MAJOR && major != RECTANGLE_RECIPE_SECTION_MAJOR {
         return Err(PersistenceError::codec(
             "unsupported runtime recipe payload major",
         ));
     }
     let seed = dec.read_u64()?;
     let config = decode_runtime_config(&mut dec)?;
+    if runtime_recipe_section_major(&config) != major {
+        return Err(PersistenceError::codec(
+            "runtime recipe payload major does not match its shape",
+        ));
+    }
     let completed_time = SimulationTime::new(dec.read_u64()?);
     let count = read_count(&mut dec, 256, "system registration")?;
     let mut system_registrations = Vec::with_capacity(count);
@@ -1600,10 +1617,17 @@ fn encode_runtime_config(enc: &mut LittleEndianEncoder<'_>, config: &RuntimeConf
     enc.write_u64(config.deterministic.world_seed);
     enc.write_u8(config.chunk_extent);
     enc.write_u8(config.active_chunk_radius);
-    enc.write_u8(match config.active_chunk_shape {
-        ActiveChunkShape::Line => 1,
-        ActiveChunkShape::Area => 2,
-    });
+    match config.active_chunk_shape {
+        ActiveChunkShape::Line => enc.write_u8(1),
+        ActiveChunkShape::Area => enc.write_u8(2),
+        ActiveChunkShape::Rectangle(rectangle) => {
+            enc.write_u8(3);
+            enc.write_u32(rectangle.min_x() as u32);
+            enc.write_u32(rectangle.min_y() as u32);
+            enc.write_u16(rectangle.width());
+            enc.write_u16(rectangle.height());
+        }
+    }
     enc.write_u64(config.chart_id.raw());
     enc.write_u64(config.pattern_schedule.interval_ticks);
     enc.write_u32(config.pattern_schedule.magnitude);
@@ -1868,6 +1892,15 @@ fn decode_runtime_config(
     config.active_chunk_shape = match dec.read_u8()? {
         1 => ActiveChunkShape::Line,
         2 => ActiveChunkShape::Area,
+        3 => ActiveChunkShape::Rectangle(
+            ChunkRectangle::new(
+                dec.read_u32()? as i32,
+                dec.read_u32()? as i32,
+                dec.read_u16()?,
+                dec.read_u16()?,
+            )
+            .map_err(|error| PersistenceError::codec(error.to_string()))?,
+        ),
         other => {
             return Err(PersistenceError::codec(format!(
                 "unknown active chunk shape {other}"

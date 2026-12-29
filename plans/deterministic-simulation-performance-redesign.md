@@ -1685,6 +1685,16 @@ registry, so the registry digest and existing V10 histories are unchanged. No pr
 is built: opening a V10 history reads nothing of the bundle, and only the bundle answers for what it
 recorded. The source is copied before it is opened, because opening a bundle may write it.
 
+### D42 — a rectangle is a V10 recipe with its own section major (2026-12-29)
+
+`ActiveChunkShape::Rectangle` names a block of chunks by its least corner, width and height, up to
+1024 chunks and 2^20 chunks from the origin. Its recipe section is major 8; `Line` and `Area` keep
+major 7 and their bytes, so existing histories and world fingerprints do not move. No legacy format
+records a rectangle, so `Runtime::new` refuses one and V9 bundle creation with it. The hydrology
+chunk, cell and edge bounds and the bootstrap stage target bound were raised to hold 32 by 32 chunks;
+they are allocation bounds under the same limits schema, and a legacy world cannot exceed 81 chunks.
+The genesis check that a world fits a V9 snapshot is skipped for a rectangle only.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1721,7 +1731,8 @@ recorded. The source is copied before it is opened, because opening a bundle may
 - [ ] P6: in progress; P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8: gate unresolved, workers off by default (see "P8 status"); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle
   commit and P8c (`069085f`) the conveyance and block lookups (see "P8a execution" to "P8c execution").
-- [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39).
+- [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39). P9b adds
+  rectangle active regions up to 32 by 32 chunks (D42).
 - [ ] P10–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2848,3 +2859,29 @@ Not established: the upgrade verifies the checkpoint, the replayed tail and ever
 not every segment of the bundle; only V9 bundles are accepted, not the V8 single-file snapshot, which
 `resume --migrate-to` turns into a bundle first. No test covers a bundle that lost ticks, a source
 written during the upgrade, or a large bundle.
+
+### P9b execution (2026-12-29)
+
+RED: `tests/active_region_recipe.rs` did not compile (no `Rectangle`, `ChunkRectangle` or
+`InvalidActiveRegion`). Then, at 300 chunks, it failed in turn on 256 bootstrap stage targets and 128
+hydrology chunks; at 1024 chunks on the 200 MB V9 hydrology section bound at genesis.
+
+A centred rectangle writes the same pages as `Area` apart from the recipe page. An off-centre one
+across negative coordinates resumes to the same root. `chunk_lanes` is linear over XOR, and no
+element of its kernel is the difference of two admissible coordinates, so no two chunks of a chart
+that a rectangle may name share a hash; hydrology object numbers are dense ordinals, and mana cell
+identities are still checked for uniqueness at genesis.
+
+Measured once each, release, unaudited V10, wet, one forced chunk, 7950X3D, one worker: 64 chunks
+about 0.18 s a tick and 0.33 GB peak; 256 chunks about 0.9 s and 1.2 GB; 1024 chunks (1,048,576
+cells) bootstrap 3.9 s, ticks 5.2, 4.5, 4.2 and 3.8 s, 5.4 GB peak, 544 MB of uncompressed pages in
+0.3 s. A 1024-chunk world resumed from its pages in 4.4 s and advanced to the same root. These are
+feasibility readings, not a benchmark campaign.
+
+Full release workspace suite (skipping the thousand-tick case): 1364 passed, 0 failed, 6 ignored;
+hydrology boundary audit 6 pass; workspace clippy with `-D warnings` clean. Not run: a debug-profile
+suite, `xtask ci`, pnpm checks, `cargo deny`.
+
+Still open in P9: activity counters and workloads, the zero-state certificate and wake-ups, region
+growth (a rectangle is fixed for the life of a world).
+

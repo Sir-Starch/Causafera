@@ -15,6 +15,13 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P9b rectangle active regions
+
+- A V10 world may name its chunks as a rectangle of its chart (`ActiveChunkShape::Rectangle`), up to
+  32 by 32 chunks, 1,048,576 hydrology cells. Such a recipe is runtime recipe section major 8; `Line`
+  and `Area` recipes are unchanged. Legacy (V9) sessions refuse it.
+- Hydrology chunk, cell and edge bounds and bootstrap stage targets now admit that size.
+
 ### Detailed Development: Performance redesign, P4e group commit
 
 - PERSISTENCE, RUNTIME (experimental): `DurableSession` can commit ticks in batches on a writer

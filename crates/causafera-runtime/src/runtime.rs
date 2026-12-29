@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
+use crate::active_region_recipe::active_chunk_keys;
 use causafera_core::{
     CausalCommitError, CausalEffect, CausalEffectError, CausalEventProposal,
     CausalEventProposalError, CausalTarget, CausalTraceStore, Criticality,
@@ -29,8 +30,8 @@ use causafera_observer_api::{
 };
 use causafera_resolution::{ChannelWeight, ResolutionError, ResolutionField, ResolutionPolicy};
 use causafera_types::{
-    ChartChunkCoord, ChunkCoord, EventKindId, ExperimentId, ManaFieldId, ResolutionChannelId,
-    ResolutionFieldId, SimulationTime, SpatialChartId, StateObjectKindId, StatePropertyId, TraceId,
+    ChartChunkCoord, EventKindId, ExperimentId, ManaFieldId, ResolutionChannelId,
+    ResolutionFieldId, SimulationTime, StateObjectKindId, StatePropertyId, TraceId,
 };
 use thiserror::Error;
 
@@ -185,6 +186,19 @@ impl Runtime {
         config: RuntimeConfig,
         target: &crate::history_transaction::HistoryTarget,
     ) -> Result<Self, RuntimeError> {
+        if matches!(config.active_chunk_shape, ActiveChunkShape::Rectangle(_)) {
+            return Err(RuntimeError::InvalidActiveRegion(
+                "a legacy history cannot record a rectangle",
+            ));
+        }
+        Self::genesis(config, target)
+    }
+
+    /// Bootstraps a world, whichever kind of history it goes on to keep.
+    fn genesis(
+        config: RuntimeConfig,
+        target: &crate::history_transaction::HistoryTarget,
+    ) -> Result<Self, RuntimeError> {
         let config = config.validate()?;
         let state = RuntimeState::new_in(&config, target)?;
         Ok(Self::assemble(&config, state))
@@ -194,7 +208,10 @@ impl Runtime {
     /// `docs/rfc/RFC-PERSIST-003.md`). Genesis is the audited bootstrap.
     /// Experimental: such a session cannot be saved or resumed yet.
     pub fn new_continuation(config: RuntimeConfig, tap: AuditTap) -> Result<Self, RuntimeError> {
-        let runtime = Self::new(config)?;
+        let runtime = Self::genesis(
+            config,
+            &crate::history_transaction::HistoryTarget::Temporary,
+        )?;
         runtime.lock_state()?.enter_continuation(tap)?;
         Ok(runtime)
     }
@@ -1210,6 +1227,8 @@ pub enum RuntimeError {
     InvalidFieldExtent,
     #[error("runtime active chunk radius is outside the bounded Stage 6 range")]
     InvalidActiveChunkRadius,
+    #[error("active region recipe is invalid: {0}")]
+    InvalidActiveRegion(&'static str),
     #[error("physical pattern schedule is invalid")]
     InvalidPatternSchedule,
     #[error("actor runtime configuration is invalid")]
@@ -1871,10 +1890,13 @@ impl RuntimeState {
         // Configuration is accepted only if the world it produced can be saved.
         // The bounds on cells, edges, boundaries, overrides and forcing members are
         // each satisfiable while their composition is not, so the composed size is
-        // the only thing that actually answers the question.
+        // the only thing that actually answers the question. A rectangle world
+        // has no saved form of this kind to fit into.
         drop(commit_cost);
         let _cost = causafera_core::cost_profile::span("bootstrap.exportable_check");
-        crate::tick_transaction::require_exportable(&state)?;
+        if !matches!(config.active_chunk_shape, ActiveChunkShape::Rectangle(_)) {
+            crate::tick_transaction::require_exportable(&state)?;
+        }
         Ok(state)
     }
 
@@ -5387,29 +5409,10 @@ fn runtime_carrier_adapters(
 /// was recorded against. An `Area` varies x and y together, which is what a map
 /// needs to have shape at all; it changes state hashes by construction, so it is
 /// opted into rather than defaulted to.
-pub(crate) fn active_chunk_keys(
-    chart_id: SpatialChartId,
-    radius: u8,
-    shape: ActiveChunkShape,
-) -> Vec<ChartChunkCoord> {
-    let radius = i32::from(radius);
-    match shape {
-        ActiveChunkShape::Line => (-radius..=radius)
-            .map(|x| ChartChunkCoord::new(chart_id, ChunkCoord::new(x, 0, 0)))
-            .collect(),
-        ActiveChunkShape::Area => (-radius..=radius)
-            .flat_map(|y| {
-                (-radius..=radius)
-                    .map(move |x| ChartChunkCoord::new(chart_id, ChunkCoord::new(x, y, 0)))
-            })
-            .collect(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use causafera_types::{LocalCoord, PhysicalPatternId, WorldCoord};
+    use causafera_types::{ChunkCoord, LocalCoord, PhysicalPatternId, SpatialChartId, WorldCoord};
 
     fn test_chunk() -> ChartChunkCoord {
         ChartChunkCoord::new(SpatialChartId::new(1), ChunkCoord::new(0, 0, 0))

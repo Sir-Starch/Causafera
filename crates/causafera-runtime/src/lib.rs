@@ -3,6 +3,7 @@
 #[cfg(test)]
 extern crate self as causafera_runtime;
 
+mod active_region_recipe;
 mod actors;
 mod benchmark;
 mod benchmark_validation;
@@ -68,6 +69,7 @@ pub use causal_ledger::{
 };
 mod continuation_pages;
 mod upgrade;
+pub use active_region_recipe::{ChunkRectangle, MAX_RECTANGLE_CHUNKS};
 pub use config::*;
 pub use digests::*;
 pub use durable::*;

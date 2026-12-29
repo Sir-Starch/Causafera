@@ -151,6 +151,11 @@ impl RuntimeState {
             let _cost = causafera_core::cost_profile::span("continuation.sections");
             let dictionary = localise(&mut data, section, table, anchored)?;
             let payload = payload(&dictionary, &encode_section(&data, section)?);
+            let version = if section == SECTION_RUNTIME_RECIPE {
+                runtime_recipe_section_major(&data.recipe.config)
+            } else {
+                version
+            };
             push_slices(&mut pages, page_key(section), version, &payload)?;
         }
         Ok(pages)
@@ -415,7 +420,9 @@ fn decode_pages(pages: &[Page]) -> Result<(RuntimeSnapshotData, CausalHandleTabl
         {
             return Err(RuntimeError::InvalidSnapshot("a page is out of place"));
         }
-        if page.schema_version != version {
+        let rectangle_recipe = section == SECTION_RUNTIME_RECIPE
+            && page.schema_version == RECTANGLE_RECIPE_SECTION_MAJOR;
+        if page.schema_version != version && !rectangle_recipe {
             return Err(RuntimeError::InvalidSnapshot(
                 "unsupported page section version",
             ));

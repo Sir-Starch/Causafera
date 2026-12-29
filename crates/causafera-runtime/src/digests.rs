@@ -122,12 +122,13 @@ pub(crate) fn write_population_aggregate(
 /// chunk of every line-shaped chart — which is every recorded fixture and every
 /// replay-verified experiment — keeps exactly the identity it had.
 pub(crate) fn chart_chunk_hash(chunk: ChartChunkCoord) -> u64 {
-    mix64(
-        chunk.chart.raw()
-            ^ (chunk.chunk.x as u64).rotate_left(7)
-            ^ off_line_axis(chunk.chunk.y, 19)
-            ^ off_line_axis(chunk.chunk.z, 31),
-    )
+    mix64(chunk.chart.raw() ^ chunk_lanes(chunk.chunk.x, chunk.chunk.y, chunk.chunk.z))
+}
+
+/// The coordinates folded into one word. Linear over XOR, and `mix64` is a
+/// bijection, so which chunks of one chart may share a hash is decided here.
+pub(crate) fn chunk_lanes(x: i32, y: i32, z: i32) -> u64 {
+    (x as u64).rotate_left(7) ^ off_line_axis(y, 19) ^ off_line_axis(z, 31)
 }
 
 /// An axis term that is zero at the origin and cannot reproduce a sign-extended

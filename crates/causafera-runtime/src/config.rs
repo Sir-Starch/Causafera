@@ -1,3 +1,4 @@
+use crate::active_region_recipe::active_chunk_keys;
 use crate::*;
 use causafera_core::*;
 use causafera_domains::*;
@@ -50,6 +51,10 @@ pub enum ActiveChunkShape {
     /// five-chunk cross, which is a worse chart than the nine-chunk block the
     /// observer's own bounds were already written for.
     Area,
+    /// A named block of chunks, wherever it lies and however large the
+    /// centred shapes may not be. A V10 session only: no legacy format
+    /// records one. `active_chunk_radius` is zero beside it.
+    Rectangle(ChunkRectangle),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +135,13 @@ impl RuntimeConfig {
         }
         if self.active_chunk_radius > 4 {
             return Err(RuntimeError::InvalidActiveChunkRadius);
+        }
+        if matches!(self.active_chunk_shape, ActiveChunkShape::Rectangle(_))
+            && self.active_chunk_radius != 0
+        {
+            return Err(RuntimeError::InvalidActiveRegion(
+                "a rectangle takes no radius",
+            ));
         }
         self.pattern_schedule.validate()?;
         self.mana_parameters.validate()?;

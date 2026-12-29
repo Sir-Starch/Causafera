@@ -6,7 +6,8 @@ use causafera_types::{
 use thiserror::Error;
 
 pub const MAX_HISTORICAL_STAGES: usize = 64;
-pub const MAX_STAGE_TARGETS: usize = 256;
+/// Enough for the largest rectangle recipe a runtime may name.
+pub const MAX_STAGE_TARGETS: usize = 1024;
 pub const MAX_STAGE_DEPENDENCIES: usize = 32;
 pub const MAX_STAGE_EXTERNAL_CAUSES: usize = 64;
 
