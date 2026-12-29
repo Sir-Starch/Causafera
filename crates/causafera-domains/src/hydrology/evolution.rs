@@ -10,10 +10,9 @@ use routing::{GROUNDWATER_CHANNEL, RoutingWorkspace, SURFACE_CHANNEL, route};
 use causafera_core::{CausalEventDagCause, CausalEventProposalKey, StateFingerprint};
 use causafera_geography::{
     HydraulicFraction, HydraulicSubstrateCell, HydrologyCarrierKey, HydrologyCellKey,
-    HydrologyCellState, HydrologyCellStorage, HydrologyConveyanceEdge, HydrologyConveyanceGraph,
-    HydrologyEdgeKey, HydrologyExteriorFaceKey, HydrologyField, HydrologyFieldSet,
-    HydrologyForcingRecord, HydrologyGridMetric, HydrologyGridMetrics, SURFACE_CELL_COUNT,
-    TERRAIN_CELLS_PER_CHUNK,
+    HydrologyCellState, HydrologyCellStorage, HydrologyConveyanceGraph, HydrologyEdgeKey,
+    HydrologyExteriorFaceKey, HydrologyField, HydrologyFieldSet, HydrologyForcingRecord,
+    HydrologyGridMetric, HydrologyGridMetrics, SURFACE_CELL_COUNT, TERRAIN_CELLS_PER_CHUNK,
 };
 use causafera_types::{
     ChartChunkCoord, TraceId, WaterAccumulator, WaterVolume, WaterVolumeError, checked_water_mul,
@@ -278,14 +277,11 @@ struct EdgeWork {
     storage: WaterVolume,
     capacity: WaterVolume,
     release: HydraulicFraction,
-    /// The configured per-tick inlet budget. A coefficient, not state: it resets
-    /// every tick and is never persisted as "what is left".
-    inlet_capacity: WaterVolume,
-    /// How much of that budget is still unspent. Surface inflow spends it first,
-    /// then baseflow, then conveyance release — the plan's substage order is
-    /// what decides which process gets a contested inlet.
+    /// What is left of this tick's inlet budget. It starts from the configured
+    /// coefficient every tick and is never persisted. Surface inflow spends it
+    /// first, then baseflow, then conveyance release: the substage order
+    /// decides which process gets a contested inlet.
     inlet_remaining: WaterVolume,
-    last_change: TraceId,
     last_change_before: WaterVolume,
     reference: CausalEventDagCause,
     terminal: Option<CausalEventProposalKey>,
@@ -306,9 +302,7 @@ fn build_edge_work(graph: &HydrologyConveyanceGraph) -> BTreeMap<HydrologyEdgeKe
                     storage: edge.storage(),
                     capacity: edge.capacity(),
                     release: edge.release(),
-                    inlet_capacity: edge.inlet_capacity_per_tick(),
                     inlet_remaining: edge.inlet_capacity_per_tick(),
-                    last_change: edge.last_change(),
                     last_change_before: edge.last_change_before(),
                     reference: CausalEventDagCause::Existing(edge.last_change()),
                     terminal: None,
@@ -699,7 +693,7 @@ fn run<W: Witnessing>(
     }
 
     let after_state = build_after_state(state, &work, request.metrics, batch_sequence)?;
-    let after_conveyance = build_after_conveyance(&edges)?;
+    let after_conveyance = build_after_conveyance(request.conveyance, &edges)?;
     let conservation = build_conservation(
         &batch,
         state,
@@ -2547,26 +2541,17 @@ fn edge_effect(
 }
 
 fn build_after_conveyance(
+    source: &HydrologyConveyanceGraph,
     edges: &BTreeMap<HydrologyEdgeKey, EdgeWork>,
 ) -> Result<HydrologyConveyanceGraph, HydrologyError> {
-    let mut rebuilt = Vec::with_capacity(edges.len());
-    for (key, edge) in edges {
-        rebuilt.push(HydrologyConveyanceEdge::new(
-            *key,
-            edge.outlet,
-            edge.storage,
-            edge.capacity,
-            edge.release,
-            edge.inlet_capacity,
-            edge.last_change,
-            if edge.storage == edge.before {
-                edge.last_change_before
-            } else {
-                edge.before
-            },
-        )?);
-    }
-    Ok(HydrologyConveyanceGraph::new(rebuilt)?)
+    Ok(source.settled(edges.iter().map(|(key, edge)| {
+        let before = if edge.storage == edge.before {
+            edge.last_change_before
+        } else {
+            edge.before
+        };
+        (*key, edge.storage, before)
+    }))?)
 }
 
 // ---------------------------------------------------------------------------

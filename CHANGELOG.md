@@ -25,6 +25,8 @@ This project follows a structured changelog format. Each entry includes:
   effects, from verified replay, stating how far each search looked.
 - CLI (experimental): `create --history-format v10`, `open`, `resume`, `history` and
   `archive verify --full` for V10 histories.
+- GEOGRAPHY, CORE: a wet 9-chunk V10 tick went from about 17.2 to 13.6 ms by keeping the conveyance
+  graph and the handle table's order instead of rebuilding and searching trees.
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 

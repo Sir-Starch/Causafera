@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use causafera_core::StateFingerprint;
 use causafera_types::{
@@ -924,7 +925,9 @@ impl HydrologyConveyanceEdge {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HydrologyConveyanceGraph {
     edges: BTreeMap<HydrologyEdgeKey, HydrologyConveyanceEdge>,
-    outgoing: BTreeMap<HydrologyCellKey, HydrologyEdgeKey>,
+    /// Fixed by the faces and outlets, so graphs that differ only in water
+    /// share it.
+    outgoing: Arc<BTreeMap<HydrologyCellKey, HydrologyEdgeKey>>,
 }
 
 impl HydrologyConveyanceGraph {
@@ -970,7 +973,36 @@ impl HydrologyConveyanceGraph {
         }
         Ok(Self {
             edges: by_key,
-            outgoing,
+            outgoing: Arc::new(outgoing),
+        })
+    }
+
+    /// This graph after a tick: the same faces and outlets holding other
+    /// water. `settled` names every edge once, in key order, with the storage
+    /// it holds and what it held before.
+    pub fn settled(
+        &self,
+        settled: impl IntoIterator<Item = (HydrologyEdgeKey, WaterVolume, WaterVolume)>,
+    ) -> Result<Self, HydrologyStateError> {
+        let mut edges = self.edges.clone();
+        let mut held = edges.values_mut();
+        for (key, storage, last_change_before) in settled {
+            let edge = held
+                .next()
+                .filter(|edge| edge.key == key)
+                .ok_or(HydrologyStateError::UnknownEdge)?;
+            if storage > edge.capacity {
+                return Err(HydrologyStateError::StorageExceedsCapacity);
+            }
+            edge.storage = storage;
+            edge.last_change_before = last_change_before;
+        }
+        if held.next().is_some() {
+            return Err(HydrologyStateError::UnknownEdge);
+        }
+        Ok(Self {
+            edges,
+            outgoing: Arc::clone(&self.outgoing),
         })
     }
 
@@ -1826,6 +1858,46 @@ mod tests {
                 edge(a, c, c, 0, 100).unwrap(),
             ]),
             Err(HydrologyStateError::MultipleOutgoingEdges)
+        );
+    }
+
+    #[test]
+    fn a_settled_graph_is_the_graph_rebuilt_with_the_new_volumes() {
+        let a = cell(0, 0, 1, 1);
+        let b = cell(0, 0, 2, 1);
+        let c = cell(0, 0, 3, 1);
+        let held = |first: u64, second: u64| {
+            vec![
+                edge(a, b, b, first, 100).unwrap(),
+                edge(b, c, c, second, 100).unwrap(),
+            ]
+        };
+        let graph = HydrologyConveyanceGraph::new(held(4, 9)).unwrap();
+        let [low, high] = [0, 1].map(|i| *graph.edges().keys().nth(i).unwrap());
+        let volume = WaterVolume::new;
+
+        let mut expected = held(7, 0);
+        expected[0].last_change_before = volume(4);
+        expected[1].last_change_before = volume(9);
+        assert_eq!(
+            graph.settled([(low, volume(7), volume(4)), (high, volume(0), volume(9))]),
+            Ok(HydrologyConveyanceGraph::new(expected).unwrap())
+        );
+
+        for wrong in [
+            vec![(low, volume(1), volume(0))],
+            vec![(high, volume(1), volume(0)), (low, volume(1), volume(0))],
+            vec![
+                (low, volume(1), volume(0)),
+                (high, volume(1), volume(0)),
+                (high, volume(1), volume(0)),
+            ],
+        ] {
+            assert_eq!(graph.settled(wrong), Err(HydrologyStateError::UnknownEdge));
+        }
+        assert_eq!(
+            graph.settled([(low, volume(101), volume(0)), (high, volume(0), volume(0))]),
+            Err(HydrologyStateError::StorageExceedsCapacity)
         );
     }
 

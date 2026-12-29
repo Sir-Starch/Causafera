@@ -11,7 +11,7 @@
 //! committed before an event can descend from it. See
 //! `docs/rfc/RFC-PERSIST-003.md`, "Continuation state".
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use causafera_types::TraceId;
 
@@ -25,9 +25,6 @@ struct HandleEntry {
     /// Whether a later event cited this one, which bars it from becoming the anchor.
     cited: bool,
 }
-
-/// How many entries a walk steps over before it searches for the next handle.
-const SEEK_AFTER: u32 = 8;
 
 /// What a tick in flight has to undo if it is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +47,8 @@ impl Journal {
 /// The handles a continuation still holds, and the current mana anchor among them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CausalHandleTable {
-    entries: BTreeMap<TraceId, HandleEntry>,
+    /// Strictly ascending by handle: handles are issued in order and appended.
+    entries: Vec<(TraceId, HandleEntry)>,
     issued: u64,
     anchor: Option<TraceId>,
     anchor_epoch: u64,
@@ -81,14 +79,14 @@ impl CausalHandleTable {
             if descends && anchor.is_none() {
                 return Err(CausalAddressError::InvalidAnchor);
             }
-            table.entries.insert(
+            table.entries.push((
                 TraceId::new(table.issued),
                 HandleEntry {
                     address,
                     anchor_epoch: u64::from(descends),
                     cited: false,
                 },
-            );
+            ));
             table.issued = table
                 .issued
                 .checked_add(1)
@@ -118,7 +116,7 @@ impl CausalHandleTable {
     }
 
     pub fn address(&self, handle: TraceId) -> Option<EventAddressV1> {
-        self.entries.get(&handle).map(|entry| entry.address)
+        self.entry(handle).ok().map(|entry| entry.address)
     }
 
     /// The number the next committed event will take.
@@ -155,9 +153,15 @@ impl CausalHandleTable {
     /// Undoes the open tick, including the handles it issued.
     pub fn rollback(&mut self) -> Result<(), CausalAddressError> {
         let journal = self.journal.take().ok_or(CausalAddressError::Transaction)?;
-        self.entries.split_off(&TraceId::new(journal.issued));
+        let kept = self
+            .entries
+            .partition_point(|(handle, _)| handle.raw() < journal.issued);
+        self.entries.truncate(kept);
+        // Only entries that survive the truncation are journalled.
         for (handle, entry) in journal.changed.into_iter().rev() {
-            self.entries.insert(handle, entry);
+            if let Some(held) = self.entry_mut(handle) {
+                *held = entry;
+            }
         }
         self.issued = journal.issued;
         self.anchor = journal.anchor;
@@ -181,25 +185,27 @@ impl CausalHandleTable {
             let entry = self.entry(parent)?;
             descends |= self.anchor.is_some() && entry.anchor_epoch == self.anchor_epoch;
         }
-        for parent in parents {
-            if let Some(entry) = self.entries.get_mut(parent)
-                && !entry.cited
-            {
+        for &parent in parents {
+            let Some(position) = self.position(parent) else {
+                continue;
+            };
+            let entry = &mut self.entries[position].1;
+            if !entry.cited {
                 if let Some(journal) = &mut self.journal {
-                    journal.record(*parent, *entry);
+                    journal.record(parent, *entry);
                 }
                 entry.cited = true;
             }
         }
         let handle = TraceId::new(self.issued);
-        self.entries.insert(
+        self.entries.push((
             handle,
             HandleEntry {
                 address,
                 anchor_epoch: if descends { self.anchor_epoch } else { 0 },
                 cited: false,
             },
-        );
+        ));
         self.issued = next;
         Ok(handle)
     }
@@ -212,7 +218,8 @@ impl CausalHandleTable {
         }
         // One epoch per move, and there are no more moves than issued handles.
         self.anchor_epoch += 1;
-        if let Some(entry) = self.entries.get_mut(&handle) {
+        if let Some(position) = self.position(handle) {
+            let entry = &mut self.entries[position].1;
             if let Some(journal) = &mut self.journal {
                 journal.record(handle, *entry);
             }
@@ -227,9 +234,8 @@ impl CausalHandleTable {
     pub fn descends_from_anchor(&self, handle: TraceId) -> bool {
         self.anchor.is_some()
             && self
-                .entries
-                .get(&handle)
-                .is_some_and(|entry| entry.anchor_epoch == self.anchor_epoch)
+                .entry(handle)
+                .is_ok_and(|entry| entry.anchor_epoch == self.anchor_epoch)
     }
 
     /// Answers [`Self::address`] and [`Self::descends_from_anchor`] for each of
@@ -240,23 +246,21 @@ impl CausalHandleTable {
         ascending: &[TraceId],
         mut visit: impl FnMut(TraceId, EventAddressV1, bool),
     ) -> Result<(), CausalAddressError> {
-        let Some(&first) = ascending.first() else {
-            return Ok(());
-        };
-        let mut walk = self.entries.range(first..).peekable();
+        let mut rest = self.entries.as_slice();
         for &handle in ascending {
-            let mut steps = 0;
-            while walk.next_if(|(held, _)| **held < handle).is_some() {
-                steps += 1;
-                if steps == SEEK_AFTER {
-                    walk = self.entries.range(handle..).peekable();
-                }
+            // Gallop: the next handle is usually a few entries on.
+            let mut bound = 1;
+            while bound < rest.len() && rest[bound].0 < handle {
+                bound *= 2;
             }
-            let Some((_, entry)) = walk.next_if(|(held, _)| **held == handle) else {
-                return Err(CausalAddressError::UnknownHandle(handle.raw()));
-            };
+            let window = &rest[..rest.len().min(bound + 1)];
+            let position = window
+                .binary_search_by_key(&handle, |(held, _)| *held)
+                .map_err(|_| CausalAddressError::UnknownHandle(handle.raw()))?;
+            let entry = &rest[position].1;
             let descends = self.anchor.is_some() && entry.anchor_epoch == self.anchor_epoch;
             visit(handle, entry.address, descends);
+            rest = &rest[position + 1..];
         }
         Ok(())
     }
@@ -280,16 +284,27 @@ impl CausalHandleTable {
         {
             keep.insert(position, anchor);
         }
-        // `BTreeMap::retain` visits in ascending order.
+        // Entries are visited in ascending order.
         let mut keep = keep.into_iter().peekable();
         self.entries
-            .retain(|handle, _| keep.next_if_eq(handle).is_some());
+            .retain(|(handle, _)| keep.next_if_eq(handle).is_some());
         Ok(())
     }
 
-    fn entry(&self, handle: TraceId) -> Result<&HandleEntry, CausalAddressError> {
+    fn position(&self, handle: TraceId) -> Option<usize> {
         self.entries
-            .get(&handle)
+            .binary_search_by_key(&handle, |(held, _)| *held)
+            .ok()
+    }
+
+    fn entry(&self, handle: TraceId) -> Result<&HandleEntry, CausalAddressError> {
+        self.position(handle)
+            .map(|position| &self.entries[position].1)
             .ok_or(CausalAddressError::UnknownHandle(handle.raw()))
+    }
+
+    fn entry_mut(&mut self, handle: TraceId) -> Option<&mut HandleEntry> {
+        self.position(handle)
+            .map(|position| &mut self.entries[position].1)
     }
 }

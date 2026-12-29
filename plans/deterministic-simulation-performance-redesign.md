@@ -1678,7 +1678,7 @@ sequence.
   terrain) and P7d (conveyance without per-edge maps) complete (see "P7a execution" to "P7d
   execution"). Taken before P6:
   it depends on P2–P3 contracts and not on the API work.
-- [ ] P6: in progress; P6a added the V10 command line (see "P6a execution").
+- [ ] P6: in progress; P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2570,3 +2570,17 @@ commands are documented in `docs/simulation/long-run-experiments.md`.
 
 Still open in P6: observer, wire and Explanation references to V10 events, asynchronous query jobs,
 `upgrade-to-v10` and migration proofs, summary and raster provenance.
+
+### P7e execution (2026-12-29)
+
+Two structures were rebuilt or searched as trees although their shape cannot change.
+`HydrologyConveyanceGraph::settled` gives the graph after a tick by copying it and writing each
+edge's water, sharing the outgoing index, instead of constructing and validating every edge and both
+indices again. `CausalHandleTable` keeps its entries in a vector ordered by handle: handles are
+issued in order, so a commit appends, `retain` is one pass and a lookup is a binary search.
+Numeric results and roots are unchanged (`hydrology_routing_reference`, `v10_reference`).
+
+Evidence: an in-memory V10 session with no audit tap, median of five 40-tick samples after 20 ticks,
+release, three alternating runs of the previous commit and this one on an AMD 7950X3D (load average
+1 to 5): wet 9-chunk 17.10 to 17.34 before and 13.54 to 13.59 after; wet 1-chunk 1.47 to 1.48
+before and 1.19 to 1.20 after, in milliseconds per tick.
