@@ -1706,7 +1706,7 @@ fn encode_hydrology_config(enc: &mut LittleEndianEncoder<'_>, config: &Hydrology
     }
 }
 
-fn encode_hydrology_cell(enc: &mut LittleEndianEncoder<'_>, cell: HydrologyCellKey) {
+pub(crate) fn encode_hydrology_cell(enc: &mut LittleEndianEncoder<'_>, cell: HydrologyCellKey) {
     encode_chart_chunk(enc, cell.chunk());
     enc.write_u16(cell.cell_ordinal());
 }
@@ -2033,7 +2033,7 @@ fn decode_hydrology_config(
     })
 }
 
-fn decode_hydrology_cell(
+pub(crate) fn decode_hydrology_cell(
     dec: &mut LittleEndianDecoder<'_>,
 ) -> Result<HydrologyCellKey, PersistenceError> {
     let chunk = decode_chart_chunk(dec)?;
@@ -3236,7 +3236,7 @@ fn decode_i128(dec: &mut LittleEndianDecoder<'_>) -> Result<i128, PersistenceErr
     Ok(i128::from_le_bytes(*dec.read_fixed::<16>()?))
 }
 
-fn encode_chart_chunk(enc: &mut LittleEndianEncoder<'_>, chunk: ChartChunkCoord) {
+pub(crate) fn encode_chart_chunk(enc: &mut LittleEndianEncoder<'_>, chunk: ChartChunkCoord) {
     enc.write_u64(chunk.chart.raw());
     enc.write_u32(chunk.chunk.x as u32);
     enc.write_u32(chunk.chunk.y as u32);
@@ -3248,7 +3248,7 @@ fn encode_material_surface_id(enc: &mut LittleEndianEncoder<'_>, id: MaterialSur
     enc.write_u16(id.cell_index);
 }
 
-fn decode_chart_chunk(
+pub(crate) fn decode_chart_chunk(
     dec: &mut LittleEndianDecoder<'_>,
 ) -> Result<ChartChunkCoord, PersistenceError> {
     Ok(ChartChunkCoord::new(
@@ -3368,11 +3368,11 @@ fn decode_option_time(
     })
 }
 
-fn encode_bool(enc: &mut LittleEndianEncoder<'_>, value: bool) {
+pub(crate) fn encode_bool(enc: &mut LittleEndianEncoder<'_>, value: bool) {
     enc.write_u8(u8::from(value));
 }
 
-fn decode_bool(dec: &mut LittleEndianDecoder<'_>) -> Result<bool, PersistenceError> {
+pub(crate) fn decode_bool(dec: &mut LittleEndianDecoder<'_>) -> Result<bool, PersistenceError> {
     Ok(match dec.read_u8()? {
         0 => false,
         1 => true,
@@ -3388,7 +3388,7 @@ fn decode_phase(phase_id: u16) -> Result<Phase, PersistenceError> {
         .ok_or_else(|| PersistenceError::codec(format!("unknown phase id {phase_id}")))
 }
 
-fn read_count(
+pub(crate) fn read_count(
     dec: &mut LittleEndianDecoder<'_>,
     max: usize,
     label: &str,
@@ -3446,7 +3446,7 @@ fn reject_unsorted_material_surfaces(
     Ok(())
 }
 
-fn require_empty(dec: &LittleEndianDecoder<'_>) -> Result<(), PersistenceError> {
+pub(crate) fn require_empty(dec: &LittleEndianDecoder<'_>) -> Result<(), PersistenceError> {
     if dec.is_empty() {
         Ok(())
     } else {
@@ -3939,37 +3939,9 @@ pub fn encode_hydrology_section(state: &HydrologyRuntimeState) -> Vec<u8> {
         return buf;
     }
 
-    enc.write_u16(state.resolution_policy.schema_version);
-    encode_bool(&mut enc, state.resolution_policy.enabled);
-    enc.write_u8(state.resolution_policy.max_level);
-    enc.write_u64(state.next_node_id);
-    enc.write_u64(state.fields.batch_sequence());
-    enc.write_u64(state.fields.conservation_last_change().raw());
-
-    enc.write_u64(state.metrics.len() as u64);
-    for (chart, metric) in state.metrics.entries() {
-        enc.write_u64(chart.raw());
-        enc.write_u16(metric.schema_version());
-        enc.write_u64(metric.cell_area_mm2().get());
-        enc.write_u64(metric.orthogonal_edge_length_mm().get());
-        enc.write_u64(metric.timestep_millis().get());
-    }
-
-    enc.write_u64(state.resolution.len() as u64);
-    for (chunk, entry) in &state.resolution {
-        encode_chart_chunk(&mut enc, *chunk);
-        enc.write_u8(entry.level());
-        enc.write_u64(entry.last_change().raw());
-    }
-
-    enc.write_u64(state.active.resident_chunks().len() as u64);
-    for chunk in state.active.resident_chunks() {
-        encode_chart_chunk(&mut enc, *chunk);
-    }
-    enc.write_u64(state.active.active_chunks().len() as u64);
-    for chunk in state.active.active_chunks() {
-        encode_chart_chunk(&mut enc, *chunk);
-    }
+    encode_hydrology_head(&mut enc, state, state.next_node_id, &mut |trace| {
+        trace.raw()
+    });
 
     enc.write_u64(state.fields.fields().len() as u64);
     for (chunk, field) in state.fields.fields() {
@@ -3990,17 +3962,7 @@ pub fn encode_hydrology_section(state: &HydrologyRuntimeState) -> Vec<u8> {
             enc.write_u64(before.groundwater.get());
         }
         for ground in field.substrate() {
-            enc.write_u64(ground.surface_capacity().get());
-            enc.write_u64(ground.soil_capacity().get());
-            enc.write_u64(ground.groundwater_capacity().get());
-            enc.write_u64(ground.infiltration_limit_per_tick().get());
-            encode_hydraulic_fraction(&mut enc, ground.percolation_fraction());
-            encode_hydraulic_fraction(&mut enc, ground.specific_yield());
-            enc.write_i64(ground.aquifer_base_elevation_mm());
-            enc.write_u64(ground.baseflow_threshold().get());
-            encode_hydraulic_fraction(&mut enc, ground.baseflow_fraction());
-            enc.write_u64(ground.surface_conductance_mm2_per_tick());
-            enc.write_u64(ground.groundwater_conductance_mm2_per_tick());
+            encode_hydrology_substrate(&mut enc, ground);
         }
     }
 
@@ -4017,65 +3979,11 @@ pub fn encode_hydrology_section(state: &HydrologyRuntimeState) -> Vec<u8> {
         enc.write_u64(edge.last_change_before().get());
     }
 
-    enc.write_u64(state.boundaries.len() as u64);
-    for (face, condition) in state.boundaries.records() {
-        encode_hydrology_cell(&mut enc, face.cell());
-        enc.write_u8(face.direction().code());
-        encode_hydrology_boundary(&mut enc, *condition);
-    }
+    encode_hydrology_boundaries(&mut enc, &state.boundaries);
 
-    enc.write_u64(state.forcing.len() as u64);
-    for record in &state.forcing {
-        enc.write_u64(record.forcing_id());
-        enc.write_u64(record.scheduled_tick());
-        enc.write_u64(record.precipitation_volume().get());
-        enc.write_u64(record.potential_et_volume().get());
-        enc.write_u64(record.external_inflow_volume().get());
-        enc.write_u64(record.origin_trace().raw());
-        enc.write_u64(record.producer_policy_schema());
-        match record.applied_at() {
-            None => encode_bool(&mut enc, false),
-            Some(tick) => {
-                encode_bool(&mut enc, true);
-                enc.write_u64(tick);
-            }
-        }
-        enc.write_u64(record.targets().len() as u64);
-        for member in record.targets() {
-            encode_hydrology_cell(&mut enc, member.cell);
-            enc.write_u64(member.weight.get());
-        }
-    }
+    encode_hydrology_forcing(&mut enc, &state.forcing, &mut |trace| trace.raw());
 
-    // The registry's four tables. Persisted rather than re-derived, because import
-    // has to validate them as bijections against the state they address; deriving
-    // them would make that check compare a table with itself.
-    encode_registry_table(&mut enc, state.registry.cells().len(), |enc| {
-        for (cell, ordinal) in state.registry.cells() {
-            encode_hydrology_cell(enc, *cell);
-            enc.write_u64(*ordinal);
-        }
-    });
-    encode_registry_table(&mut enc, state.registry.edges().len(), |enc| {
-        for (edge, ordinal) in state.registry.edges() {
-            encode_hydrology_cell(enc, edge.low());
-            encode_hydrology_cell(enc, edge.high());
-            enc.write_u64(*ordinal);
-        }
-    });
-    encode_registry_table(&mut enc, state.registry.forcing().len(), |enc| {
-        for ((scheduled_tick, forcing_id), ordinal) in state.registry.forcing() {
-            enc.write_u64(*scheduled_tick);
-            enc.write_u64(*forcing_id);
-            enc.write_u64(*ordinal);
-        }
-    });
-    encode_registry_table(&mut enc, state.registry.resolution().len(), |enc| {
-        for (chunk, ordinal) in state.registry.resolution() {
-            encode_chart_chunk(enc, *chunk);
-            enc.write_u64(*ordinal);
-        }
-    });
+    encode_hydrology_registry(&mut enc, &state.registry);
 
     // Retained typed batches, in the tick order eviction follows.
     enc.write_u64(state.retained_batches.len() as u64);
@@ -4097,6 +4005,139 @@ pub fn encode_hydrology_section(state: &HydrologyRuntimeState) -> Vec<u8> {
     buf
 }
 
+/// The policy, sequence numbers, metrics, resolution levels and active region.
+pub(crate) fn encode_hydrology_head(
+    enc: &mut LittleEndianEncoder<'_>,
+    state: &HydrologyRuntimeState,
+    next_node_id: u64,
+    reference: &mut dyn FnMut(TraceId) -> u64,
+) {
+    enc.write_u16(state.resolution_policy.schema_version);
+    encode_bool(enc, state.resolution_policy.enabled);
+    enc.write_u8(state.resolution_policy.max_level);
+    enc.write_u64(next_node_id);
+    enc.write_u64(state.fields.batch_sequence());
+    enc.write_u64(reference(state.fields.conservation_last_change()));
+
+    enc.write_u64(state.metrics.len() as u64);
+    for (chart, metric) in state.metrics.entries() {
+        enc.write_u64(chart.raw());
+        enc.write_u16(metric.schema_version());
+        enc.write_u64(metric.cell_area_mm2().get());
+        enc.write_u64(metric.orthogonal_edge_length_mm().get());
+        enc.write_u64(metric.timestep_millis().get());
+    }
+
+    enc.write_u64(state.resolution.len() as u64);
+    for (chunk, entry) in &state.resolution {
+        encode_chart_chunk(enc, *chunk);
+        enc.write_u8(entry.level());
+        enc.write_u64(reference(entry.last_change()));
+    }
+
+    enc.write_u64(state.active.resident_chunks().len() as u64);
+    for chunk in state.active.resident_chunks() {
+        encode_chart_chunk(enc, *chunk);
+    }
+    enc.write_u64(state.active.active_chunks().len() as u64);
+    for chunk in state.active.active_chunks() {
+        encode_chart_chunk(enc, *chunk);
+    }
+}
+
+pub(crate) fn encode_hydrology_substrate(
+    enc: &mut LittleEndianEncoder<'_>,
+    ground: &causafera_geography::HydraulicSubstrateCell,
+) {
+    enc.write_u64(ground.surface_capacity().get());
+    enc.write_u64(ground.soil_capacity().get());
+    enc.write_u64(ground.groundwater_capacity().get());
+    enc.write_u64(ground.infiltration_limit_per_tick().get());
+    encode_hydraulic_fraction(enc, ground.percolation_fraction());
+    encode_hydraulic_fraction(enc, ground.specific_yield());
+    enc.write_i64(ground.aquifer_base_elevation_mm());
+    enc.write_u64(ground.baseflow_threshold().get());
+    encode_hydraulic_fraction(enc, ground.baseflow_fraction());
+    enc.write_u64(ground.surface_conductance_mm2_per_tick());
+    enc.write_u64(ground.groundwater_conductance_mm2_per_tick());
+}
+
+pub(crate) fn encode_hydrology_boundaries(
+    enc: &mut LittleEndianEncoder<'_>,
+    boundaries: &causafera_geography::HydrologyBoundaryMap,
+) {
+    enc.write_u64(boundaries.len() as u64);
+    for (face, condition) in boundaries.records() {
+        encode_hydrology_cell(enc, face.cell());
+        enc.write_u8(face.direction().code());
+        encode_hydrology_boundary(enc, *condition);
+    }
+}
+
+pub(crate) fn encode_hydrology_forcing(
+    enc: &mut LittleEndianEncoder<'_>,
+    records: &[causafera_geography::HydrologyForcingRecord],
+    reference: &mut dyn FnMut(TraceId) -> u64,
+) {
+    enc.write_u64(records.len() as u64);
+    for record in records {
+        enc.write_u64(record.forcing_id());
+        enc.write_u64(record.scheduled_tick());
+        enc.write_u64(record.precipitation_volume().get());
+        enc.write_u64(record.potential_et_volume().get());
+        enc.write_u64(record.external_inflow_volume().get());
+        enc.write_u64(reference(record.origin_trace()));
+        enc.write_u64(record.producer_policy_schema());
+        match record.applied_at() {
+            None => encode_bool(enc, false),
+            Some(tick) => {
+                encode_bool(enc, true);
+                enc.write_u64(tick);
+            }
+        }
+        enc.write_u64(record.targets().len() as u64);
+        for member in record.targets() {
+            encode_hydrology_cell(enc, member.cell);
+            enc.write_u64(member.weight.get());
+        }
+    }
+}
+
+pub(crate) fn encode_hydrology_registry(
+    enc: &mut LittleEndianEncoder<'_>,
+    registry: &crate::HydrologyObjectRegistry,
+) {
+    // The registry's four tables. Persisted rather than re-derived, because import
+    // has to validate them as bijections against the state they address; deriving
+    // them would make that check compare a table with itself.
+    encode_registry_table(enc, registry.cells().len(), |enc| {
+        for (cell, ordinal) in registry.cells() {
+            encode_hydrology_cell(enc, *cell);
+            enc.write_u64(*ordinal);
+        }
+    });
+    encode_registry_table(enc, registry.edges().len(), |enc| {
+        for (edge, ordinal) in registry.edges() {
+            encode_hydrology_cell(enc, edge.low());
+            encode_hydrology_cell(enc, edge.high());
+            enc.write_u64(*ordinal);
+        }
+    });
+    encode_registry_table(enc, registry.forcing().len(), |enc| {
+        for ((scheduled_tick, forcing_id), ordinal) in registry.forcing() {
+            enc.write_u64(*scheduled_tick);
+            enc.write_u64(*forcing_id);
+            enc.write_u64(*ordinal);
+        }
+    });
+    encode_registry_table(enc, registry.resolution().len(), |enc| {
+        for (chunk, ordinal) in registry.resolution() {
+            encode_chart_chunk(enc, *chunk);
+            enc.write_u64(*ordinal);
+        }
+    });
+}
+
 fn encode_registry_table(
     enc: &mut LittleEndianEncoder<'_>,
     len: usize,
@@ -4106,7 +4147,10 @@ fn encode_registry_table(
     write(enc);
 }
 
-fn encode_hydraulic_fraction(enc: &mut LittleEndianEncoder<'_>, fraction: HydraulicFraction) {
+pub(crate) fn encode_hydraulic_fraction(
+    enc: &mut LittleEndianEncoder<'_>,
+    fraction: HydraulicFraction,
+) {
     enc.write_u32(fraction.numerator());
     enc.write_u32(fraction.denominator().get());
 }
@@ -4231,15 +4275,11 @@ fn encode_hydrology_conservation(
 /// on the first tick that trips over them.
 pub fn decode_hydrology_section(bytes: &[u8]) -> Result<HydrologyRuntimeState, PersistenceError> {
     use causafera_geography::{
-        HydraulicSubstrateCell, HydraulicSubstrateParts, HydrologyActiveRegion,
-        HydrologyBoundaryMap, HydrologyCellState, HydrologyCellStorage, HydrologyConveyanceEdge,
-        HydrologyConveyanceGraph, HydrologyEdgeKey, HydrologyExteriorFaceKey, HydrologyField,
-        HydrologyFieldSet, HydrologyForcingMember, HydrologyForcingParts, HydrologyForcingRecord,
-        HydrologyGridMetrics, HydrologyResolutionState, MAX_HYDROLOGY_BOUNDARY_RECORDS,
+        HydrologyCellState, HydrologyCellStorage, HydrologyConveyanceEdge,
+        HydrologyConveyanceGraph, HydrologyEdgeKey, HydrologyField, HydrologyFieldSet,
         MAX_HYDROLOGY_CHUNKS, MAX_HYDROLOGY_EDGES, MAX_HYDROLOGY_STORED_RECEIPT_BATCHES,
         SURFACE_CELL_COUNT,
     };
-
     let mut dec = LittleEndianDecoder::new(bytes);
     let mut state = HydrologyRuntimeState::disabled();
     if !decode_bool(&mut dec)? {
@@ -4247,57 +4287,15 @@ pub fn decode_hydrology_section(bytes: &[u8]) -> Result<HydrologyRuntimeState, P
         return Ok(state);
     }
 
-    let policy_schema = dec.read_u16()?;
-    if policy_schema != HydrologyResolutionPolicy::SCHEMA_VERSION {
-        return Err(PersistenceError::codec(format!(
-            "unsupported hydrology resolution policy schema {policy_schema}"
-        )));
-    }
-    let resolution_policy = HydrologyResolutionPolicy {
-        schema_version: policy_schema,
-        enabled: decode_bool(&mut dec)?,
-        max_level: dec.read_u8()?,
-    };
-    let next_node_id = dec.read_u64()?;
-    let batch_sequence = dec.read_u64()?;
-    let conservation_last_change = TraceId::new(dec.read_u64()?);
-
-    let metric_count = read_count(&mut dec, MAX_HYDROLOGY_CHARTS, "hydrology grid metric")?;
-    let mut metric_entries = Vec::with_capacity(metric_count);
-    for _ in 0..metric_count {
-        let chart = SpatialChartId::new(dec.read_u64()?);
-        let schema_version = dec.read_u16()?;
-        metric_entries.push((
-            chart,
-            HydrologyGridMetric::from_parts(
-                schema_version,
-                dec.read_u64()?,
-                dec.read_u64()?,
-                dec.read_u64()?,
-            )
-            .map_err(hydrology_codec)?,
-        ));
-    }
-    let metrics = HydrologyGridMetrics::new(metric_entries).map_err(hydrology_codec)?;
-
-    let resolution_count =
-        read_count(&mut dec, MAX_HYDROLOGY_CHUNKS, "hydrology resolution entry")?;
-    let mut resolution = BTreeMap::new();
-    for _ in 0..resolution_count {
-        let chunk = decode_chart_chunk(&mut dec)?;
-        let level = dec.read_u8()?;
-        let entry = HydrologyResolutionState::new(level, TraceId::new(dec.read_u64()?))
-            .map_err(hydrology_codec)?;
-        if resolution.insert(chunk, entry).is_some() {
-            return Err(PersistenceError::codec(
-                "duplicate hydrology resolution entry",
-            ));
-        }
-    }
-
-    let resident = decode_chunk_set(&mut dec, "hydrology resident chunk")?;
-    let active = decode_chunk_set(&mut dec, "hydrology active chunk")?;
-    let active = HydrologyActiveRegion::new(active, resident).map_err(hydrology_codec)?;
+    let HydrologyHead {
+        resolution_policy,
+        next_node_id,
+        batch_sequence,
+        conservation_last_change,
+        metrics,
+        resolution,
+        active,
+    } = decode_hydrology_head(&mut dec, &mut |raw| Ok(TraceId::new(raw)))?;
 
     let field_count = read_count(&mut dec, MAX_HYDROLOGY_CHUNKS, "hydrology field")?;
     let mut fields = Vec::with_capacity(field_count);
@@ -4332,22 +4330,7 @@ pub fn decode_hydrology_section(bytes: &[u8]) -> Result<HydrologyRuntimeState, P
         }
         let mut substrate = Vec::with_capacity(SURFACE_CELL_COUNT);
         for _ in 0..SURFACE_CELL_COUNT {
-            substrate.push(
-                HydraulicSubstrateCell::new(HydraulicSubstrateParts {
-                    surface_capacity: WaterVolume::new(dec.read_u64()?),
-                    soil_capacity: WaterVolume::new(dec.read_u64()?),
-                    groundwater_capacity: WaterVolume::new(dec.read_u64()?),
-                    infiltration_limit_per_tick: WaterVolume::new(dec.read_u64()?),
-                    percolation_fraction: decode_hydraulic_fraction(&mut dec)?,
-                    specific_yield: decode_hydraulic_fraction(&mut dec)?,
-                    aquifer_base_elevation_mm: dec.read_i64()?,
-                    baseflow_threshold: WaterVolume::new(dec.read_u64()?),
-                    baseflow_fraction: decode_hydraulic_fraction(&mut dec)?,
-                    surface_conductance_mm2_per_tick: dec.read_u64()?,
-                    groundwater_conductance_mm2_per_tick: dec.read_u64()?,
-                })
-                .map_err(hydrology_codec)?,
-            );
+            substrate.push(decode_hydrology_substrate(&mut dec)?);
         }
         fields.push(HydrologyField::from_parts(chunk, cells, substrate).map_err(hydrology_codec)?);
     }
@@ -4385,77 +4368,9 @@ pub fn decode_hydrology_section(bytes: &[u8]) -> Result<HydrologyRuntimeState, P
     }
     let conveyance = HydrologyConveyanceGraph::new(edges).map_err(hydrology_codec)?;
 
-    let boundary_count = read_count(
-        &mut dec,
-        MAX_HYDROLOGY_BOUNDARY_RECORDS,
-        "hydrology boundary record",
-    )?;
-    let mut boundary_records = Vec::with_capacity(boundary_count);
-    for _ in 0..boundary_count {
-        let cell = decode_hydrology_cell(&mut dec)?;
-        let direction = FaceDirection::from_code(dec.read_u8()?).map_err(hydrology_codec)?;
-        boundary_records.push((
-            HydrologyExteriorFaceKey::new(cell, direction),
-            decode_hydrology_boundary(&mut dec)?,
-        ));
-    }
-    let boundaries = HydrologyBoundaryMap::new(boundary_records).map_err(hydrology_codec)?;
+    let boundaries = decode_hydrology_boundaries(&mut dec)?;
 
-    let forcing_count = read_count(&mut dec, MAX_HYDROLOGY_FORCING_RECORDS, "hydrology forcing")?;
-    let mut forcing = Vec::with_capacity(forcing_count);
-    // The per-record target cap composes with an aggregate one, and only the
-    // aggregate bounds what this loop may allocate: 8_192 records of 4_096
-    // targets each satisfies the per-record cap 8_192 times over and still asks
-    // for thirty-three million members.
-    let mut forcing_members = 0_usize;
-    for _ in 0..forcing_count {
-        let forcing_id = dec.read_u64()?;
-        let scheduled_tick = dec.read_u64()?;
-        let precipitation_volume = WaterVolume::new(dec.read_u64()?);
-        let potential_et_volume = WaterVolume::new(dec.read_u64()?);
-        let external_inflow_volume = WaterVolume::new(dec.read_u64()?);
-        let origin_trace = TraceId::new(dec.read_u64()?);
-        let producer_policy_schema = dec.read_u64()?;
-        let applied_at = if decode_bool(&mut dec)? {
-            Some(dec.read_u64()?)
-        } else {
-            None
-        };
-        let target_count = read_count(
-            &mut dec,
-            MAX_HYDROLOGY_TARGETS_PER_FORCING,
-            "hydrology forcing target",
-        )?;
-        forcing_members = forcing_members.saturating_add(target_count);
-        if forcing_members > causafera_geography::MAX_HYDROLOGY_TOTAL_FORCING_MEMBERS {
-            return Err(PersistenceError::codec(format!(
-                "hydrology forcing member count {forcing_members} exceeds {}",
-                causafera_geography::MAX_HYDROLOGY_TOTAL_FORCING_MEMBERS
-            )));
-        }
-        let mut targets = Vec::with_capacity(target_count);
-        for _ in 0..target_count {
-            let cell = decode_hydrology_cell(&mut dec)?;
-            let weight = NonZeroU64::new(dec.read_u64()?).ok_or_else(|| {
-                PersistenceError::codec("a hydrology forcing weight must be positive")
-            })?;
-            targets.push(HydrologyForcingMember::new(cell, weight));
-        }
-        forcing.push(
-            HydrologyForcingRecord::new(HydrologyForcingParts {
-                forcing_id,
-                scheduled_tick,
-                targets,
-                precipitation_volume,
-                potential_et_volume,
-                external_inflow_volume,
-                origin_trace,
-                producer_policy_schema,
-                applied_at,
-            })
-            .map_err(hydrology_codec)?,
-        );
-    }
+    let forcing = decode_hydrology_forcing(&mut dec, &mut |raw| Ok(TraceId::new(raw)))?;
 
     let registry = decode_hydrology_registry(&mut dec)?;
 
@@ -4518,7 +4433,199 @@ pub fn decode_hydrology_section(bytes: &[u8]) -> Result<HydrologyRuntimeState, P
     Ok(state)
 }
 
-fn hydrology_codec(error: causafera_geography::HydrologyStateError) -> PersistenceError {
+/// Everything in the hydrology section before its fields.
+pub(crate) struct HydrologyHead {
+    pub resolution_policy: HydrologyResolutionPolicy,
+    pub next_node_id: u64,
+    pub batch_sequence: u64,
+    pub conservation_last_change: TraceId,
+    pub metrics: causafera_geography::HydrologyGridMetrics,
+    pub resolution: BTreeMap<ChartChunkCoord, causafera_geography::HydrologyResolutionState>,
+    pub active: causafera_geography::HydrologyActiveRegion,
+}
+
+pub(crate) fn decode_hydrology_head(
+    dec: &mut LittleEndianDecoder<'_>,
+    reference: &mut dyn FnMut(u64) -> Result<TraceId, PersistenceError>,
+) -> Result<HydrologyHead, PersistenceError> {
+    use causafera_geography::{
+        HydrologyActiveRegion, HydrologyGridMetrics, HydrologyResolutionState, MAX_HYDROLOGY_CHUNKS,
+    };
+
+    let policy_schema = dec.read_u16()?;
+    if policy_schema != HydrologyResolutionPolicy::SCHEMA_VERSION {
+        return Err(PersistenceError::codec(format!(
+            "unsupported hydrology resolution policy schema {policy_schema}"
+        )));
+    }
+    let resolution_policy = HydrologyResolutionPolicy {
+        schema_version: policy_schema,
+        enabled: decode_bool(dec)?,
+        max_level: dec.read_u8()?,
+    };
+    let next_node_id = dec.read_u64()?;
+    let batch_sequence = dec.read_u64()?;
+    let conservation_last_change = reference(dec.read_u64()?)?;
+
+    let metric_count = read_count(dec, MAX_HYDROLOGY_CHARTS, "hydrology grid metric")?;
+    let mut metric_entries = Vec::with_capacity(metric_count);
+    for _ in 0..metric_count {
+        let chart = SpatialChartId::new(dec.read_u64()?);
+        let schema_version = dec.read_u16()?;
+        metric_entries.push((
+            chart,
+            HydrologyGridMetric::from_parts(
+                schema_version,
+                dec.read_u64()?,
+                dec.read_u64()?,
+                dec.read_u64()?,
+            )
+            .map_err(hydrology_codec)?,
+        ));
+    }
+    let metrics = HydrologyGridMetrics::new(metric_entries).map_err(hydrology_codec)?;
+
+    let resolution_count = read_count(dec, MAX_HYDROLOGY_CHUNKS, "hydrology resolution entry")?;
+    let mut resolution = BTreeMap::new();
+    for _ in 0..resolution_count {
+        let chunk = decode_chart_chunk(dec)?;
+        let level = dec.read_u8()?;
+        let entry = HydrologyResolutionState::new(level, reference(dec.read_u64()?)?)
+            .map_err(hydrology_codec)?;
+        if resolution.insert(chunk, entry).is_some() {
+            return Err(PersistenceError::codec(
+                "duplicate hydrology resolution entry",
+            ));
+        }
+    }
+
+    let resident = decode_chunk_set(dec, "hydrology resident chunk")?;
+    let active = decode_chunk_set(dec, "hydrology active chunk")?;
+    let active = HydrologyActiveRegion::new(active, resident).map_err(hydrology_codec)?;
+    Ok(HydrologyHead {
+        resolution_policy,
+        next_node_id,
+        batch_sequence,
+        conservation_last_change,
+        metrics,
+        resolution,
+        active,
+    })
+}
+
+pub(crate) fn decode_hydrology_substrate(
+    dec: &mut LittleEndianDecoder<'_>,
+) -> Result<causafera_geography::HydraulicSubstrateCell, PersistenceError> {
+    use causafera_geography::{HydraulicSubstrateCell, HydraulicSubstrateParts};
+
+    HydraulicSubstrateCell::new(HydraulicSubstrateParts {
+        surface_capacity: WaterVolume::new(dec.read_u64()?),
+        soil_capacity: WaterVolume::new(dec.read_u64()?),
+        groundwater_capacity: WaterVolume::new(dec.read_u64()?),
+        infiltration_limit_per_tick: WaterVolume::new(dec.read_u64()?),
+        percolation_fraction: decode_hydraulic_fraction(dec)?,
+        specific_yield: decode_hydraulic_fraction(dec)?,
+        aquifer_base_elevation_mm: dec.read_i64()?,
+        baseflow_threshold: WaterVolume::new(dec.read_u64()?),
+        baseflow_fraction: decode_hydraulic_fraction(dec)?,
+        surface_conductance_mm2_per_tick: dec.read_u64()?,
+        groundwater_conductance_mm2_per_tick: dec.read_u64()?,
+    })
+    .map_err(hydrology_codec)
+}
+
+pub(crate) fn decode_hydrology_boundaries(
+    dec: &mut LittleEndianDecoder<'_>,
+) -> Result<causafera_geography::HydrologyBoundaryMap, PersistenceError> {
+    use causafera_geography::{
+        HydrologyBoundaryMap, HydrologyExteriorFaceKey, MAX_HYDROLOGY_BOUNDARY_RECORDS,
+    };
+
+    let boundary_count = read_count(
+        dec,
+        MAX_HYDROLOGY_BOUNDARY_RECORDS,
+        "hydrology boundary record",
+    )?;
+    let mut boundary_records = Vec::with_capacity(boundary_count);
+    for _ in 0..boundary_count {
+        let cell = decode_hydrology_cell(dec)?;
+        let direction = FaceDirection::from_code(dec.read_u8()?).map_err(hydrology_codec)?;
+        boundary_records.push((
+            HydrologyExteriorFaceKey::new(cell, direction),
+            decode_hydrology_boundary(dec)?,
+        ));
+    }
+    let boundaries = HydrologyBoundaryMap::new(boundary_records).map_err(hydrology_codec)?;
+    Ok(boundaries)
+}
+
+pub(crate) fn decode_hydrology_forcing(
+    dec: &mut LittleEndianDecoder<'_>,
+    reference: &mut dyn FnMut(u64) -> Result<TraceId, PersistenceError>,
+) -> Result<Vec<causafera_geography::HydrologyForcingRecord>, PersistenceError> {
+    use causafera_geography::{
+        HydrologyForcingMember, HydrologyForcingParts, HydrologyForcingRecord,
+    };
+
+    let forcing_count = read_count(dec, MAX_HYDROLOGY_FORCING_RECORDS, "hydrology forcing")?;
+    let mut forcing = Vec::with_capacity(forcing_count);
+    // The per-record target cap composes with an aggregate one, and only the
+    // aggregate bounds what this loop may allocate: 8_192 records of 4_096
+    // targets each satisfies the per-record cap 8_192 times over and still asks
+    // for thirty-three million members.
+    let mut forcing_members = 0_usize;
+    for _ in 0..forcing_count {
+        let forcing_id = dec.read_u64()?;
+        let scheduled_tick = dec.read_u64()?;
+        let precipitation_volume = WaterVolume::new(dec.read_u64()?);
+        let potential_et_volume = WaterVolume::new(dec.read_u64()?);
+        let external_inflow_volume = WaterVolume::new(dec.read_u64()?);
+        let origin_trace = reference(dec.read_u64()?)?;
+        let producer_policy_schema = dec.read_u64()?;
+        let applied_at = if decode_bool(dec)? {
+            Some(dec.read_u64()?)
+        } else {
+            None
+        };
+        let target_count = read_count(
+            dec,
+            MAX_HYDROLOGY_TARGETS_PER_FORCING,
+            "hydrology forcing target",
+        )?;
+        forcing_members = forcing_members.saturating_add(target_count);
+        if forcing_members > causafera_geography::MAX_HYDROLOGY_TOTAL_FORCING_MEMBERS {
+            return Err(PersistenceError::codec(format!(
+                "hydrology forcing member count {forcing_members} exceeds {}",
+                causafera_geography::MAX_HYDROLOGY_TOTAL_FORCING_MEMBERS
+            )));
+        }
+        let mut targets = Vec::with_capacity(target_count);
+        for _ in 0..target_count {
+            let cell = decode_hydrology_cell(dec)?;
+            let weight = NonZeroU64::new(dec.read_u64()?).ok_or_else(|| {
+                PersistenceError::codec("a hydrology forcing weight must be positive")
+            })?;
+            targets.push(HydrologyForcingMember::new(cell, weight));
+        }
+        forcing.push(
+            HydrologyForcingRecord::new(HydrologyForcingParts {
+                forcing_id,
+                scheduled_tick,
+                targets,
+                precipitation_volume,
+                potential_et_volume,
+                external_inflow_volume,
+                origin_trace,
+                producer_policy_schema,
+                applied_at,
+            })
+            .map_err(hydrology_codec)?,
+        );
+    }
+    Ok(forcing)
+}
+
+pub(crate) fn hydrology_codec(error: causafera_geography::HydrologyStateError) -> PersistenceError {
     PersistenceError::codec(format!("invalid hydrology state: {error}"))
 }
 
@@ -4536,7 +4643,7 @@ fn decode_chunk_set(
     Ok(chunks)
 }
 
-fn decode_hydraulic_fraction(
+pub(crate) fn decode_hydraulic_fraction(
     dec: &mut LittleEndianDecoder<'_>,
 ) -> Result<HydraulicFraction, PersistenceError> {
     let numerator = dec.read_u32()?;
@@ -4544,7 +4651,7 @@ fn decode_hydraulic_fraction(
     HydraulicFraction::from_parts(numerator, denominator).map_err(hydrology_codec)
 }
 
-fn decode_hydrology_registry(
+pub(crate) fn decode_hydrology_registry(
     dec: &mut LittleEndianDecoder<'_>,
 ) -> Result<crate::HydrologyObjectRegistry, PersistenceError> {
     use causafera_geography::{HydrologyEdgeKey, MAX_HYDROLOGY_CELLS, MAX_HYDROLOGY_EDGES};

@@ -1805,8 +1805,16 @@ impl RuntimeState {
 
     pub fn export_snapshot(&self) -> RuntimeSnapshotData {
         let _cost = causafera_core::cost_profile::span("clone.snapshot.export");
+        let mut data = self.export_without_hydrology();
+        data.hydrology = self.hydrology.clone();
+        data
+    }
+
+    /// The snapshot with hydrology left empty, for a writer that reads it in
+    /// place.
+    pub(crate) fn export_without_hydrology(&self) -> RuntimeSnapshotData {
         RuntimeSnapshotData {
-            hydrology: self.hydrology.clone(),
+            hydrology: crate::HydrologyRuntimeState::disabled(),
             recipe: RuntimeRecipeSnapshot {
                 seed: self.config.deterministic.world_seed,
                 config: self.config.clone(),

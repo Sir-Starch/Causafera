@@ -253,7 +253,9 @@ prefix.
 | Continuation page set | Sections with address dictionaries (plan D35), stored as objects and manifests; no catalog |
 | Commit journal | SQLite chain of `CommitRoot` rows (format 2) in `causafera-persistence` |
 | Durable session | `DurableSession`: every tick committed, checkpoint page sets, replay on open; no external inputs, no audit, one tick per transaction |
-| Partitioned page layout, `GroupCommit`, input admission | Not written (P3, P4) |
+| Partitioned page layout | Hydrology only: immutable, value and origin pages, per chunk; other domains are section pages |
+| Physical root, change tracking, compression | Not written (P3) |
+| `GroupCommit`, input admission | Not written (P4) |
 | Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |
 
 ## Non-goals

@@ -785,3 +785,113 @@ fn a_v10_session_saved_to_a_directory_reopens_from_its_root() {
     assert_eq!(earlier.current_time(), resumed.current_time());
     std::fs::remove_dir_all(&directory).expect("removes");
 }
+
+/// Hydrology's parameters that never change have pages of their own, and its
+/// per-cell state is paged by chunk, apart from the origins.
+#[test]
+fn a_tick_leaves_hydrology_parameter_pages_alone() {
+    let config = crate::hydrology_benchmark_config(1, crate::ActiveChunkShape::Area, true, true);
+    let mut runtime = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+    let hydrology = |runtime: &Runtime| {
+        runtime
+            .continuation_pages()
+            .expect("pages")
+            .into_iter()
+            .filter(|page| page.key.domain_schema == u32::from(crate::HYDROLOGY_SECTION_ID))
+            .map(|page| (page.key, page.digest()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    advance(&mut runtime, 1).expect("run");
+    let before = hydrology(&runtime);
+    advance(&mut runtime, 1).expect("run");
+    let after = hydrology(&runtime);
+
+    let chunks = runtime
+        .state
+        .lock()
+        .expect("state")
+        .hydrology
+        .fields
+        .fields()
+        .len();
+    assert_eq!(chunks, 9);
+    assert_eq!(
+        before.keys().collect::<Vec<_>>(),
+        after.keys().collect::<Vec<_>>()
+    );
+    let unchanged = before
+        .iter()
+        .filter(|(key, digest)| after[key] == **digest)
+        .count();
+    // Substrate for each chunk, boundaries and the object registry at least.
+    assert!(
+        unchanged >= chunks + 2,
+        "only {unchanged} of {}",
+        before.len()
+    );
+    let per_chunk = before
+        .keys()
+        .filter(|key| key.stable_partition != 0 || key.chart != 0);
+    assert!(per_chunk.count() >= 3 * chunks, "cells are paged by chunk");
+}
+
+#[test]
+fn a_page_set_without_one_chunk_or_its_edges_is_refused() {
+    let config = crate::hydrology_benchmark_config(1, crate::ActiveChunkShape::Area, true, true);
+    let mut runtime = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+    advance(&mut runtime, 1).expect("run");
+    let pages = runtime.continuation_pages().expect("pages");
+    let groups = pages
+        .iter()
+        .filter(|page| page.key.chart != 0 || page.key.stable_partition != 0)
+        .map(|page| {
+            (
+                page.key.chart,
+                page.key.stable_partition,
+                page.key.page_ordinal,
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    assert!(!groups.is_empty());
+
+    for group in groups {
+        let of_group = |page: &causafera_persistence::Page| {
+            (
+                page.key.chart,
+                page.key.stable_partition,
+                page.key.page_ordinal,
+            ) == group
+        };
+        let without = pages
+            .iter()
+            .filter(|page| !of_group(page))
+            .cloned()
+            .collect::<Vec<_>>();
+        assert!(
+            Runtime::from_continuation_pages(&without).is_err(),
+            "without every page of {group:?}"
+        );
+        // Each kind of the chunk on its own, and both edge pages together.
+        let kinds = pages
+            .iter()
+            .filter(|page| of_group(page))
+            .map(|page| page.key.page_kind)
+            .collect::<Vec<_>>();
+        let edges = kinds
+            .iter()
+            .copied()
+            .filter(|kind| *kind >= 7)
+            .collect::<Vec<_>>();
+        if !edges.is_empty() {
+            let without = pages
+                .iter()
+                .filter(|page| !(of_group(page) && edges.contains(&page.key.page_kind)))
+                .cloned()
+                .collect::<Vec<_>>();
+            assert!(
+                Runtime::from_continuation_pages(&without).is_err(),
+                "without the edges of {group:?}"
+            );
+        }
+    }
+}

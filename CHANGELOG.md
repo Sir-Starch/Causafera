@@ -25,6 +25,8 @@ This project follows a structured changelog format. Each entry includes:
 - RUNTIME, DOMAINS: fixed a V10 resume that saved different bytes than an uninterrupted run. The
   forcing-input fingerprint covered the origin's trace ID, which V10 renumbers on every resume. V10
   fingerprints the record instead (`forcing-input.v2`); V9 is unchanged and no water value moved.
+- RUNTIME (experimental): V10 hydrology pages are split by chunk and into immutable, value and
+  origin pages. V10 directories written before this change do not open.
 
 ### Detailed Development: Performance redesign, P2a and P2b witness boundaries
 

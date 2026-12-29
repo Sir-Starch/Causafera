@@ -1,0 +1,451 @@
+//! Hydrology's continuation pages.
+//!
+//! What never changes, what changes and where it came from are separate pages,
+//! and the per-cell ones are split by chunk, so a tick rewrites only the pages
+//! it changed. Pages are written straight from the live state.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use causafera_core::{CausalHandleTable, EventAddressV1};
+use causafera_geography::{
+    HydrologyCellState, HydrologyCellStorage, HydrologyConveyanceEdge, HydrologyConveyanceGraph,
+    HydrologyEdgeKey, HydrologyField, HydrologyFieldSet, MAX_HYDROLOGY_EDGES, SURFACE_CELL_COUNT,
+};
+use causafera_persistence::{
+    LittleEndianDecoder, LittleEndianEncoder, MAX_PAGE_PAYLOAD, Page, PageKey, PersistenceError,
+};
+use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId, TraceId, WaterVolume};
+
+use super::{Stored, dictionary, payload, push_slices};
+use crate::snapshot_sections::*;
+use crate::{HydrologyRuntimeState, RuntimeError};
+
+/// The schema version of every hydrology page.
+pub(super) const LAYOUT_VERSION: u16 = 0x0101;
+
+/// Policy, sequences, metrics, resolution, active region and forcing.
+const HEAD: u16 = 1;
+const BOUNDARIES: u16 = 2;
+const REGISTRY: u16 = 3;
+/// One chunk's water and settlement fingerprints.
+const CELL_VALUES: u16 = 4;
+/// The events that last changed one chunk's cells.
+const CELL_ORIGINS: u16 = 5;
+/// One chunk's ground, which no tick changes.
+const SUBSTRATE: u16 = 6;
+/// The conveyance edges whose low cell is in one chunk.
+const EDGE_VALUES: u16 = 7;
+const EDGE_ORIGINS: u16 = 8;
+
+/// The value V10 keeps where V9 numbers its aggregation nodes.
+const NO_NODES: u64 = 1;
+
+type Reference<'a> = dyn FnMut(TraceId) -> u64 + 'a;
+
+fn key(kind: u16) -> PageKey {
+    PageKey {
+        domain_schema: u32::from(HYDROLOGY_SECTION_ID),
+        chart: 0,
+        stable_partition: 0,
+        page_kind: kind,
+        page_ordinal: 0,
+    }
+}
+
+/// A chunk's page: `x` and `y` name the partition, `z` the ordinal.
+fn chunk_key(kind: u16, chunk: ChartChunkCoord) -> PageKey {
+    PageKey {
+        chart: chunk.chart.raw(),
+        stable_partition: (u64::from(chunk.chunk.x as u32) << 32) | u64::from(chunk.chunk.y as u32),
+        page_ordinal: chunk.chunk.z as u32,
+        ..key(kind)
+    }
+}
+
+fn chunk_of(key: PageKey) -> ChartChunkCoord {
+    ChartChunkCoord::new(
+        SpatialChartId::new(key.chart),
+        ChunkCoord::new(
+            (key.stable_partition >> 32) as u32 as i32,
+            key.stable_partition as u32 as i32,
+            key.page_ordinal as i32,
+        ),
+    )
+}
+
+struct Writer<'a> {
+    table: &'a CausalHandleTable,
+    anchored: bool,
+    pages: Vec<Page>,
+}
+
+impl Writer<'_> {
+    /// `write` runs twice: once to learn what it refers to, then to write the
+    /// references as indices of that dictionary.
+    fn body(
+        &self,
+        write: impl Fn(&mut LittleEndianEncoder<'_>, &mut Reference<'_>),
+    ) -> Result<Vec<u8>, RuntimeError> {
+        let mut handles = Vec::new();
+        let mut scratch = Vec::new();
+        write(&mut LittleEndianEncoder::new(&mut scratch), &mut |trace| {
+            handles.push(trace);
+            0
+        });
+        let (entries, index) = dictionary(&handles, self.table, self.anchored)?;
+        let mut body = Vec::with_capacity(scratch.len());
+        write(&mut LittleEndianEncoder::new(&mut body), &mut |trace| {
+            index[&trace]
+        });
+        Ok(payload(&entries, &body))
+    }
+
+    fn whole(
+        &mut self,
+        kind: u16,
+        write: impl Fn(&mut LittleEndianEncoder<'_>, &mut Reference<'_>),
+    ) -> Result<(), RuntimeError> {
+        let payload = self.body(write)?;
+        push_slices(&mut self.pages, key(kind), LAYOUT_VERSION, &payload)
+    }
+
+    fn chunk(
+        &mut self,
+        kind: u16,
+        chunk: ChartChunkCoord,
+        write: impl Fn(&mut LittleEndianEncoder<'_>, &mut Reference<'_>),
+    ) -> Result<(), RuntimeError> {
+        let payload = self.body(write)?;
+        if payload.len() > MAX_PAGE_PAYLOAD {
+            return Err(RuntimeError::InvalidSnapshot("a chunk page is too large"));
+        }
+        self.pages.push(Page {
+            key: chunk_key(kind, chunk),
+            schema_version: LAYOUT_VERSION,
+            payload,
+        });
+        Ok(())
+    }
+}
+
+pub(super) fn encode(
+    state: &HydrologyRuntimeState,
+    table: &CausalHandleTable,
+    anchored: bool,
+) -> Result<Vec<Page>, RuntimeError> {
+    let HydrologyRuntimeState {
+        enabled,
+        fields,
+        conveyance,
+        boundaries,
+        // Written by the head.
+        metrics: _,
+        active: _,
+        resolution: _,
+        resolution_policy: _,
+        forcing,
+        registry,
+        // Evidence and its numbering, which V10 does not keep.
+        next_node_id: _,
+        receipts: _,
+        conservation_receipts: _,
+        retained_batches: _,
+    } = state;
+    let mut writer = Writer {
+        table,
+        anchored,
+        pages: Vec::new(),
+    };
+    writer.whole(HEAD, |enc, reference| {
+        encode_bool(enc, *enabled);
+        if !enabled {
+            // A disabled state still holds the placeholder a continuation
+            // resolves like any reference.
+            enc.write_u64(reference(fields.conservation_last_change()));
+        } else {
+            encode_hydrology_head(enc, state, NO_NODES, reference);
+            encode_hydrology_forcing(enc, forcing, reference);
+        }
+    })?;
+    if !enabled {
+        return Ok(writer.pages);
+    }
+    writer.whole(BOUNDARIES, |enc, _| {
+        encode_hydrology_boundaries(enc, boundaries);
+    })?;
+    writer.whole(REGISTRY, |enc, _| encode_hydrology_registry(enc, registry))?;
+
+    for (&chunk, field) in fields.fields() {
+        writer.chunk(CELL_VALUES, chunk, |enc, _| {
+            for cell in field.cells() {
+                write_storage(enc, cell.storage());
+                enc.write_fixed(&cell.forcing_input_fingerprint().bytes());
+                write_storage(enc, cell.last_change_before());
+            }
+        })?;
+        writer.chunk(CELL_ORIGINS, chunk, |enc, reference| {
+            for cell in field.cells() {
+                for origin in [
+                    cell.surface_last_change(),
+                    cell.soil_last_change(),
+                    cell.groundwater_last_change(),
+                    cell.forcing_last_change(),
+                ] {
+                    enc.write_u64(reference(origin));
+                }
+            }
+        })?;
+        writer.chunk(SUBSTRATE, chunk, |enc, _| {
+            for ground in field.substrate() {
+                encode_hydrology_substrate(enc, ground);
+            }
+        })?;
+    }
+
+    let mut edges = BTreeMap::<ChartChunkCoord, Vec<&HydrologyConveyanceEdge>>::new();
+    for (key, edge) in conveyance.edges() {
+        edges.entry(key.low().chunk()).or_default().push(edge);
+    }
+    for (chunk, edges) in edges {
+        writer.chunk(EDGE_VALUES, chunk, |enc, _| {
+            enc.write_u64(edges.len() as u64);
+            for edge in &edges {
+                encode_hydrology_cell(enc, edge.key().low());
+                encode_hydrology_cell(enc, edge.key().high());
+                encode_hydrology_cell(enc, edge.outlet());
+                enc.write_u64(edge.storage().get());
+                enc.write_u64(edge.capacity().get());
+                encode_hydraulic_fraction(enc, edge.release());
+                enc.write_u64(edge.inlet_capacity_per_tick().get());
+                enc.write_u64(edge.last_change_before().get());
+            }
+        })?;
+        writer.chunk(EDGE_ORIGINS, chunk, |enc, reference| {
+            for edge in &edges {
+                enc.write_u64(reference(edge.last_change()));
+            }
+        })?;
+    }
+    Ok(writer.pages)
+}
+
+fn write_storage(enc: &mut LittleEndianEncoder<'_>, storage: HydrologyCellStorage) {
+    enc.write_u64(storage.surface.get());
+    enc.write_u64(storage.soil.get());
+    enc.write_u64(storage.groundwater.get());
+}
+
+fn read_storage(
+    dec: &mut LittleEndianDecoder<'_>,
+) -> Result<HydrologyCellStorage, PersistenceError> {
+    Ok(HydrologyCellStorage::new(
+        WaterVolume::new(dec.read_u64()?),
+        WaterVolume::new(dec.read_u64()?),
+        WaterVolume::new(dec.read_u64()?),
+    ))
+}
+
+/// The hydrology pages of one set, with their dictionaries read.
+#[derive(Default)]
+pub(super) struct StoredPages {
+    /// Kind, then the chunk for a per-chunk page.
+    pages: BTreeMap<(u16, Option<ChartChunkCoord>), Stored>,
+}
+
+impl StoredPages {
+    /// Takes the pages in key order and reads each one's dictionary into
+    /// `entries`.
+    pub(super) fn parse(
+        pages: &[&Page],
+        entries: &mut BTreeMap<EventAddressV1, bool>,
+    ) -> Result<Self, RuntimeError> {
+        let out_of_place = RuntimeError::InvalidSnapshot("a page is out of place");
+        let mut payloads = BTreeMap::<(u16, Option<ChartChunkCoord>), Vec<u8>>::new();
+        let mut ordinals = BTreeMap::<u16, u32>::new();
+        for page in pages {
+            let key = page.key;
+            if page.schema_version != LAYOUT_VERSION {
+                return Err(RuntimeError::InvalidSnapshot(
+                    "unsupported page section version",
+                ));
+            }
+            let chunk = match key.page_kind {
+                HEAD | BOUNDARIES | REGISTRY => {
+                    let ordinal = ordinals.entry(key.page_kind).or_default();
+                    if key.chart != 0 || key.stable_partition != 0 || key.page_ordinal != *ordinal {
+                        return Err(out_of_place);
+                    }
+                    *ordinal += 1;
+                    None
+                }
+                CELL_VALUES | CELL_ORIGINS | SUBSTRATE | EDGE_VALUES | EDGE_ORIGINS => {
+                    Some(chunk_of(key))
+                }
+                _ => return Err(out_of_place),
+            };
+            payloads
+                .entry((key.page_kind, chunk))
+                .or_default()
+                .extend_from_slice(&page.payload);
+        }
+        let mut stored = Self::default();
+        for (place, payload) in payloads {
+            stored
+                .pages
+                .insert(place, Stored::parse(&payload, entries)?);
+        }
+        Ok(stored)
+    }
+
+    fn take(&mut self, kind: u16, chunk: Option<ChartChunkCoord>) -> Result<Stored, RuntimeError> {
+        self.pages
+            .remove(&(kind, chunk))
+            .ok_or(RuntimeError::InvalidSnapshot("a hydrology page is missing"))
+    }
+
+    fn chunks(&self, kind: u16) -> BTreeSet<ChartChunkCoord> {
+        self.pages
+            .keys()
+            .filter(|(held, _)| *held == kind)
+            .filter_map(|(_, chunk)| *chunk)
+            .collect()
+    }
+
+    /// The state the pages hold, its references replaced by `handles`.
+    pub(super) fn decode(
+        mut self,
+        handles: &BTreeMap<EventAddressV1, TraceId>,
+    ) -> Result<HydrologyRuntimeState, RuntimeError> {
+        let head = self.take(HEAD, None)?;
+        let mut state = HydrologyRuntimeState::disabled();
+        let mut dec = LittleEndianDecoder::new(&head.body);
+        if !decode_bool(&mut dec)? {
+            let placeholder = resolver(&head, handles)(dec.read_u64()?)?;
+            require_empty(&dec)?;
+            state.fields.visit_traces(&mut |trace| *trace = placeholder);
+            self.require_consumed()?;
+            return Ok(state);
+        }
+        let mut reference = resolver(&head, handles);
+        let decoded = decode_hydrology_head(&mut dec, &mut reference)?;
+        state.forcing = decode_hydrology_forcing(&mut dec, &mut reference)?;
+        require_empty(&dec)?;
+
+        let boundaries = self.take(BOUNDARIES, None)?;
+        let mut dec = LittleEndianDecoder::new(&boundaries.body);
+        state.boundaries = decode_hydrology_boundaries(&mut dec)?;
+        require_empty(&dec)?;
+        let registry = self.take(REGISTRY, None)?;
+        let mut dec = LittleEndianDecoder::new(&registry.body);
+        state.registry = decode_hydrology_registry(&mut dec)?;
+        require_empty(&dec)?;
+
+        let mut fields = Vec::new();
+        for chunk in self.chunks(CELL_VALUES) {
+            let values = self.take(CELL_VALUES, Some(chunk))?;
+            let origins = self.take(CELL_ORIGINS, Some(chunk))?;
+            let substrate = self.take(SUBSTRATE, Some(chunk))?;
+            let mut value = LittleEndianDecoder::new(&values.body);
+            let mut origin = LittleEndianDecoder::new(&origins.body);
+            let mut ground = LittleEndianDecoder::new(&substrate.body);
+            let mut reference = resolver(&origins, handles);
+            let mut cells = Vec::with_capacity(SURFACE_CELL_COUNT);
+            let mut grounds = Vec::with_capacity(SURFACE_CELL_COUNT);
+            for _ in 0..SURFACE_CELL_COUNT {
+                let storage = read_storage(&mut value)?;
+                let fingerprint = causafera_core::StateFingerprint::new(*value.read_fixed::<32>()?);
+                let before = read_storage(&mut value)?;
+                let surface = reference(origin.read_u64()?)?;
+                let soil = reference(origin.read_u64()?)?;
+                let groundwater = reference(origin.read_u64()?)?;
+                let forcing = reference(origin.read_u64()?)?;
+                cells.push(HydrologyCellState::from_parts(
+                    storage,
+                    surface,
+                    soil,
+                    groundwater,
+                    fingerprint,
+                    forcing,
+                    before,
+                ));
+                grounds.push(decode_hydrology_substrate(&mut ground)?);
+            }
+            require_empty(&value)?;
+            require_empty(&origin)?;
+            require_empty(&ground)?;
+            fields
+                .push(HydrologyField::from_parts(chunk, cells, grounds).map_err(hydrology_codec)?);
+        }
+
+        let mut edges = Vec::new();
+        for chunk in self.chunks(EDGE_VALUES) {
+            let values = self.take(EDGE_VALUES, Some(chunk))?;
+            let origins = self.take(EDGE_ORIGINS, Some(chunk))?;
+            let mut value = LittleEndianDecoder::new(&values.body);
+            let mut origin = LittleEndianDecoder::new(&origins.body);
+            let mut reference = resolver(&origins, handles);
+            let count = read_count(&mut value, MAX_HYDROLOGY_EDGES, "hydrology conveyance edge")?;
+            for _ in 0..count {
+                let low = decode_hydrology_cell(&mut value)?;
+                let high = decode_hydrology_cell(&mut value)?;
+                let outlet = decode_hydrology_cell(&mut value)?;
+                let key = HydrologyEdgeKey::new(low, high).map_err(hydrology_codec)?;
+                edges.push(
+                    HydrologyConveyanceEdge::new(
+                        key,
+                        outlet,
+                        WaterVolume::new(value.read_u64()?),
+                        WaterVolume::new(value.read_u64()?),
+                        decode_hydraulic_fraction(&mut value)?,
+                        WaterVolume::new(value.read_u64()?),
+                        reference(origin.read_u64()?)?,
+                        WaterVolume::new(value.read_u64()?),
+                    )
+                    .map_err(hydrology_codec)?,
+                );
+            }
+            require_empty(&value)?;
+            require_empty(&origin)?;
+        }
+        self.require_consumed()?;
+
+        state.enabled = true;
+        state.fields = HydrologyFieldSet::from_parts(
+            fields,
+            &decoded.metrics,
+            decoded.batch_sequence,
+            decoded.conservation_last_change,
+        )
+        .map_err(hydrology_codec)?;
+        state.conveyance = HydrologyConveyanceGraph::new(edges).map_err(hydrology_codec)?;
+        state.metrics = decoded.metrics;
+        state.active = decoded.active;
+        state.resolution = decoded.resolution;
+        state.resolution_policy = decoded.resolution_policy;
+        state.next_node_id = decoded.next_node_id;
+        Ok(state)
+    }
+
+    fn require_consumed(&self) -> Result<(), RuntimeError> {
+        if self.pages.is_empty() {
+            Ok(())
+        } else {
+            Err(RuntimeError::InvalidSnapshot(
+                "a hydrology page belongs to no chunk",
+            ))
+        }
+    }
+}
+
+fn resolver<'a>(
+    stored: &'a Stored,
+    handles: &'a BTreeMap<EventAddressV1, TraceId>,
+) -> impl FnMut(u64) -> Result<TraceId, PersistenceError> + 'a {
+    move |index| {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| stored.dictionary.get(index))
+            .map(|address| handles[address])
+            .ok_or_else(|| PersistenceError::codec("a reference is outside its page dictionary"))
+    }
+}

@@ -17,8 +17,9 @@ use causafera_persistence::{
 use causafera_types::TraceId;
 
 use crate::snapshot_sections::*;
-use crate::{Runtime, RuntimeError, RuntimeSnapshotData, RuntimeState};
+use crate::{HydrologyRuntimeState, Runtime, RuntimeError, RuntimeSnapshotData, RuntimeState};
 
+mod hydrology;
 mod references;
 use references::visit_references;
 
@@ -50,7 +51,8 @@ const SECTIONS: &[(u16, u16)] = &[
         EXPERIMENT_RECIPE_MANA_SOURCE_RECEIPTS_SECTION_MAJOR,
     ),
     (THERMAL_SECTION_ID, THERMAL_SECTION_MAJOR),
-    (HYDROLOGY_SECTION_ID, HYDROLOGY_SECTION_MAJOR),
+    // Paged by its own layout.
+    (HYDROLOGY_SECTION_ID, hydrology::LAYOUT_VERSION),
 ];
 
 impl Runtime {
@@ -123,7 +125,7 @@ impl RuntimeState {
                 "only a V10 session has continuation pages",
             ));
         };
-        let mut data = self.export_snapshot();
+        let mut data = self.export_without_hydrology();
         strip(&mut data);
         // Descent is relative to the anchor the state names.
         let anchored = data.physical_counters.latest_mana_trace.is_some()
@@ -134,21 +136,13 @@ impl RuntimeState {
             if section == SECTION_EXPERIMENT_MANIFEST && data.experiment_manifest.is_none() {
                 continue;
             }
+            if section == HYDROLOGY_SECTION_ID {
+                pages.extend(hydrology::encode(&self.hydrology, table, anchored)?);
+                continue;
+            }
             let dictionary = localise(&mut data, section, table, anchored)?;
-            let mut payload = Vec::new();
-            payload.extend_from_slice(&(dictionary.len() as u32).to_le_bytes());
-            for (address, descends) in dictionary {
-                payload.extend_from_slice(&address.encode());
-                payload.push(if descends { DESCENDS_FROM_ANCHOR } else { 0 });
-            }
-            payload.extend_from_slice(&encode_section(&data, section)?);
-            for (ordinal, slice) in payload.chunks(MAX_PAGE_PAYLOAD).enumerate() {
-                pages.push(Page {
-                    key: page_key(section, ordinal)?,
-                    schema_version: version,
-                    payload: slice.to_vec(),
-                });
-            }
+            let payload = payload(&dictionary, &encode_section(&data, section)?);
+            push_slices(&mut pages, page_key(section), version, &payload)?;
         }
         Ok(pages)
     }
@@ -165,11 +159,6 @@ fn strip(data: &mut RuntimeSnapshotData) {
     data.thermal.transfer_receipts.clear();
     data.thermal.conservation_receipts.clear();
     data.thermal.boundary_records.clear();
-    data.hydrology.receipts.clear();
-    data.hydrology.conservation_receipts.clear();
-    data.hydrology.retained_batches.clear();
-    // Numbers aggregation nodes, which are evidence; this is its genesis value.
-    data.hydrology.next_node_id = 1;
     data.material_surfaces.transitions.clear();
     data.material_surfaces.gate_transitions.clear();
     data.material_surfaces.thermal_transitions.clear();
@@ -193,8 +182,35 @@ fn strip(data: &mut RuntimeSnapshotData) {
     counters.last_mana_changes = 0;
 }
 
-/// Rewrites the references of one section into indices of its dictionary, which
-/// it returns in address order.
+/// The dictionary of `handles`: their addresses in address order with their
+/// flags, and the index each handle is written as.
+#[allow(clippy::type_complexity)]
+fn dictionary(
+    handles: &[TraceId],
+    table: &CausalHandleTable,
+    anchored: bool,
+) -> Result<(Vec<(EventAddressV1, bool)>, BTreeMap<TraceId, u64>), RuntimeError> {
+    let mut entries = BTreeMap::new();
+    let mut addresses = BTreeMap::new();
+    for &handle in handles {
+        let address = table
+            .address(handle)
+            .ok_or(CausalAddressError::UnknownHandle(handle.raw()))?;
+        entries.insert(address, anchored && table.descends_from_anchor(handle));
+        addresses.insert(handle, address);
+    }
+    let positions = entries
+        .keys()
+        .zip(0_u64..)
+        .collect::<BTreeMap<&EventAddressV1, u64>>();
+    let index = addresses
+        .iter()
+        .map(|(handle, address)| (*handle, positions[address]))
+        .collect();
+    Ok((entries.into_iter().collect(), index))
+}
+
+/// Rewrites the references of one section into indices of its dictionary.
 fn localise(
     data: &mut RuntimeSnapshotData,
     section: u16,
@@ -203,35 +219,56 @@ fn localise(
 ) -> Result<Vec<(EventAddressV1, bool)>, RuntimeError> {
     let mut handles = Vec::new();
     visit_references(data, section, &mut |handle| handles.push(*handle));
-    let mut entries = BTreeMap::new();
-    let mut addresses = BTreeMap::new();
-    for handle in handles {
-        let address = table
-            .address(handle)
-            .ok_or(CausalAddressError::UnknownHandle(handle.raw()))?;
-        entries.insert(address, anchored && table.descends_from_anchor(handle));
-        addresses.insert(handle, address);
-    }
-    let index = entries
-        .keys()
-        .zip(0_u64..)
-        .collect::<BTreeMap<&EventAddressV1, u64>>();
+    let (entries, index) = dictionary(&handles, table, anchored)?;
     visit_references(data, section, &mut |handle| {
         // Every handle of this section was resolved above.
-        *handle = TraceId::new(index[&addresses[handle]]);
+        *handle = TraceId::new(index[handle]);
     });
-    Ok(entries.into_iter().collect())
+    Ok(entries)
 }
 
-fn page_key(section: u16, ordinal: usize) -> Result<PageKey, RuntimeError> {
-    Ok(PageKey {
+/// A page's content: its dictionary, then its body.
+fn payload(dictionary: &[(EventAddressV1, bool)], body: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(4 + dictionary.len() * ENTRY_LEN + body.len());
+    payload.extend_from_slice(&(dictionary.len() as u32).to_le_bytes());
+    for (address, descends) in dictionary {
+        payload.extend_from_slice(&address.encode());
+        payload.push(if *descends { DESCENDS_FROM_ANCHOR } else { 0 });
+    }
+    payload.extend_from_slice(body);
+    payload
+}
+
+/// Adds `payload` under `key` as pages of at most the page cap, numbered by
+/// ordinal.
+fn push_slices(
+    pages: &mut Vec<Page>,
+    key: PageKey,
+    schema_version: u16,
+    payload: &[u8],
+) -> Result<(), RuntimeError> {
+    for (ordinal, slice) in payload.chunks(MAX_PAGE_PAYLOAD).enumerate() {
+        pages.push(Page {
+            key: PageKey {
+                page_ordinal: u32::try_from(ordinal)
+                    .map_err(|_| RuntimeError::InvalidSnapshot("a section has too many pages"))?,
+                ..key
+            },
+            schema_version,
+            payload: slice.to_vec(),
+        });
+    }
+    Ok(())
+}
+
+fn page_key(section: u16) -> PageKey {
+    PageKey {
         domain_schema: u32::from(section),
         chart: 0,
         stable_partition: 0,
         page_kind: SECTION_PAGE_KIND,
-        page_ordinal: u32::try_from(ordinal)
-            .map_err(|_| RuntimeError::InvalidSnapshot("a section has too many pages"))?,
-    })
+        page_ordinal: 0,
+    }
 }
 
 fn encode_section(data: &RuntimeSnapshotData, section: u16) -> Result<Vec<u8>, RuntimeError> {
@@ -261,7 +298,6 @@ fn encode_section(data: &RuntimeSnapshotData, section: u16) -> Result<Vec<u8>, R
             )
         }
         THERMAL_SECTION_ID => encode_thermal_section(&data.thermal),
-        HYDROLOGY_SECTION_ID => encode_hydrology_section(&data.hydrology),
         _ => return Err(RuntimeError::InvalidSnapshot("unknown page section")),
     })
 }
@@ -323,7 +359,12 @@ fn decode_pages(pages: &[Page]) -> Result<(RuntimeSnapshotData, CausalHandleTabl
     }
     let mut payloads = BTreeMap::<u16, Vec<u8>>::new();
     let mut next_ordinal = BTreeMap::<u16, u32>::new();
+    let mut hydrology_pages = Vec::new();
     for (key, page) in ordered {
+        if key.domain_schema == u32::from(HYDROLOGY_SECTION_ID) {
+            hydrology_pages.push(page);
+            continue;
+        }
         let &(section, version) = SECTIONS
             .iter()
             .find(|(section, _)| u32::from(*section) == key.domain_schema)
@@ -353,6 +394,7 @@ fn decode_pages(pages: &[Page]) -> Result<(RuntimeSnapshotData, CausalHandleTabl
     for (section, payload) in payloads {
         sections.insert(section, Stored::parse(&payload, &mut entries)?);
     }
+    let hydrology_pages = hydrology::StoredPages::parse(&hydrology_pages, &mut entries)?;
     let body = |section: u16| {
         sections
             .get(&section)
@@ -371,7 +413,8 @@ fn decode_pages(pages: &[Page]) -> Result<(RuntimeSnapshotData, CausalHandleTabl
         spatial: decode_spatial_section(body(SECTION_SPATIAL_CHUNKS)?)?,
         mana: decode_mana_section(body(SECTION_MANA_FIELDS)?)?,
         thermal: decode_thermal_section(body(THERMAL_SECTION_ID)?)?,
-        hydrology: decode_hydrology_section(body(HYDROLOGY_SECTION_ID)?)?,
+        // Decoded below, once the handles its pages refer to are issued.
+        hydrology: HydrologyRuntimeState::disabled(),
         resolution,
         resolution_policy,
         pattern_history: decode_pattern_history_section(body(SECTION_PATTERN_HISTORY)?)?,
@@ -419,6 +462,7 @@ fn decode_pages(pages: &[Page]) -> Result<(RuntimeSnapshotData, CausalHandleTabl
             ));
         }
     }
+    data.hydrology = hydrology_pages.decode(&handles)?;
     let anchor = data
         .physical_counters
         .latest_mana_trace

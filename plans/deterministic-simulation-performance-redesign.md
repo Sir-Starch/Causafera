@@ -1656,8 +1656,8 @@ addresses.
   with the carry-overs of D34.
 - [ ] P3: in progress; page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution").
-- [ ] P4: in progress; P4a (commit journal) and P4b (durable V10 session) complete (see "P4a
-  execution" and "P4b execution").
+- [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
+  complete (see "P4a execution" and "P4b execution").
 - [ ] P5–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2305,3 +2305,23 @@ two audit taps with it.
 Not covered: process-kill and fsync-failure injection, `GroupCommit`, input admission (no input
 exists), compact audit. Every tick encodes the whole page set to compute its root (15 ms for the 4.8
 MB case measured at P3e); dirty-page reuse remains under P3.
+
+### P3f execution (2026-12-29)
+
+Hydrology has its own V10 page layout (`runtime/src/continuation_pages/hydrology.rs`, page schema
+version `0x0101`): a head (policy, sequences, metrics, resolution, active region, forcing),
+boundaries, the object registry, and per chunk the cell values, cell origins, substrate, conveyance
+edge values and edge origins. Each page carries its own address dictionary. Pages are written from
+the live state, so encoding no longer clones hydrology. The V9 section codec was split into part
+functions parameterised by how a reference is written; V9 bytes were compared with `HEAD` on 18
+states of three benchmark worlds and are identical.
+
+Measured on the wet 9-chunk benchmark, release, one run: 60 pages, 4.8 MB, of which a tick changes
+44 pages and 3.3 MB; encoding 12.4 ms (14.7 ms before). Every changed and unchanged page is still
+encoded to learn which changed, so the P3 goal of hashing only changed pages is not met: it needs
+change tracking in the state.
+
+Still open in P3: the same value/origin separation for the other sections and hence a physical root,
+change tracking, the clone of the other sections during export, zstd (the crate is not vendored and
+fetching a dependency needs the user's approval), the larger-than-256 MiB codec fixture and the
+serialization scratch bound.
