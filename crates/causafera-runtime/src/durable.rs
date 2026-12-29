@@ -1,15 +1,19 @@
-//! A V10 session whose every committed tick is durable before it is reported.
+//! A V10 session whose committed ticks are made durable.
 //!
 //! The directory holds the commit journal and the page store. A tick is
 //! committed when its journal row is, and a checkpoint's page set is made
 //! durable before that row. Opening restores the newest checkpoint and replays
 //! the ticks after it, comparing each continuation root with the journal's.
+//!
+//! By default a tick is durable before it is reported. [`Durability::Group`]
+//! reports it once it is queued for the journal's writer thread.
 
 use std::path::Path;
 
+use causafera_persistence::group_commit::GroupJournal;
 use causafera_persistence::{
-    Journal, JournalEntry, JournalIdentity, JournalTick, Page, PageStore, PageStoreError,
-    ScrubError, ScrubReport, failpoint, page_tree_root,
+    Journal, JournalEntry, JournalError, JournalIdentity, JournalTick, Page, PageStore,
+    PageStoreError, ScrubError, ScrubReport, failpoint, page_tree_root,
 };
 
 use crate::{AuditTap, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary, TickWitnesses};
@@ -32,9 +36,39 @@ pub struct OpenReport {
     pub bytes_read: u64,
 }
 
+/// When a completed tick is made durable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Durability {
+    /// [`DurableSession::advance_tick`] returns once its tick is durable.
+    #[default]
+    EveryTick,
+    /// It returns once its tick is queued. At most
+    /// [`GROUP_TICKS`](causafera_persistence::group_commit::GROUP_TICKS) are
+    /// unforced, and [`DurableSession::durable_tick`] says how far the journal
+    /// is.
+    Group,
+}
+
+enum Commits {
+    Direct(Box<Journal>),
+    Grouped(GroupJournal),
+}
+
+impl Commits {
+    /// Reads the journal once everything submitted to it is durable.
+    fn read<T>(&self, read: impl FnOnce(&Journal) -> T) -> Result<T, JournalError> {
+        match self {
+            Self::Direct(journal) => Ok(read(journal)),
+            Self::Grouped(group) => group.with(|journal| read(journal)),
+        }
+    }
+}
+
 pub struct DurableSession {
     runtime: Runtime,
-    journal: Journal,
+    /// Absent only after a change of [`Durability`] failed.
+    commits: Option<Commits>,
+    checkpoint_interval: u64,
     pages: PageStore,
     opened: Option<OpenReport>,
     /// Set when memory is ahead of the journal.
@@ -67,7 +101,8 @@ impl DurableSession {
         )?;
         Ok(Self {
             runtime,
-            journal,
+            checkpoint_interval,
+            commits: Some(Commits::Direct(Box::new(journal))),
             pages,
             opened: None,
             lost: false,
@@ -116,7 +151,8 @@ impl DurableSession {
         }
         Ok(Self {
             runtime,
-            journal,
+            checkpoint_interval: journal.identity().checkpoint_interval,
+            commits: Some(Commits::Direct(Box::new(journal))),
             pages,
             opened: Some(opened),
             lost: false,
@@ -128,16 +164,68 @@ impl DurableSession {
         self.opened
     }
 
-    /// Makes the last committed tick a checkpoint, so that opening replays
-    /// nothing.
-    pub fn save(&mut self) -> Result<(), RuntimeError> {
+    /// Changes when later ticks are made durable. Leaving
+    /// [`Durability::Group`] first waits for everything queued.
+    pub fn set_durability(&mut self, durability: Durability) -> Result<(), RuntimeError> {
         self.check()?;
-        let head = self.journal.head().record;
+        let commits = match (self.commits.take(), durability) {
+            (Some(Commits::Direct(journal)), Durability::Group) => {
+                GroupJournal::start(*journal).map(Commits::Grouped)
+            }
+            (Some(Commits::Grouped(group)), Durability::EveryTick) => group
+                .into_journal()
+                .map(|journal| Commits::Direct(Box::new(journal))),
+            (Some(commits), _) => Ok(commits),
+            (None, _) => return Err(RuntimeError::DurabilityLost),
+        };
+        match commits {
+            Ok(commits) => {
+                self.commits = Some(commits);
+                Ok(())
+            }
+            Err(error) => {
+                self.lost = true;
+                Err(error.into())
+            }
+        }
+    }
+
+    /// The last tick known to be durable.
+    pub fn durable_tick(&self) -> Result<u64, RuntimeError> {
+        match self.commits()? {
+            Commits::Direct(journal) => Ok(journal.head().record.tick),
+            Commits::Grouped(group) => Ok(group.durable_tick()),
+        }
+    }
+
+    /// Waits until every committed tick is durable.
+    pub fn flush(&mut self) -> Result<(), RuntimeError> {
+        self.check()?;
+        let flushed = match self.commits()? {
+            Commits::Direct(_) => Ok(()),
+            Commits::Grouped(group) => group.flush(),
+        };
+        if let Err(error) = flushed {
+            self.lost = true;
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    /// Makes the last committed tick a durable checkpoint, so that opening
+    /// replays nothing.
+    pub fn save(&mut self) -> Result<(), RuntimeError> {
+        self.flush()?;
+        let head = self.commits()?.read(Journal::head)?.record;
         let written = self.pages.write(&self.runtime.continuation_pages()?)?;
         if written.root != head.continuation_root {
             return Err(RuntimeError::CommitReplayDiverged { tick: head.tick });
         }
-        self.journal.checkpoint_head()?;
+        match self.commits.as_mut() {
+            Some(Commits::Direct(journal)) => journal.checkpoint_head()?,
+            Some(Commits::Grouped(group)) => group.with(Journal::checkpoint_head)??,
+            None => return Err(RuntimeError::DurabilityLost),
+        }
         Ok(())
     }
 
@@ -148,18 +236,26 @@ impl DurableSession {
         tick: u64,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<TickWitnesses>, RuntimeError> {
-        crate::historical_replay::witnesses(&self.journal, &self.pages, tick, cancel)
+        self.commits()?.read(|journal| {
+            crate::historical_replay::witnesses(journal, &self.pages, tick, cancel)
+        })?
     }
 
     /// Checks everything this directory's commits can reach.
     pub fn scrub(&self, cancel: &mut dyn FnMut() -> bool) -> Result<ScrubReport, ScrubError> {
-        causafera_persistence::scrub(&self.journal, &self.pages, cancel)
+        let Some(commits) = &self.commits else {
+            return Err(ScrubError::Journal(JournalError::Missing));
+        };
+        commits.read(|journal| causafera_persistence::scrub(journal, &self.pages, cancel))?
     }
 
-    /// Commits one tick. When this returns it is durable.
+    /// Commits one tick. When this returns it is durable, or queued under
+    /// [`Durability::Group`].
     ///
     /// A tick that ran but could not be recorded ends the session: memory holds
-    /// a state the directory does not, and only [`Self::open`] can go on.
+    /// a state the directory does not, and only [`Self::open`] can go on. Under
+    /// [`Durability::Group`] a failure to write an earlier tick is reported by
+    /// a later call.
     pub fn advance_tick(&mut self) -> Result<TickCommitSummary, RuntimeError> {
         self.check()?;
         let summary = self.runtime.advance_tick()?;
@@ -183,6 +279,10 @@ impl DurableSession {
         self.runtime.continuation_root()
     }
 
+    fn commits(&self) -> Result<&Commits, RuntimeError> {
+        self.commits.as_ref().ok_or(RuntimeError::DurabilityLost)
+    }
+
     fn check(&self) -> Result<(), RuntimeError> {
         if self.lost {
             return Err(RuntimeError::DurabilityLost);
@@ -193,13 +293,19 @@ impl DurableSession {
     fn commit(&mut self, tick: u64) -> Result<(), RuntimeError> {
         failpoint::reach("tick.computed").map_err(PageStoreError::from)?;
         let pages: Vec<Page> = self.runtime.continuation_pages()?;
-        let checkpoint = tick.is_multiple_of(self.journal.identity().checkpoint_interval);
+        let checkpoint = tick.is_multiple_of(self.checkpoint_interval);
         let root = if checkpoint {
             self.pages.write(&pages)?.root
         } else {
             page_tree_root(&pages.iter().map(|page| (page.key, page.digest())).collect())
         };
-        self.journal.append(record(tick, root), checkpoint)?;
+        match self.commits.as_mut() {
+            Some(Commits::Direct(journal)) => {
+                journal.append(record(tick, root), checkpoint)?;
+            }
+            Some(Commits::Grouped(group)) => group.submit(record(tick, root), checkpoint)?,
+            None => return Err(RuntimeError::DurabilityLost),
+        }
         Ok(())
     }
 }

@@ -11,13 +11,17 @@ use std::process::Command;
 
 use causafera_persistence::JournalError;
 use causafera_runtime::{
-    ActiveChunkShape, AuditTap, DurableSession, Runtime, RuntimeConfig, RuntimeError,
+    ActiveChunkShape, AuditTap, Durability, DurableSession, Runtime, RuntimeConfig, RuntimeError,
     hydrology_benchmark_config,
 };
 
 const DIRECTORY: &str = "CAUSAFERA_CRASH_DIRECTORY";
 const FAILPOINT: &str = "CAUSAFERA_FAILPOINT";
 const INTERVAL: u64 = 2;
+/// Set in the child that commits in groups, with a checkpoint interval long
+/// enough for a group to hold more than one tick.
+const GROUPED: &str = "CAUSAFERA_CRASH_GROUPED";
+const GROUPED_INTERVAL: u64 = 4;
 const TICKS: u64 = 5;
 
 const POINTS: &[&str] = &[
@@ -77,13 +81,20 @@ fn child_process() {
     let Ok(directory) = std::env::var(DIRECTORY) else {
         return;
     };
+    let grouped = std::env::var_os(GROUPED).is_some();
     let run = || -> Result<(), RuntimeError> {
-        let mut session = DurableSession::create(Path::new(&directory), config(), INTERVAL)?;
+        let interval = if grouped { GROUPED_INTERVAL } else { INTERVAL };
+        let mut session = DurableSession::create(Path::new(&directory), config(), interval)?;
+        if grouped {
+            session.set_durability(Durability::Group)?;
+        }
         println!("<ack 0>");
         for _ in 0..TICKS {
-            let committed = session.advance_tick()?;
-            println!("<ack {}>", committed.completed.raw());
+            session.advance_tick()?;
+            println!("<ack {}>", session.durable_tick()?);
         }
+        session.flush()?;
+        println!("<ack {}>", session.durable_tick()?);
         Ok(())
     };
     match run() {
@@ -99,13 +110,16 @@ struct Stopped {
     done: bool,
 }
 
-fn run_child(directory: &Path, failpoint: &str) -> Stopped {
-    let output = Command::new(std::env::current_exe().unwrap())
+fn run_child(directory: &Path, failpoint: &str, grouped: bool) -> Stopped {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args(["child_process", "--exact", "--nocapture"])
         .env(DIRECTORY, directory)
-        .env(FAILPOINT, failpoint)
-        .output()
-        .unwrap();
+        .env(FAILPOINT, failpoint);
+    if grouped {
+        command.env(GROUPED, "1");
+    }
+    let output = command.output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     let acknowledged = text
         .split("<ack ")
@@ -118,9 +132,16 @@ fn run_child(directory: &Path, failpoint: &str) -> Stopped {
     }
 }
 
-/// The directory holds the last acknowledged tick or the one after it, exactly,
-/// and the session goes on from there.
-fn check_left_behind(directory: &Path, stopped: &Stopped, roots: &[[u8; 32]], case: &str) {
+/// The directory holds the last acknowledged tick or a later completed one,
+/// exactly, and the session goes on from there. Committing every tick, at most
+/// one tick can be recorded and not yet acknowledged.
+fn check_left_behind(
+    directory: &Path,
+    stopped: &Stopped,
+    roots: &[[u8; 32]],
+    grouped: bool,
+    case: &str,
+) {
     let mut session = match DurableSession::open(directory) {
         Ok(session) => session,
         Err(RuntimeError::Journal(JournalError::Missing)) => {
@@ -132,8 +153,9 @@ fn check_left_behind(directory: &Path, stopped: &Stopped, roots: &[[u8; 32]], ca
     };
     let tick = session.current_time().raw();
     let acknowledged = stopped.acknowledged.unwrap_or(0);
+    let latest = if grouped { TICKS } else { acknowledged + 1 };
     assert!(
-        tick == acknowledged || tick == acknowledged + 1,
+        tick >= acknowledged && tick <= latest,
         "{case}: holds tick {tick}, acknowledged {acknowledged}"
     );
     let at = usize::try_from(tick).unwrap();
@@ -146,20 +168,20 @@ fn check_left_behind(directory: &Path, stopped: &Stopped, roots: &[[u8; 32]], ca
     );
 }
 
-fn every_point(action: &str) {
+fn every_point(action: &str, grouped: bool) {
     let roots = uninterrupted();
     for point in POINTS {
         let mut reached = false;
         // The early occurrences fall in genesis, the later ones in ticks.
         for occurrence in [1, 2, 3, 5, 8, 13, 21, 34, 55] {
             let case = format!("{point}@{occurrence}{action}");
-            let directory = Directory::new(&case);
-            let stopped = run_child(&directory.0, &case);
+            let directory = Directory::new(&format!("{case}-{grouped}"));
+            let stopped = run_child(&directory.0, &case, grouped);
             if stopped.done {
                 break;
             }
             reached = true;
-            check_left_behind(&directory.0, &stopped, &roots, &case);
+            check_left_behind(&directory.0, &stopped, &roots, grouped, &case);
         }
         assert!(reached, "{point} is never reached");
     }
@@ -167,10 +189,20 @@ fn every_point(action: &str) {
 
 #[test]
 fn a_killed_session_leaves_a_whole_tick() {
-    every_point("");
+    every_point("", false);
 }
 
 #[test]
 fn a_session_refused_by_the_disk_leaves_a_whole_tick() {
-    every_point("!error");
+    every_point("!error", false);
+}
+
+#[test]
+fn a_killed_grouping_session_leaves_a_whole_tick() {
+    every_point("", true);
+}
+
+#[test]
+fn a_grouping_session_refused_by_the_disk_leaves_a_whole_tick() {
+    every_point("!error", true);
 }

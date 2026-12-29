@@ -3,9 +3,12 @@
 use std::fs;
 use std::path::PathBuf;
 
-use causafera_persistence::{Journal, JournalError, JournalTick, PageStore, ScrubError};
+use causafera_persistence::group_commit::GROUP_TICKS;
+use causafera_persistence::{
+    Journal, JournalEntry, JournalError, JournalTick, PageStore, ScrubError,
+};
 use causafera_runtime::{
-    ActiveChunkShape, AuditTap, DurableSession, Runtime, RuntimeConfig, RuntimeError,
+    ActiveChunkShape, AuditTap, Durability, DurableSession, Runtime, RuntimeConfig, RuntimeError,
     hydrology_benchmark_config,
 };
 
@@ -291,4 +294,97 @@ fn a_committed_tick_can_be_explained_from_the_archive() {
     assert_eq!(session.continuation_root().unwrap(), uninterrupted(8));
     session.advance_tick().unwrap();
     assert_eq!(session.continuation_root().unwrap(), uninterrupted(9));
+}
+
+/// A session whose ticks are durable in batches. The interval is long, so that
+/// checkpoints do not close every batch early.
+fn grouping(directory: &Directory, interval: u64) -> DurableSession {
+    let mut session = DurableSession::create(&directory.0, config(), interval).unwrap();
+    session.set_durability(Durability::Group).unwrap();
+    session
+}
+
+/// Every commit in the journal and whether it is a checkpoint.
+fn chain(directory: &Directory) -> Vec<(JournalEntry, bool)> {
+    let journal = Journal::open(&directory.0).unwrap();
+    let mut entries = Vec::new();
+    journal
+        .scan(&mut |entry, checkpoint| {
+            entries.push((*entry, checkpoint));
+            true
+        })
+        .unwrap();
+    entries
+}
+
+#[test]
+fn grouping_records_the_chain_that_forcing_every_tick_records() {
+    let bound = GROUP_TICKS as u64;
+    let ticks = 2 * bound + 5;
+    let forced = Directory::new("forced");
+    let mut session = DurableSession::create(&forced.0, config(), 40).unwrap();
+    for _ in 0..ticks {
+        session.advance_tick().unwrap();
+        assert_eq!(
+            session.durable_tick().unwrap(),
+            session.current_time().raw()
+        );
+    }
+    drop(session);
+
+    let grouped = Directory::new("grouped");
+    let mut session = grouping(&grouped, 40);
+    for _ in 0..ticks {
+        session.advance_tick().unwrap();
+        assert!(session.current_time().raw() - session.durable_tick().unwrap() <= bound);
+    }
+    // Dropping writes what is still queued.
+    drop(session);
+
+    assert_eq!(chain(&grouped), chain(&forced));
+    let session = DurableSession::open(&grouped.0).unwrap();
+    assert_eq!(session.current_time().raw(), ticks);
+    assert_eq!(session.continuation_root().unwrap(), uninterrupted(ticks));
+}
+
+#[test]
+fn a_grouping_session_saves_scrubs_and_explains_what_it_has_queued() {
+    let directory = Directory::new("grouped-reads");
+    let mut session = grouping(&directory, 1_000);
+    for _ in 0..5 {
+        session.advance_tick().unwrap();
+    }
+    let witnesses = session.witnesses(5, &mut || false).unwrap();
+    assert!(witnesses.is_some());
+    assert_eq!(session.durable_tick().unwrap(), 5);
+
+    session.advance_tick().unwrap();
+    session.scrub(&mut || false).unwrap();
+    assert_eq!(session.durable_tick().unwrap(), 6);
+
+    session.advance_tick().unwrap();
+    session.save().unwrap();
+    assert_eq!(session.durable_tick().unwrap(), 7);
+    drop(session);
+
+    let session = DurableSession::open(&directory.0).unwrap();
+    assert_eq!(session.open_report().unwrap().replayed_ticks, 0);
+    assert_eq!(session.continuation_root().unwrap(), uninterrupted(7));
+}
+
+#[test]
+fn leaving_the_grouping_mode_forces_what_was_queued() {
+    let directory = Directory::new("grouped-leave");
+    let mut session = grouping(&directory, 1_000);
+    for _ in 0..4 {
+        session.advance_tick().unwrap();
+    }
+    session.set_durability(Durability::EveryTick).unwrap();
+    assert_eq!(session.durable_tick().unwrap(), 4);
+    session.advance_tick().unwrap();
+    assert_eq!(session.durable_tick().unwrap(), 5);
+    session.set_durability(Durability::Group).unwrap();
+    session.advance_tick().unwrap();
+    session.flush().unwrap();
+    assert_eq!(session.durable_tick().unwrap(), 6);
 }

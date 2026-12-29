@@ -15,6 +15,11 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P4e group commit
+
+- PERSISTENCE, RUNTIME (experimental): `DurableSession` can commit ticks in batches on a writer
+  thread (`Durability::Group`), with at most 32 ticks unforced. Forcing every tick stays the default.
+
 ### Detailed Development: Performance redesign, P2f bounded handle table
 
 - RUNTIME (experimental): fixed a V10 session keeping every causal handle it issued. Memory grew

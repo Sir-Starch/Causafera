@@ -348,18 +348,36 @@ impl Journal {
         record: JournalTick,
         checkpoint: bool,
     ) -> Result<JournalEntry, JournalError> {
-        if self.head.record.tick.checked_add(1) != Some(record.tick) {
-            return Err(JournalError::NotSuccessor {
-                head: self.head.record.tick,
-                found: record.tick,
-            });
+        self.append_group(&[(record, checkpoint)])
+    }
+
+    /// Appends consecutive ticks in one transaction, each with whether it is a
+    /// checkpoint, and returns the new head. All of them are durable when this
+    /// returns, or none is recorded.
+    pub fn append_group(
+        &mut self,
+        ticks: &[(JournalTick, bool)],
+    ) -> Result<JournalEntry, JournalError> {
+        let mut head = self.head;
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(database("append ticks"))?;
+        for &(record, checkpoint) in ticks {
+            if head.record.tick.checked_add(1) != Some(record.tick) {
+                return Err(JournalError::NotSuccessor {
+                    head: head.record.tick,
+                    found: record.tick,
+                });
+            }
+            head = self.identity.entry(head.commit_root, record);
+            insert(&transaction, &head, checkpoint).map_err(database("append ticks"))?;
         }
-        let entry = self.identity.entry(self.head.commit_root, record);
         failpoint::reach("journal.before-commit").map_err(io)?;
-        insert(&self.connection, &entry, checkpoint).map_err(database("append a tick"))?;
+        transaction.commit().map_err(database("append ticks"))?;
         failpoint::reach("journal.committed").map_err(io)?;
-        self.head = entry;
-        Ok(entry)
+        self.head = head;
+        Ok(head)
     }
 
     /// The commits that rebuild `tick`: the newest checkpoint before it and

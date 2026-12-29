@@ -214,6 +214,10 @@ partial ticks and orphans are never promoted. `GroupCommit` bounds unforced work
 checkpoint (every 64 ticks by default) becomes durable in the same transaction as its tick, so the
 durable tail never exceeds 63 ticks.
 
+A queued tick is one fixed-size journal row: a checkpoint's page set is written and synced before the
+tick is submitted. The 32-tick bound therefore keeps the queue far below 8 MiB, and no separate byte
+limit is enforced.
+
 Open reads the selected checkpoint and replays its tail, checking every tick's continuation root. It
 does not read old evidence. Current-state verification, historical coverage and
 `ArchiveAuditStatus` (`NotScrubbed`, `VerifiedThrough(root)`, corruption) are reported separately; a
@@ -252,12 +256,13 @@ prefix.
 | Page codec with its unsupported-major controls | Implemented in `causafera-persistence`; no writer uses it |
 | Continuation page set | Sections with address dictionaries (plan D35), stored as objects and manifests; no catalog |
 | Commit journal | SQLite chain of `CommitRoot` rows (format 2) in `causafera-persistence` |
-| Durable session | `DurableSession`: every tick committed, checkpoint page sets, replay on open; no external inputs, no audit, one tick per transaction |
+| Durable session | `DurableSession`: every tick committed, checkpoint page sets, replay on open; no external inputs, no audit; `EveryTick` (default) or grouped transactions |
 | Partitioned page layout | Hydrology only: immutable, value and origin pages, per chunk; other domains are section pages |
 | Physical root, change tracking, compression | Not written (P3) |
 | Crash matrix | Process abort and I/O error at sixteen points; power loss not covered |
 | Scrub | Chain from genesis and every checkpoint page; no external witness of the head |
-| `GroupCommit`, input admission | Not written (P4) |
+| `GroupCommit` | `group_commit::GroupJournal`: one writer thread, one transaction per batch of at most 32 ticks |
+| Input admission | Not written (P4); no producer of external input exists |
 | Historical witnesses | One committed tick by replay; no parent/child queries, coverage or cache (P5) |
 | Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |
 

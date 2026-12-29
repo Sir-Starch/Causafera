@@ -5,6 +5,7 @@ pub mod envelope;
 pub mod error;
 pub mod failpoint;
 pub mod file;
+pub mod group_commit;
 pub mod history_anchor;
 pub mod history_format;
 pub mod history_store;

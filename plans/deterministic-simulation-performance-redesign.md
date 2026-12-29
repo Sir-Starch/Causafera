@@ -1668,7 +1668,7 @@ sequence.
   execution" and "P3c execution").
 - [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
   complete, P4c (`55ba0c3`, crash matrix) and P4d (save, open report, scrub) complete;
-  `GroupCommit`, input admission and per-tick write counters remain.
+  P4e added `GroupCommit`. Input admission and per-tick write counters remain.
 - [ ] P5: in progress; P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
 - [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (`7c58ed4`, anchor commit without maps)
@@ -2472,3 +2472,36 @@ not held fails the session. An audited session keeps every record and is not col
 Evidence: a bound test on a long wet run (RED: 173,256 handles held, 83,468 allowed); collecting
 after every one of 16 ticks in four worlds saves the same pages as never collecting. Wet 9-chunk over
 1,000 ticks: 74 MiB resident at ticks 200 through 1,000, 17.2 ms per tick.
+
+### P4e execution (2026-12-29)
+
+`group_commit::GroupJournal` moves a `Journal` to a writer thread. `Journal::append_group` writes a
+batch in one SQLite transaction. A batch is written at 32 ticks, 250 ms after its first tick, at once
+when it holds a checkpoint, or when a caller asks; `submit` waits while 32 ticks are unforced. A
+failed write ends the writer, and later calls report it. `DurableSession::set_durability` selects
+`EveryTick` (the default) or `Group`; `durable_tick` and `flush` state and force the durable
+frontier. `save`, `witnesses` and `scrub` flush first.
+
+A queued tick is a fixed-size row, because checkpoint pages are written and synced before the tick is
+submitted, so the RFC's 8 MiB bound follows from the tick bound.
+
+Evidence: a grouped journal holds the same commits and checkpoint marks as a forcing one; the
+process-kill and refused-write matrices pass in both modes, leaving a whole tick each time.
+
+Cost per tick, one release run of 200 ticks repeated three times (default features, interval 64,
+btrfs on NVMe, load average about 2 to 6):
+
+| World | In memory | `EveryTick` | `Group` |
+| --- | --- | --- | --- |
+| wet 1-chunk | 1.62 ms | 4.23 ms | 2.65 ms |
+| wet 9-chunk | 19.4-19.9 ms | 29.0-29.2 ms | 27.2-27.4 ms |
+
+On tmpfs both modes cost 2.31-2.34 ms (wet 1) and 25.9-26.3 ms (wet 9). What remains above the
+in-memory tick is therefore mostly encoding the continuation pages and hashing their root every tick,
+not `fsync`: removing it needs change tracking (P3).
+
+A stalled writer holds the submitter at 32 unforced ticks; with the bound removed that test fails.
+The release workspace suite (all features, thousand-tick case skipped) passed 1315 tests with 6
+ignored, with clippy and fmt clean; the stalled-writer test was added after that run, which the
+persistence suite (150 passed, 1 ignored) and its clippy cover. Not run: the thousand-tick case and
+`xtask ci`.
