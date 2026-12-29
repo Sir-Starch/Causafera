@@ -3058,7 +3058,7 @@ all seven lists are non-empty somewhere. Wire tests round-trip it and refuse a p
 table.
 
 Still open in P6: the V10 summary and explanation views, the TypeScript codec and desktop
-application, summary provenance and `upgrade-to-v10` with its proof.
+application and summary provenance.
 
 ### P6g execution: the V10 runtime summary (2026-12-29)
 
@@ -3077,5 +3077,14 @@ worlds under both audit taps, activity counters included, round-trips it and the
 through the wire, and checks a resumed session; `a_summary_carries_the_root_of_the_head_commit`
 covers a reopened durable session.
 
-Still open in P6: explanation views, the TypeScript codec and desktop application, and
-`upgrade-to-v10` with its proof.
+Still open in P6: explanation views, the TypeScript codec and desktop application, and the untested
+upgrade cases P6e lists. (P6f and P6g first listed `upgrade-to-v10` itself as open; P6e had done
+it.)
+
+### P6h execution: upgrade refusals (2026-12-29)
+
+Two refusals the P6 acceptance names had no test. `an_upgrade_refuses_a_moving_source_and_a_damaged_proof`
+writes to the source between the copy and the comparison (a file appearing and one disappearing),
+through a hook `upgrade::upgrade` now takes, and alters every byte and the length of a proof. Both
+behaviours already held. With the comparison removed the test fails on the first case. A bundle that
+lost ticks, a large bundle and segment-by-segment verification of the source remain untested.

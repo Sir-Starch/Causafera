@@ -92,6 +92,17 @@ pub fn upgrade_bundle_to_v10(
     destination: &Path,
     checkpoint_interval: u64,
 ) -> Result<UpgradeProof, RuntimeError> {
+    upgrade(source, destination, checkpoint_interval, &mut || {})
+}
+
+/// As [`upgrade_bundle_to_v10`]; `copied` runs once the source has been copied
+/// and before it is compared again, where a test can write to it.
+pub(crate) fn upgrade(
+    source: &Path,
+    destination: &Path,
+    checkpoint_interval: u64,
+    copied: &mut dyn FnMut(),
+) -> Result<UpgradeProof, RuntimeError> {
     let refused = |reason: &str| Err(RuntimeError::Upgrade(reason.to_owned()));
     if !source.is_dir() {
         return refused("the source is not a bundle directory");
@@ -109,7 +120,7 @@ pub fn upgrade_bundle_to_v10(
     }
 
     let staging = destination.join(STAGING);
-    let outcome = carry_over(source, &staging, destination, checkpoint_interval);
+    let outcome = carry_over(source, &staging, destination, checkpoint_interval, copied);
     // The copy is this function's own, whatever happened to it.
     let removed = fs::remove_dir_all(&staging);
     let proof = outcome?;
@@ -124,9 +135,11 @@ fn carry_over(
     staging: &Path,
     destination: &Path,
     checkpoint_interval: u64,
+    source_copied: &mut dyn FnMut(),
 ) -> Result<UpgradeProof, RuntimeError> {
     let refused = |reason: &str| Err(RuntimeError::Upgrade(reason.to_owned()));
     let copied = copy_tree(source, staging)?;
+    source_copied();
     let (runtime, recovery) = Runtime::open_bundle(staging)?;
     if recovery.lost.is_some() {
         return refused("the bundle lost ticks; resume it first");

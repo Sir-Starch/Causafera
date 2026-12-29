@@ -1721,6 +1721,62 @@ fn an_upgraded_bundle_goes_on_as_the_v9_run_does() {
     assert!(descendants > 0, "no state named a descendant of the anchor");
 }
 
+/// A source written while it is being carried over is refused and leaves no
+/// history, and a proof that was altered anywhere is not read.
+#[test]
+fn an_upgrade_refuses_a_moving_source_and_a_damaged_proof() {
+    let root = std::env::temp_dir().join(format!("causafera-refused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let source = root.join("v9");
+    {
+        let config = sourced(production_loop_config(7));
+        let mut bundle = Runtime::create_bundle(config, &source, crate::BundleOptions::default())
+            .expect("a bundle");
+        bundle.run_ticks(2).expect("V9 ticks");
+        bundle.save_bundle().expect("saved");
+    }
+
+    for (name, write) in [
+        (
+            "appeared",
+            &(|| std::fs::write(source.join("late"), b"x")) as &dyn Fn() -> _,
+        ),
+        ("removed", &(|| std::fs::remove_file(source.join("late")))),
+    ] {
+        let destination = root.join(name);
+        // The first case leaves behind the file the second one removes.
+        let refused = crate::upgrade::upgrade(&source, &destination, 3, &mut || {
+            write().expect("the source is written");
+        });
+        assert!(
+            matches!(&refused, Err(RuntimeError::Upgrade(reason)) if reason.contains("changed")),
+            "{name}: {refused:?}"
+        );
+        assert!(files(&destination).is_empty(), "{name}");
+    }
+
+    let destination = root.join("v10");
+    crate::upgrade_bundle_to_v10(&source, &destination, 3).expect("upgraded");
+    let path = destination.join("upgrade-v10.proof");
+    let proof = std::fs::read(&path).expect("a proof");
+    for position in 0..proof.len() {
+        let mut altered = proof.clone();
+        altered[position] ^= 1;
+        std::fs::write(&path, &altered).expect("written");
+        assert!(
+            crate::UpgradeProof::read(&destination).is_err(),
+            "{position}"
+        );
+    }
+    for length in [0, proof.len() - 1, proof.len() + 1] {
+        let mut altered = proof.clone();
+        altered.resize(length, 0);
+        std::fs::write(&path, &altered).expect("written");
+        assert!(crate::UpgradeProof::read(&destination).is_err(), "{length}");
+    }
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
 /// Every tick issues handles, and a saved session keeps only those its state
 /// names. A running one must not keep the rest for ever.
 #[test]
