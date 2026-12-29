@@ -35,6 +35,7 @@ This project follows a structured changelog format. Each entry includes:
   so wet worlds of more than about 33 chunks advance.
 - RUNTIME (experimental): `Runtime::set_field_workers` spreads parts of a V10 hydrology tick over a
   thread pool without changing any result. Off by default.
+- CORE, RUNTIME: a V10 tick names its events faster on large worlds (wet 81-chunk: 233 to 215 ms).
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 

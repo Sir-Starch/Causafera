@@ -2671,3 +2671,15 @@ milliseconds per tick: wet 9-chunk 13.5 with 1 worker and 11.6 with 8; wet 25-ch
 wet 81-chunk 233 and 187. 16 and 32 workers give no more than 8. The P8 gate, 2x end to end on 16
 cores, is not met: conveyance, the coarse vertical pass, receiver application and the handle commit
 are still sequential. Workers stay off by default.
+
+### P8b execution (2026-12-29)
+
+At 81 chunks the handle commit of a tick's 162 thousand keys was the largest single step, about 32 ms,
+half of it looking carriers up in the subject registry one by one and a quarter hashing ordinal
+scopes. `SubjectRegistry::walk` answers ascending keys in one pass (`subject_walk`, compared with
+`id` key by key) and the ordinal map, which is never iterated, uses a multiply-rotate hash. Neither
+changes an address (`v10_reference`, `v10_workers`).
+
+Measured as in P8a, milliseconds per tick: wet 81-chunk 233 to 215 with 1 worker and 187 to 169 with
+8; wet 25-chunk 56.3 to 50.6 and 45.3 to 40.4. Against the P7g build, three alternating runs: wet
+9-chunk 12.96 to 13.05 before and 12.59 to 12.66 after; wet 1-chunk 1.07 to 1.09 and 1.04 to 1.05.

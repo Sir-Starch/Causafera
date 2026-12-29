@@ -29,6 +29,7 @@ use crate::pattern_history::trace_descends_from;
 use crate::{RuntimeError, RuntimeState};
 
 mod dense_key;
+mod scope_hasher;
 mod witness;
 pub(crate) use dense_key::DenseKey;
 pub use witness::Witness;
@@ -61,7 +62,7 @@ struct Continuation {
     ordinal_tick: u64,
     /// Looked up and cleared, never iterated. Clearing keeps its memory, so a
     /// tick allocates nothing for the scopes it names.
-    ordinals: HashMap<OrdinalScope, u32>,
+    ordinals: HashMap<OrdinalScope, u32, scope_hasher::ScopeHashing>,
     /// The table size at which unnamed handles are next collected.
     collect_above: usize,
 }
@@ -122,6 +123,16 @@ impl Continuation {
         derived: bool,
     ) -> Result<EventAddressV1, RuntimeError> {
         let subject = self.subjects.id(carrier_key).unwrap_or(0);
+        self.subject_address(time, (substage, process_kind, subject), derived)
+    }
+
+    /// [`Self::hydrology_address`] once the carrier's number is known.
+    fn subject_address(
+        &mut self,
+        time: SimulationTime,
+        (substage, process_kind, subject): (u8, u32, u64),
+        derived: bool,
+    ) -> Result<EventAddressV1, RuntimeError> {
         let operation = if derived {
             DERIVED_OPERATION | process_kind
         } else {
@@ -346,10 +357,18 @@ impl CausalLedger {
                 "only an unaudited session commits events without parents",
             ));
         };
+        let keys: Vec<&DenseKey> = keys.into_iter().collect();
+        // The keys ascend, so their carriers ascend in long runs.
+        let mut walk = state.subjects.walk();
+        let subjects: Vec<u64> = keys
+            .iter()
+            .map(|key| walk.id(key.carrier_key()).unwrap_or(0))
+            .collect();
         keys.into_iter()
-            .map(|key| {
-                let named = (key.substage(), key.process_kind(), key.carrier_key());
-                let address = state.hydrology_address(time, named, false)?;
+            .zip(subjects)
+            .map(|(key, subject)| {
+                let named = (key.substage(), key.process_kind(), subject);
+                let address = state.subject_address(time, named, false)?;
                 Ok(state.table.commit(address, &[])?)
             })
             .collect()
@@ -597,7 +616,7 @@ impl Continuation {
             table,
             subjects: SubjectRegistry::bootstrap(HYDROLOGY_SUBJECT_NAMESPACE, hydrology_carriers)?,
             ordinal_tick: 0,
-            ordinals: HashMap::new(),
+            ordinals: HashMap::default(),
         })
     }
 }

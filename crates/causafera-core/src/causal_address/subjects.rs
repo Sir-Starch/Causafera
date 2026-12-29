@@ -1,6 +1,9 @@
 //! Collision-free stable subject identifiers.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, btree_map};
+use std::iter::Peekable;
+use std::ops::Bound;
 
 use super::CausalAddressError;
 use super::codec::Reader;
@@ -41,6 +44,16 @@ impl SubjectRegistry {
 
     pub fn id(&self, key: &[u8]) -> Option<u64> {
         self.by_key.get(key).copied()
+    }
+
+    /// Looks up many keys in the time of one walk over the registry when they
+    /// mostly arrive in ascending order.
+    pub fn walk(&self) -> SubjectWalk<'_> {
+        SubjectWalk {
+            registry: self,
+            ahead: self.by_key.range::<[u8], _>(..).peekable(),
+            previous: Vec::new(),
+        }
     }
 
     /// Give a later-created subject the next number.
@@ -108,5 +121,44 @@ impl SubjectRegistry {
             next,
             by_key,
         })
+    }
+}
+
+/// Entries a walk steps over before it looks a key up from the top instead.
+const WALK_STEPS: usize = 8;
+
+/// A position in a [`SubjectRegistry`], for [`SubjectRegistry::walk`].
+pub struct SubjectWalk<'a> {
+    registry: &'a SubjectRegistry,
+    /// Begins at the first entry not below `previous`.
+    ahead: Peekable<btree_map::Range<'a, Vec<u8>, u64>>,
+    previous: Vec<u8>,
+}
+
+impl SubjectWalk<'_> {
+    /// What [`SubjectRegistry::id`] answers for `key`.
+    pub fn id(&mut self, key: &[u8]) -> Option<u64> {
+        let back = key < self.previous.as_slice();
+        self.previous.clear();
+        self.previous.extend_from_slice(key);
+        if !back {
+            for _ in 0..WALK_STEPS {
+                let &(held, &id) = self.ahead.peek()?;
+                match held.as_slice().cmp(key) {
+                    Ordering::Less => self.ahead.next(),
+                    Ordering::Equal => return Some(id),
+                    Ordering::Greater => return None,
+                };
+            }
+        }
+        self.ahead = self
+            .registry
+            .by_key
+            .range::<[u8], _>((Bound::Included(key), Bound::Unbounded))
+            .peekable();
+        self.ahead
+            .peek()
+            .filter(|(held, _)| held.as_slice() == key)
+            .map(|&(_, &id)| id)
     }
 }
