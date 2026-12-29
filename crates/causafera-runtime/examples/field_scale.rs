@@ -4,8 +4,9 @@
 //! `field_scale <width> <height> <workers> <warm-up ticks> <timed ticks>`
 //!
 //! A chunk holds 1024 hydrology cells, so `32 32` is 1,048,576. The session is
-//! in memory. The continuation root after the last tick is printed: it does not
-//! depend on the number of workers. Peak memory is read from `/proc`, counts
+//! in memory. One untimed tick after the timed ones reports what it worked on,
+//! and the continuation root after it is printed: it does not depend on the
+//! number of workers. Peak memory is read from `/proc`, counts
 //! from the end of the warm-up, and is left out where `/proc` has none.
 
 use std::{error::Error, fmt::Write, num::NonZeroUsize, time::Instant};
@@ -63,6 +64,14 @@ fn main() -> Result<()> {
     );
     if let Some(peak) = status_kib("VmHWM:").filter(|_| restarted) {
         println!("peak resident {:.2} GiB", peak as f64 / (1024.0 * 1024.0));
+    }
+    // One more tick, untimed, under the profiler for what it works on.
+    let capture = causafera_core::cost_profile::Capture::start()?;
+    runtime.advance_tick()?;
+    for (name, count) in capture.finish()?.counters {
+        if name.starts_with("hydrology.") {
+            println!("{name} {count}");
+        }
     }
     let mut root = String::new();
     for byte in runtime.continuation_root()? {

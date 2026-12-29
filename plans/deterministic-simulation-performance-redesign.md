@@ -2805,6 +2805,11 @@ workers the peak is over the limit: with `MALLOC_ARENA_MAX=8` the same run peake
 the excess is memory glibc keeps in its per-thread arenas. 8 workers is the reading the gate is
 claimed for.
 
+Growth shape and history age were read from the same build
+([evidence](../docs/performance/evidence/performance-redesign/p8d-scale/README.md)): one worker's
+time per cell or edge grows 1.27x from 81 to 1,024 chunks (budget 2x), and opening a small world
+after 10,000 ticks costs what it costs after 100 (p95 ratio 1.00, budget 1.25, identical reads).
+
 Still open of P8's text: a single simulation executor owning the runtime, varied part sizes and
 reversed input enumeration under stress, and the CPU, allocation and NUMA report.
 

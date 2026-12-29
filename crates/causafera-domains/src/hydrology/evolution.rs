@@ -595,6 +595,7 @@ fn run<W: Witnessing>(
         work.values().map(|cells| cells.len() as u64).sum(),
     );
     let mut edges = build_edge_work(request.conveyance);
+    causafera_core::cost_profile::count("hydrology.edges", edges.entries().len() as u64);
     let mut applied_forcing = Vec::new();
     let mut coarse_processes = Vec::new();
     let mut settlements = substage_forcing(

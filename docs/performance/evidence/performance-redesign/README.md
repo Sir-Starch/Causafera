@@ -14,6 +14,9 @@ goldens and real save/open/future equivalence.
 exact probes with explicit unavailable metrics. **P0 is not complete** and these samples do not satisfy
 its statistical, attribution or semantic-oracle exit gate. No V10 contract/default is implemented.
 
+[P8d](p8d-scale/README.md) reads the V10 engine on up to 1,048,576 cells, its growth shape and the
+cost of opening an old history.
+
 ## Reproduction
 
 From the repository root:

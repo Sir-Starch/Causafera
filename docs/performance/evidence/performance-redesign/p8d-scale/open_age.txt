@@ -1,0 +1,5 @@
+open_status=ok tick=100 checkpoint_tick=100 replayed_ticks=0 pages_read=13 bytes_read=62346 continuation=edcf5cd1683e876812766187e0022038f3d916b2aa9e9bd13b5961c0f62743c1
+open_status=ok tick=10000 checkpoint_tick=10000 replayed_ticks=0 pages_read=13 bytes_read=62346 continuation=41482c6b5ad2123ecc024d9a64634965de61e6dd05b2e4863ef1807b3512638f
+100: median 5.25 ms  p95 5.72 ms
+10000: median 5.25 ms  p95 5.73 ms
+p95 ratio 1.00
