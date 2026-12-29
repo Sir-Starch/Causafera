@@ -35,6 +35,11 @@ The Rust and TypeScript v1 codecs cover negotiation, runtime-summary and chart-q
 world-chunk query/response, per-chunk field rasters, typed Explanation IR payloads, and stream
 envelopes. The Tauri bridge transports only these bytes.
 
+A V10 session names events by address and has no trace numbers. It advertises only
+`ScopedFieldRaster`, which answers a `FieldRasterRequest` with the lattice and a table of event
+addresses, and no legacy kind, so a client that knows trace numbers alone is offered nothing it could
+misread. Only the Rust codec covers it so far.
+
 `FieldRaster` is the one request whose answer depends on what was asked rather than on when, so its
 parameters ride the query payload and the session answers it directly instead of from the payload
 cache the other kinds share. It stays additive: the version remains v1, capability negotiation

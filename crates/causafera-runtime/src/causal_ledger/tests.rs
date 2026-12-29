@@ -1291,6 +1291,99 @@ fn evidence_is_what_the_full_audit_session_retains() {
     assert!(missing.is_empty(), "never compared: {missing:?} ({seen:?})");
 }
 
+/// A V10 session draws the lattices a V9 one draws, and names each cell's last
+/// change by the address of the event V9 names by trace.
+#[test]
+fn a_scoped_raster_is_the_legacy_raster_with_addresses() {
+    use causafera_observer_api::{FieldRasterKind, FieldRasterRequest};
+
+    let mut drawn = BTreeMap::<FieldRasterKind, usize>::new();
+    for config in [
+        sourced(production_loop_config(7)),
+        sourced(support_hydrology::wet_runtime_config()),
+    ] {
+        let mut legacy = Runtime::new(config.clone()).expect("V9");
+        let mut continuation = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+        for _ in 0..4 {
+            legacy.advance_tick().expect("V9");
+            continuation.advance_tick().expect("V10");
+        }
+        let chunks = legacy
+            .lock_state()
+            .expect("state")
+            .active_chunks
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
+        for (chunk, field) in chunks.iter().flat_map(|chunk| {
+            [
+                FieldRasterKind::TerrainElevation,
+                FieldRasterKind::TerrainRoughness,
+                FieldRasterKind::ManaIntensity,
+                FieldRasterKind::HydrologySurfaceWater,
+                FieldRasterKind::HydrologySoilWater,
+                FieldRasterKind::HydrologyGroundwater,
+            ]
+            .map(|field| (*chunk, field))
+        }) {
+            let request = FieldRasterRequest {
+                chart_id: chunk.chart.raw(),
+                chunk_x: chunk.chunk.x,
+                chunk_y: chunk.chunk.y,
+                chunk_z: chunk.chunk.z,
+                field,
+                detail_level: 0,
+            };
+            let expected = legacy.observer_field_raster(&request).expect("V9");
+            assert!(matches!(
+                continuation.observer_field_raster(&request),
+                Err(RuntimeError::ContinuationSession)
+            ));
+            let found = continuation
+                .observer_scoped_field_raster(&request)
+                .expect("V10");
+            let (Some(expected), Some(found)) = (&expected, &found) else {
+                assert_eq!(expected.is_none(), found.is_none(), "{field:?}");
+                continue;
+            };
+            let mut lattice = expected.clone();
+            lattice.cell_traces = Vec::new();
+            lattice.generation_trace = 0;
+            assert_eq!(found.raster, lattice, "{field:?}");
+
+            let state = legacy.lock_state().expect("state");
+            let time = |raw: u64| {
+                state
+                    .traces
+                    .event(TraceId::new(raw))
+                    .expect("read")
+                    .expect("recorded")
+                    .time()
+                    .raw()
+            };
+            assert_eq!(found.cell_events.len(), expected.cell_traces.len());
+            for (event, &trace) in found.cell_events.iter().zip(&expected.cell_traces) {
+                // Legacy rasters write zero for a cell no event changed.
+                match event {
+                    Some(event) => assert_eq!(event.completed_tick, time(trace), "{field:?}"),
+                    None => assert_eq!(trace, 0, "{field:?}"),
+                }
+            }
+            if let Some(event) = found.generation_event {
+                assert_eq!(
+                    event.completed_tick,
+                    time(expected.generation_trace),
+                    "{field:?}"
+                );
+            }
+            *drawn.entry(field).or_default() += found.cell_events.iter().flatten().count()
+                + usize::from(found.generation_event.is_some());
+        }
+    }
+    assert_eq!(drawn.len(), 6, "{drawn:?}");
+    assert!(drawn.values().all(|&events| events > 0), "{drawn:?}");
+}
+
 /// Every tick issues handles, and a saved session keeps only those its state
 /// names. A running one must not keep the rest for ever.
 #[test]

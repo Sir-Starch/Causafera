@@ -293,6 +293,15 @@ impl DurableSession {
         self.runtime.current_time()
     }
 
+    /// The lattice of the last committed tick, its events named by address.
+    pub fn observer_scoped_field_raster(
+        &self,
+        request: &causafera_observer_api::FieldRasterRequest,
+    ) -> Result<Option<causafera_observer_api::ScopedFieldRaster>, RuntimeError> {
+        self.check()?;
+        self.runtime.observer_scoped_field_raster(request)
+    }
+
     /// The identity of the continuation at the last committed tick.
     pub fn continuation_root(&self) -> Result<[u8; 32], RuntimeError> {
         self.check()?;

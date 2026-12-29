@@ -1606,3 +1606,148 @@ mod hydrology_projection {
         panic!("field {target} is not present");
     }
 }
+
+/// The V10 raster: addresses instead of trace numbers, under its own query kind.
+mod scoped_field_raster {
+    use causafera_observer_api::{
+        EventReference, FieldRasterKind, ObserverFieldRaster, QueryKind, ScopedFieldRaster,
+    };
+    use causafera_observer_wire::{
+        ConnectRequest, ProtocolHandler, WireError, decode_field_raster,
+        decode_scoped_field_raster, encode_field_raster, encode_scoped_field_raster,
+    };
+    use causafera_types::SimulationTime;
+
+    fn event(tick: u64, subject: u64) -> EventReference {
+        EventReference {
+            completed_tick: tick,
+            stable_producer_id: u32::MAX,
+            operation_schema_id: 7,
+            stable_subject_id: subject,
+            operation_ordinal: 0,
+            substage: u16::MAX,
+        }
+    }
+
+    fn lattice() -> ObserverFieldRaster {
+        ObserverFieldRaster {
+            chart_id: 1,
+            chunk_x: -2,
+            chunk_y: 0,
+            chunk_z: 0,
+            field: FieldRasterKind::ManaIntensity,
+            detail_level: 0,
+            edge: 2,
+            depth: 1,
+            values: vec![5, -3, 0, i64::MAX],
+            auxiliary: vec![4, -3, 0, 1],
+            cell_traces: Vec::new(),
+            generation_trace: 0,
+            unsigned_values: Vec::new(),
+            unsigned_values_schema_version: 0,
+        }
+    }
+
+    fn raster() -> ScopedFieldRaster {
+        ScopedFieldRaster {
+            raster: lattice(),
+            // Repeated, absent and genesis events.
+            cell_events: vec![
+                Some(event(9, 3)),
+                None,
+                Some(event(9, 3)),
+                Some(event(0, 0)),
+            ],
+            generation_event: Some(event(9, 3)),
+        }
+    }
+
+    #[test]
+    fn a_scoped_raster_roundtrips_and_names_each_event_once() {
+        for expected in [
+            raster(),
+            ScopedFieldRaster {
+                cell_events: Vec::new(),
+                generation_event: None,
+                ..raster()
+            },
+        ] {
+            let encoded = encode_scoped_field_raster(&expected);
+            let decoded = decode_scoped_field_raster(&encoded).expect("canonical");
+            assert_eq!(decoded, expected);
+            assert_eq!(encode_scoped_field_raster(&decoded), encoded);
+        }
+        // Three cells naming one event cost one reference, not three.
+        let mut uniform = raster();
+        uniform.cell_events = vec![Some(event(9, 3)); 4];
+        let mut single = raster();
+        single.cell_events = vec![Some(event(9, 3)), None, None, None];
+        assert_eq!(
+            encode_scoped_field_raster(&uniform).len(),
+            encode_scoped_field_raster(&single).len()
+        );
+    }
+
+    #[test]
+    fn a_scoped_raster_that_cannot_be_drawn_is_refused() {
+        // Trace fields have no meaning in such a history.
+        let mut with_traces = raster();
+        with_traces.raster.cell_traces = vec![1, 2, 3, 4];
+        assert!(matches!(
+            decode_scoped_field_raster(&encode_scoped_field_raster(&with_traces)),
+            Err(WireError::UnexpectedFieldForSchema(_))
+        ));
+        let mut generation = raster();
+        generation.raster.generation_trace = 8;
+        assert!(decode_scoped_field_raster(&encode_scoped_field_raster(&generation)).is_err());
+        // One event per cell or none at all.
+        let mut short = raster();
+        short.cell_events.pop();
+        assert!(matches!(
+            decode_scoped_field_raster(&encode_scoped_field_raster(&short)),
+            Err(WireError::InvalidFieldRasterLattice { .. })
+        ));
+        // A legacy raster is not a scoped one.
+        assert!(decode_scoped_field_raster(&encode_field_raster(&lattice())).is_err());
+        assert!(decode_field_raster(&encode_scoped_field_raster(&raster())).is_err());
+    }
+
+    /// Byte 0x12 opens field 2, the event table. An index past it names nothing.
+    #[test]
+    fn an_index_past_the_event_table_is_refused() {
+        let mut encoded = encode_scoped_field_raster(&raster());
+        let indices = encoded
+            .windows(6)
+            .position(|window| window == [0x1a, 0x04, 1, 0, 1, 2])
+            .expect("the packed indices");
+        encoded[indices + 5] = 9;
+        assert!(matches!(
+            decode_scoped_field_raster(&encoded),
+            Err(WireError::UnknownEventIndex(9))
+        ));
+    }
+
+    #[test]
+    fn a_continuation_session_advertises_only_what_it_can_answer() {
+        let request = ConnectRequest {
+            supported_versions: vec![1],
+            locale: "en".into(),
+        };
+        let legacy = ProtocolHandler::new(SimulationTime::new(3))
+            .negotiate(&request)
+            .expect("negotiated");
+        assert!(
+            !legacy
+                .capabilities
+                .contains(&(QueryKind::ScopedFieldRaster as u32))
+        );
+        let continuation = ProtocolHandler::for_continuation(SimulationTime::new(3))
+            .negotiate(&request)
+            .expect("negotiated");
+        assert_eq!(
+            continuation.capabilities,
+            vec![QueryKind::ScopedFieldRaster as u32]
+        );
+        assert_eq!(QueryKind::try_from(5), Ok(QueryKind::ScopedFieldRaster));
+    }
+}

@@ -1,0 +1,146 @@
+//! Payloads of V10 sessions, which name events by address.
+//!
+//! An event is listed once in a table and cited by its one-based position, zero
+//! being no event: most cells of a field share their last change.
+
+use std::collections::BTreeMap;
+
+use causafera_observer_api::{EventReference, ScopedFieldRaster};
+
+use super::{
+    Cursor, WIRE_LEN, WIRE_VARINT, WireError, decode_field_raster, encode_field_raster,
+    field_bytes, field_varint, to_u32, varint,
+};
+
+fn encode_event(event: &EventReference) -> Vec<u8> {
+    let mut out = Vec::new();
+    field_varint(&mut out, 1, event.completed_tick);
+    field_varint(&mut out, 2, u64::from(event.stable_producer_id));
+    field_varint(&mut out, 3, u64::from(event.operation_schema_id));
+    field_varint(&mut out, 4, event.stable_subject_id);
+    field_varint(&mut out, 5, u64::from(event.operation_ordinal));
+    field_varint(&mut out, 6, u64::from(event.substage));
+    out
+}
+
+fn decode_event(bytes: &[u8]) -> Result<EventReference, WireError> {
+    let mut cursor = Cursor::new(bytes);
+    // An absent scalar is zero, as proto3 writes it.
+    let mut parts = [0_u64; 6];
+    while !cursor.is_empty() {
+        let (number, wire) = cursor.key()?;
+        match (number, wire) {
+            (1..=6, WIRE_VARINT) => parts[number as usize - 1] = cursor.varint()?,
+            _ => cursor.skip(wire)?,
+        }
+    }
+    let [tick, producer, operation, subject, ordinal, substage] = parts;
+    Ok(EventReference {
+        completed_tick: tick,
+        stable_producer_id: to_u32(producer)?,
+        operation_schema_id: to_u32(operation)?,
+        stable_subject_id: subject,
+        operation_ordinal: to_u32(ordinal)?,
+        substage: u16::try_from(substage).map_err(|_| WireError::IntegerOverflow)?,
+    })
+}
+
+pub fn encode_scoped_field_raster(scoped: &ScopedFieldRaster) -> Vec<u8> {
+    let mut table = Vec::new();
+    let mut listed = BTreeMap::new();
+    let mut cite = |event: Option<EventReference>| {
+        event.map_or(0, |event| {
+            *listed.entry(event).or_insert_with(|| {
+                table.push(event);
+                table.len() as u64
+            })
+        })
+    };
+    let mut cells = Vec::new();
+    for &event in &scoped.cell_events {
+        varint(&mut cells, cite(event));
+    }
+    let generation = cite(scoped.generation_event);
+
+    let mut out = Vec::new();
+    field_bytes(&mut out, 1, &encode_field_raster(&scoped.raster));
+    for event in &table {
+        field_bytes(&mut out, 2, &encode_event(event));
+    }
+    if !cells.is_empty() {
+        field_bytes(&mut out, 3, &cells);
+    }
+    field_varint(&mut out, 4, generation);
+    out
+}
+
+pub fn decode_scoped_field_raster(bytes: &[u8]) -> Result<ScopedFieldRaster, WireError> {
+    let mut cursor = Cursor::new(bytes);
+    let mut raster = None;
+    let mut table = Vec::new();
+    let mut cells = None;
+    let mut generation = None;
+    while !cursor.is_empty() {
+        let (number, wire) = cursor.key()?;
+        match (number, wire) {
+            (1, WIRE_LEN) => {
+                if raster
+                    .replace(decode_field_raster(cursor.bytes()?)?)
+                    .is_some()
+                {
+                    return Err(WireError::DuplicateField(number));
+                }
+            }
+            (2, WIRE_LEN) => table.push(decode_event(cursor.bytes()?)?),
+            (3, WIRE_LEN) => {
+                if cells.replace(cursor.bytes()?).is_some() {
+                    return Err(WireError::DuplicateField(number));
+                }
+            }
+            (4, WIRE_VARINT) => {
+                if generation.replace(cursor.varint()?).is_some() {
+                    return Err(WireError::DuplicateField(number));
+                }
+            }
+            _ => cursor.skip(wire)?,
+        }
+    }
+    let raster = raster.ok_or(WireError::MissingField(1))?;
+    // Trace fields have no meaning in a history that names events by address.
+    if !raster.cell_traces.is_empty() {
+        return Err(WireError::UnexpectedFieldForSchema(11));
+    }
+    if raster.generation_trace != 0 {
+        return Err(WireError::UnexpectedFieldForSchema(12));
+    }
+
+    let cited = |index: u64| match index {
+        0 => Ok(None),
+        index => usize::try_from(index - 1)
+            .ok()
+            .and_then(|position| table.get(position))
+            .map(|&event| Some(event))
+            .ok_or(WireError::UnknownEventIndex(index)),
+    };
+    let mut cell_events = Vec::new();
+    if let Some(cells) = cells {
+        let mut packed = Cursor::new(cells);
+        while !packed.is_empty() {
+            cell_events.push(cited(packed.varint()?)?);
+        }
+        // The lattice was already checked against its dimensions.
+        let expected = raster.cell_count().unwrap_or(0);
+        if cell_events.len() != expected {
+            return Err(WireError::InvalidFieldRasterLattice {
+                expected,
+                received: cell_events.len(),
+            });
+        }
+    }
+    let generation_event = cited(generation.unwrap_or(0))?;
+    Ok(ScopedFieldRaster {
+        raster,
+        cell_events,
+        generation_event,
+    })
+}

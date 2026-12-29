@@ -25,7 +25,7 @@ use causafera_observer_api::{
     FieldRasterRequest, MATERIAL_SURFACE_DELTA_SCHEMA_V4, MAX_MATERIAL_SURFACE_DELTAS,
     MAX_THERMAL_DELTAS, MaterialSurfaceDelta, MaterialSurfaceGateDelta,
     MaterialSurfaceThermalDelta, ObserverChunkSummary, ObserverFieldRaster, ObserverWorldSnapshot,
-    THERMAL_DELTA_SCHEMA_V1, ThermalFieldDelta,
+    ScopedFieldRaster, THERMAL_DELTA_SCHEMA_V1, ThermalFieldDelta,
 };
 use causafera_resolution::{ChannelWeight, ResolutionError, ResolutionField, ResolutionPolicy};
 use causafera_types::{
@@ -502,6 +502,19 @@ impl Runtime {
             return Err(error);
         }
         Ok(state.observer_field_raster(request))
+    }
+
+    /// As [`Self::observer_field_raster`] for a V10 session, whose events have
+    /// addresses instead of trace numbers.
+    pub fn observer_scoped_field_raster(
+        &self,
+        request: &FieldRasterRequest,
+    ) -> Result<Option<ScopedFieldRaster>, RuntimeError> {
+        let state = self.lock_state()?;
+        if let Some(error) = state.failure.clone() {
+            return Err(error);
+        }
+        state.observer_scoped_field_raster(request)
     }
 
     pub fn observer_material_surface_loop_explanation(

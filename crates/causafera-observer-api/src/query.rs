@@ -58,6 +58,8 @@ pub enum QueryKind {
     ExplanationIr = 2,
     WorldChunks = 3,
     FieldRaster = 4,
+    /// A field raster of a V10 session, whose events have addresses.
+    ScopedFieldRaster = 5,
 }
 
 impl TryFrom<u32> for QueryKind {
@@ -69,6 +71,7 @@ impl TryFrom<u32> for QueryKind {
             2 => Ok(Self::ExplanationIr),
             3 => Ok(Self::WorldChunks),
             4 => Ok(Self::FieldRaster),
+            5 => Ok(Self::ScopedFieldRaster),
             value => Err(ObserverApiError::UnknownQueryKind(value)),
         }
     }
@@ -185,6 +188,31 @@ pub struct ObserverFieldRaster {
     /// `HYDROLOGY_RASTER_VALUES_SCHEMA_V1` when the unsigned band is present,
     /// zero when it is not.
     pub unsigned_values_schema_version: u32,
+}
+
+/// An event of a V10 history, named by its address. Such a history has no
+/// trace numbers, so this never travels in a trace field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct EventReference {
+    pub completed_tick: u64,
+    pub stable_producer_id: u32,
+    pub operation_schema_id: u32,
+    pub stable_subject_id: u64,
+    pub operation_ordinal: u32,
+    pub substage: u16,
+}
+
+/// A field raster of a V10 session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopedFieldRaster {
+    /// The lattice alone: its `cell_traces` is empty and its
+    /// `generation_trace` zero, and neither means anything here.
+    pub raster: ObserverFieldRaster,
+    /// The event that last changed each cell, `None` for a cell none did.
+    /// Empty when the field has no per-cell provenance.
+    pub cell_events: Vec<Option<EventReference>>,
+    /// The event that produced the field.
+    pub generation_event: Option<EventReference>,
 }
 
 impl ObserverFieldRaster {

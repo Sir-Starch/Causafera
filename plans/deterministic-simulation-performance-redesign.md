@@ -2799,3 +2799,21 @@ cancellation report the last tick visited; ranges outside the journal are refuse
 runtime lock, and `replay` is a job run at once. This is the job a V10 observer query is to be
 answered by. Evidence: a job taken at tick ten and run on a second thread while the session commits
 four more ticks gives what `replay` gives for its range.
+
+### P6d execution (2026-12-29)
+
+A V10 session draws its lattices through `observer_scoped_field_raster` (`Runtime` and
+`DurableSession`), which returns the legacy lattice with each cell's last change named by
+`EventReference` (`runtime/src/field_raster.rs`, one drawing for both views). On the wire it is
+`QueryKind::ScopedFieldRaster` with a table of distinct events and one index per cell
+(`observer-wire/src/protocol/scoped.rs`); `ProtocolHandler::for_continuation` advertises only that
+kind, and a legacy query of a V10 session stays refused.
+
+Evidence: over a mana world and a wet one, every lattice of every active chunk and field equals the
+V9 one without its trace fields, and every named event has the tick of the V9 event it stands for;
+reversing the cell events fails the test. Wire tests round-trip repeated, absent and genesis events
+and refuse trace fields, a short event list and an index past the table.
+
+The TypeScript codec and the desktop application do not use it: the application runs V9 sessions.
+Still open in P6: V10 world summary and explanation views, `upgrade-to-v10` with its proof, and
+summary provenance.

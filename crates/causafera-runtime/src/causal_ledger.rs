@@ -235,7 +235,6 @@ impl CausalLedger {
     }
 
     /// The address a V10 handle stands for.
-    #[cfg(test)]
     pub(crate) fn address(&self, handle: TraceId) -> Option<EventAddressV1> {
         self.continuation.as_ref()?.table.address(handle)
     }

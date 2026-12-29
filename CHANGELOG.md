@@ -30,6 +30,8 @@ This project follows a structured changelog format. Each entry includes:
   checkpoint and states the last tick it handed out.
 - RUNTIME (experimental): `DurableSession::replay_job` gives the same range as owned work that runs
   on another thread while the session commits further ticks.
+- OBSERVER (experimental): a V10 session answers `ScopedFieldRaster`, a field raster whose events are
+  named by address, and advertises no legacy query kind.
 - CLI (experimental): `create --history-format v10`, `open`, `resume`, `history` and
   `archive verify --full` for V10 histories.
 - GEOGRAPHY, CORE: a wet 9-chunk V10 tick went from about 17.2 to 13.6 ms by keeping the conveyance

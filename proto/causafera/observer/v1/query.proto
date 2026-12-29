@@ -9,6 +9,8 @@ enum QueryKind {
   QUERY_KIND_EXPLANATION_IR = 2;
   QUERY_KIND_WORLD_CHUNKS = 3;
   QUERY_KIND_FIELD_RASTER = 4;
+  // A field raster of a V10 session; see ScopedFieldRaster.
+  QUERY_KIND_SCOPED_FIELD_RASTER = 5;
 }
 message QueryRequest {
   uint64 request_id = 1;
@@ -280,6 +282,29 @@ message FieldRaster {
   bytes unsigned_values = 13;
   // HYDROLOGY_RASTER_VALUES_SCHEMA_V1 = 1.
   uint32 unsigned_values_schema_version = 14;
+}
+
+// An event of a V10 history, which has no trace numbers.
+message EventReference {
+  uint64 completed_tick = 1;
+  uint32 stable_producer_id = 2;
+  uint32 operation_schema_id = 3;
+  uint64 stable_subject_id = 4;
+  uint32 operation_ordinal = 5;
+  uint32 substage = 6;
+}
+
+// The answer to QUERY_KIND_SCOPED_FIELD_RASTER, asked with a FieldRasterRequest.
+message ScopedFieldRaster {
+  // Fields 11 and 12 are empty and zero: events are named below.
+  FieldRaster lattice = 1;
+  // Each event once, in the order first cited.
+  repeated EventReference events = 2;
+  // One per cell, or none at all: the one-based position in events of the
+  // cell's last change, zero for no event.
+  repeated uint32 cell_events = 3;
+  // One-based position of the event that produced the field, zero for none.
+  uint32 generation_event = 4;
 }
 
 message MaterialSurfaceDelta {

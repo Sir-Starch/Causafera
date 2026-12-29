@@ -24,6 +24,10 @@ use causafera_observer_api::{
 use causafera_types::{ChunkId, ExperimentId, SimulationTime, TraceId};
 use thiserror::Error;
 
+mod scoped;
+
+pub use scoped::{decode_scoped_field_raster, encode_scoped_field_raster};
+
 const WIRE_VARINT: u8 = 0;
 const WIRE_LEN: u8 = 2;
 const WIRE_FIXED64: u8 = 1;
@@ -45,13 +49,25 @@ pub struct ConnectResponse {
 pub struct ProtocolHandler {
     payloads: BTreeMap<QueryKind, Vec<u8>>,
     current_time: SimulationTime,
+    /// Whether the session is V10, which has no legacy views.
+    continuation: bool,
 }
 
 impl ProtocolHandler {
+    /// A handler for a V10 session. It advertises only what names events by
+    /// address, so a client that knows trace numbers alone finds nothing to ask.
+    pub fn for_continuation(current_time: SimulationTime) -> Self {
+        Self {
+            continuation: true,
+            ..Self::new(current_time)
+        }
+    }
+
     pub fn new(current_time: SimulationTime) -> Self {
         Self {
             payloads: BTreeMap::new(),
             current_time,
+            continuation: false,
         }
     }
 
@@ -83,12 +99,16 @@ impl ProtocolHandler {
         Ok(ConnectResponse {
             selected_version: OBSERVER_PROTOCOL_V1,
             current_time: self.current_time,
-            capabilities: vec![
-                QueryKind::RuntimeSummary as u32,
-                QueryKind::ExplanationIr as u32,
-                QueryKind::WorldChunks as u32,
-                QueryKind::FieldRaster as u32,
-            ],
+            capabilities: if self.continuation {
+                vec![QueryKind::ScopedFieldRaster as u32]
+            } else {
+                vec![
+                    QueryKind::RuntimeSummary as u32,
+                    QueryKind::ExplanationIr as u32,
+                    QueryKind::WorldChunks as u32,
+                    QueryKind::FieldRaster as u32,
+                ]
+            },
         })
     }
 
@@ -2557,6 +2577,8 @@ pub enum WireError {
     UnsupportedWireType(u8),
     #[error("required protobuf field {0} is missing")]
     MissingField(u32),
+    #[error("event index {0} is past the event table")]
+    UnknownEventIndex(u64),
     #[error("protobuf integer overflow")]
     IntegerOverflow,
     #[error("protobuf boolean must be zero or one, got {0}")]

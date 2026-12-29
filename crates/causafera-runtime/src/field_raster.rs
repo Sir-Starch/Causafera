@@ -13,13 +13,25 @@
 //! and it is order-independent and introduces no value the field does not
 //! contain.
 
+use causafera_core::EventAddressV1;
 use causafera_geography::TERRAIN_CELLS_PER_CHUNK;
 use causafera_observer_api::{
-    FieldRasterKind, FieldRasterRequest, HYDROLOGY_RASTER_VALUES_SCHEMA_V1, ObserverFieldRaster,
+    EventReference, FieldRasterKind, FieldRasterRequest, HYDROLOGY_RASTER_VALUES_SCHEMA_V1,
+    ObserverFieldRaster, ScopedFieldRaster,
 };
-use causafera_types::{CHUNK_SIZE, ChartChunkCoord, ChunkCoord, SpatialChartId};
+use causafera_types::{CHUNK_SIZE, ChartChunkCoord, ChunkCoord, SpatialChartId, TraceId};
 
-use crate::{RuntimeState, TerrainCarrierAdapter};
+use crate::{RuntimeError, RuntimeState, TerrainCarrierAdapter};
+
+/// One lattice and the events behind it, before either view names them.
+struct Drawn {
+    /// Without provenance.
+    raster: ObserverFieldRaster,
+    /// One per cell, or none at all.
+    cells: Vec<Option<TraceId>>,
+    /// `None` when the latest of the cells' events stands for the field.
+    generation: Option<TraceId>,
+}
 
 impl RuntimeState {
     /// Project one chunk of one field, or nothing when the chunk is outside the
@@ -28,6 +40,62 @@ impl RuntimeState {
         &self,
         request: &FieldRasterRequest,
     ) -> Option<ObserverFieldRaster> {
+        let Drawn {
+            mut raster,
+            cells,
+            generation,
+        } = self.draw(request)?;
+        // Zero is what a legacy raster writes where no event applies.
+        raster.cell_traces = cells
+            .iter()
+            .map(|trace| trace.map_or(0, TraceId::raw))
+            .collect();
+        raster.generation_trace = generation.map_or_else(
+            || raster.cell_traces.iter().copied().max().unwrap_or(0),
+            TraceId::raw,
+        );
+        Some(raster)
+    }
+
+    /// The same lattice with its events named by address. Only a V10 session
+    /// can answer.
+    pub(crate) fn observer_scoped_field_raster(
+        &self,
+        request: &FieldRasterRequest,
+    ) -> Result<Option<ScopedFieldRaster>, RuntimeError> {
+        if !self.traces.is_continuation() {
+            return Err(RuntimeError::InvalidSnapshot(
+                "only a V10 session names events by address",
+            ));
+        }
+        let Some(drawn) = self.draw(request) else {
+            return Ok(None);
+        };
+        let named = |trace: TraceId| {
+            self.traces
+                .address(trace)
+                .map(reference)
+                .ok_or(RuntimeError::InvalidSnapshot(
+                    "a field names an event with no address",
+                ))
+        };
+        let cell_events = drawn
+            .cells
+            .iter()
+            .map(|trace| trace.map(named).transpose())
+            .collect::<Result<Vec<_>, _>>()?;
+        let generation_event = match drawn.generation {
+            Some(trace) => Some(named(trace)?),
+            None => cell_events.iter().flatten().copied().max(),
+        };
+        Ok(Some(ScopedFieldRaster {
+            raster: drawn.raster,
+            cell_events,
+            generation_event,
+        }))
+    }
+
+    fn draw(&self, request: &FieldRasterRequest) -> Option<Drawn> {
         request.validate().ok()?;
         let chunk = ChartChunkCoord::new(
             SpatialChartId::new(request.chart_id),
@@ -57,7 +125,7 @@ impl RuntimeState {
         &self,
         request: &FieldRasterRequest,
         chunk: ChartChunkCoord,
-    ) -> Option<ObserverFieldRaster> {
+    ) -> Option<Drawn> {
         let field = self.hydrology.fields.field(chunk)?;
         let mut unsigned_values = Vec::with_capacity(field.cells().len());
         let mut cell_traces = Vec::with_capacity(field.cells().len());
@@ -70,9 +138,9 @@ impl RuntimeState {
                 _ => (cell.groundwater(), cell.groundwater_last_change()),
             };
             unsigned_values.push(volume.get());
-            cell_traces.push(trace.raw());
+            cell_traces.push(Some(trace));
         }
-        Some(ObserverFieldRaster {
+        let raster = ObserverFieldRaster {
             chart_id: chunk.chart.raw(),
             chunk_x: chunk.chunk.x,
             chunk_y: chunk.chunk.y,
@@ -85,12 +153,17 @@ impl RuntimeState {
             // upper half of its range has no signed image.
             values: Vec::new(),
             auxiliary: Vec::new(),
-            cell_traces,
-            // The batch that last closed the ledger is the whole field's anchor;
-            // per-cell provenance is carried per cell above.
-            generation_trace: self.hydrology.fields.conservation_last_change().raw(),
+            cell_traces: Vec::new(),
+            generation_trace: 0,
             unsigned_values,
             unsigned_values_schema_version: HYDROLOGY_RASTER_VALUES_SCHEMA_V1,
+        };
+        Some(Drawn {
+            raster,
+            cells: cell_traces,
+            // The batch that last closed the ledger is the whole field's anchor;
+            // per-cell provenance is carried per cell above.
+            generation: Some(self.hydrology.fields.conservation_last_change()),
         })
     }
 
@@ -98,7 +171,7 @@ impl RuntimeState {
         &self,
         request: &FieldRasterRequest,
         chunk: ChartChunkCoord,
-    ) -> Option<ObserverFieldRaster> {
+    ) -> Option<Drawn> {
         let terrain = self
             .carrier_adapters
             .get(&chunk)
@@ -129,7 +202,7 @@ impl RuntimeState {
                 Vec::new(),
             ),
         };
-        Some(ObserverFieldRaster {
+        let raster = ObserverFieldRaster {
             chart_id: chunk.chart.raw(),
             chunk_x: chunk.chunk.x,
             chunk_y: chunk.chunk.y,
@@ -140,31 +213,27 @@ impl RuntimeState {
             depth: 1,
             values,
             auxiliary,
-            // Terrain does not change per tick, so one generation event is the
-            // whole provenance of every cell in the chunk.
             cell_traces: Vec::new(),
-            generation_trace: terrain.generation_trace.raw(),
+            generation_trace: 0,
             unsigned_values: Vec::new(),
             unsigned_values_schema_version: 0,
+        };
+        Some(Drawn {
+            raster,
+            // Terrain does not change per tick, so one generation event is the
+            // whole provenance of every cell in the chunk.
+            cells: Vec::new(),
+            generation: Some(terrain.generation_trace),
         })
     }
 
-    fn mana_raster(
-        &self,
-        request: &FieldRasterRequest,
-        chunk: ChartChunkCoord,
-    ) -> Option<ObserverFieldRaster> {
+    fn mana_raster(&self, request: &FieldRasterRequest, chunk: ChartChunkCoord) -> Option<Drawn> {
         let field = self.mana.field(chunk)?;
         let extent = u32::from(field.extent());
         // Per-cell provenance is what distinguishes this field: every populated
         // cell records the committed event that last changed it.
-        let cell_traces = field
-            .last_change()
-            .iter()
-            .map(|trace| trace.map_or(0, |trace| trace.raw()))
-            .collect::<Vec<u64>>();
-        let generation_trace = cell_traces.iter().copied().max().unwrap_or(0);
-        Some(ObserverFieldRaster {
+        let cells = field.last_change().to_vec();
+        let raster = ObserverFieldRaster {
             chart_id: chunk.chart.raw(),
             chunk_x: chunk.chunk.x,
             chunk_y: chunk.chunk.y,
@@ -177,11 +246,28 @@ impl RuntimeState {
             depth: extent,
             values: field.intensity().to_vec(),
             auxiliary: field.last_change_before().to_vec(),
-            cell_traces,
-            generation_trace,
+            cell_traces: Vec::new(),
+            generation_trace: 0,
             unsigned_values: Vec::new(),
             unsigned_values_schema_version: 0,
+        };
+        Some(Drawn {
+            raster,
+            cells,
+            generation: None,
         })
+    }
+}
+
+/// An address as the observer carries it.
+fn reference(address: EventAddressV1) -> EventReference {
+    EventReference {
+        completed_tick: address.completed_tick,
+        stable_producer_id: address.stable_producer_id,
+        operation_schema_id: address.operation_schema_id,
+        stable_subject_id: address.stable_subject_id,
+        operation_ordinal: address.operation_ordinal,
+        substage: address.substage,
     }
 }
 
