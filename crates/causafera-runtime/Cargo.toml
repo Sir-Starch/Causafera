@@ -34,4 +34,5 @@ serde_json = { workspace = true }
 blake3 = "1"
 
 [dev-dependencies]
+causafera-persistence = { workspace = true, features = ["failpoints"] }
 flate2 = "1.1.9"

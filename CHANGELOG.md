@@ -27,6 +27,8 @@ This project follows a structured changelog format. Each entry includes:
   fingerprints the record instead (`forcing-input.v2`); V9 is unchanged and no water value moved.
 - RUNTIME (experimental): V10 hydrology pages are split by chunk and into immutable, value and
   origin pages. V10 directories written before this change do not open.
+- PERSISTENCE: test-only failpoints and a crash matrix for durable V10 sessions. A directory left
+  before its genesis commit now reports that there is no journal.
 
 ### Detailed Development: Performance redesign, P2a and P2b witness boundaries
 

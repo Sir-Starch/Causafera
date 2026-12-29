@@ -6,6 +6,11 @@ authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Named points where a test process can stop or be refused. Never enabled by a
+# production dependency.
+failpoints = []
+
 [dependencies]
 causafera-types = { workspace = true }
 causafera-core = { workspace = true }

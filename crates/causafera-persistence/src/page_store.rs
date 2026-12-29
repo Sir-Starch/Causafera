@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::failpoint;
 use crate::page_codec::{MAX_PAGE_PAYLOAD, Page, PageError};
 use crate::page_tree::{PageKey, page_tree_root};
 
@@ -78,6 +79,19 @@ pub struct PageStore {
     staging: PathBuf,
 }
 
+const OBJECT_STAGES: [&str; 4] = [
+    "object.created",
+    "object.written",
+    "object.synced",
+    "object.renamed",
+];
+const MANIFEST_STAGES: [&str; 4] = [
+    "manifest.created",
+    "manifest.written",
+    "manifest.synced",
+    "manifest.renamed",
+];
+
 fn hex(bytes: &[u8; 32]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -126,12 +140,23 @@ impl PageStore {
     }
 
     /// Writes `bytes` to `target` so that it is either absent or complete.
-    fn publish(&self, target: &Path, name: &str, bytes: &[u8]) -> Result<(), PageStoreError> {
+    fn publish(
+        &self,
+        stages: &[&str; 4],
+        target: &Path,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<(), PageStoreError> {
+        let [created, written, synced, renamed] = stages;
         let staged = self.staging.join(name);
         let mut file = File::create(&staged)?;
+        failpoint::reach(created)?;
         file.write_all(bytes)?;
+        failpoint::reach(written)?;
         file.sync_all()?;
+        failpoint::reach(synced)?;
         fs::rename(&staged, target)?;
+        failpoint::reach(renamed)?;
         Ok(())
     }
 
@@ -161,11 +186,12 @@ impl PageStore {
                 outcome.reused_pages += 1;
                 continue;
             }
-            self.publish(&target, &name, &encoded)?;
+            self.publish(&OBJECT_STAGES, &target, &name, &encoded)?;
             outcome.written_pages += 1;
             outcome.written_bytes += encoded.len() as u64;
         }
         sync_directory(&self.pages)?;
+        failpoint::reach("objects.directory-synced")?;
 
         let mut manifest = Vec::with_capacity(HEADER_LEN + digests.len() * ENTRY_LEN);
         manifest.extend_from_slice(&MANIFEST_MAGIC);
@@ -176,8 +202,10 @@ impl PageStore {
             manifest.extend_from_slice(digest);
         }
         let name = hex(&outcome.root);
-        self.publish(&self.manifests.join(&name), &name, &manifest)?;
+        let target = self.manifests.join(&name);
+        self.publish(&MANIFEST_STAGES, &target, &name, &manifest)?;
         sync_directory(&self.manifests)?;
+        failpoint::reach("manifests.directory-synced")?;
         outcome.written_bytes += manifest.len() as u64;
         Ok(outcome)
     }

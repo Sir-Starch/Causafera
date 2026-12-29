@@ -3,6 +3,7 @@ pub mod checkpoint_trigger;
 pub mod codec;
 pub mod envelope;
 pub mod error;
+pub mod failpoint;
 pub mod file;
 pub mod history_anchor;
 pub mod history_format;

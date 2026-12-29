@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
+use crate::failpoint;
 use crate::page_tree::CommitDescriptorV10;
 
 const JOURNAL_FORMAT: u64 = 2;
@@ -109,6 +110,16 @@ fn lease(directory: &Path) -> Result<File, JournalError> {
     }
 }
 
+fn tables(connection: &Connection) -> Result<i64, JournalError> {
+    connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(database("inspect the journal"))
+}
+
 fn connect(directory: &Path) -> Result<Connection, JournalError> {
     let connection =
         Connection::open(directory.join(DATABASE)).map_err(database("open the journal"))?;
@@ -188,6 +199,7 @@ impl PendingJournal {
     ) -> Result<Journal, JournalError> {
         let mut connection = self.connection;
         let head = identity.entry([0; 32], genesis);
+        failpoint::reach("journal.before-genesis").map_err(io)?;
         let transaction = connection
             .transaction()
             .map_err(database("start the journal"))?;
@@ -229,6 +241,7 @@ impl PendingJournal {
         File::open(&self.directory)
             .and_then(|handle| handle.sync_all())
             .map_err(io)?;
+        failpoint::reach("journal.genesis-committed").map_err(io)?;
         Ok(Journal {
             connection,
             identity,
@@ -257,14 +270,7 @@ impl Journal {
         // A creation that stopped before its transaction leaves a database with
         // no tables, which is not yet a journal.
         let connection = connect(directory)?;
-        let tables: i64 = connection
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(database("inspect the journal"))?;
-        if tables != 0 {
+        if tables(&connection)? != 0 {
             return Err(JournalError::Exists);
         }
         Ok(PendingJournal {
@@ -282,6 +288,10 @@ impl Journal {
         }
         let lease = lease(directory)?;
         let connection = connect(directory)?;
+        // A creation that stopped before its transaction is no journal yet.
+        if tables(&connection)? == 0 {
+            return Err(JournalError::Missing);
+        }
         let (format, identity) = connection
             .query_row(
                 "SELECT format, executor_recipe, trace_registry, checkpoint_interval
@@ -345,7 +355,9 @@ impl Journal {
             });
         }
         let entry = self.identity.entry(self.head.commit_root, record);
+        failpoint::reach("journal.before-commit").map_err(io)?;
         insert(&self.connection, &entry, checkpoint).map_err(database("append a tick"))?;
+        failpoint::reach("journal.committed").map_err(io)?;
         self.head = entry;
         Ok(entry)
     }
@@ -489,7 +501,10 @@ mod tests {
         let directory = Directory::new("interrupted");
         fs::create_dir_all(&directory.0).expect("creates");
         drop(connect(&directory.0).expect("connects"));
-        assert!(Journal::open(&directory.0).is_err());
+        assert_eq!(
+            Journal::open(&directory.0).err(),
+            Some(JournalError::Missing)
+        );
         assert_eq!(filled(&directory.0, 1).head().record.tick, 1);
     }
 

@@ -8,7 +8,8 @@
 use std::path::Path;
 
 use causafera_persistence::{
-    Journal, JournalIdentity, JournalTick, Page, PageStore, page_tree_root,
+    Journal, JournalIdentity, JournalTick, Page, PageStore, PageStoreError, failpoint,
+    page_tree_root,
 };
 
 use crate::{AuditTap, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary};
@@ -116,7 +117,10 @@ impl DurableSession {
     pub fn advance_tick(&mut self) -> Result<TickCommitSummary, RuntimeError> {
         self.check()?;
         let summary = self.runtime.advance_tick()?;
-        if let Err(error) = self.commit(summary.completed.raw()) {
+        let recorded = self
+            .commit(summary.completed.raw())
+            .and_then(|()| Ok(failpoint::reach("tick.committed").map_err(PageStoreError::from)?));
+        if let Err(error) = recorded {
             self.lost = true;
             return Err(error);
         }
@@ -141,6 +145,7 @@ impl DurableSession {
     }
 
     fn commit(&mut self, tick: u64) -> Result<(), RuntimeError> {
+        failpoint::reach("tick.computed").map_err(PageStoreError::from)?;
         let pages: Vec<Page> = self.runtime.continuation_pages()?;
         let checkpoint = tick.is_multiple_of(self.journal.identity().checkpoint_interval);
         let root = if checkpoint {

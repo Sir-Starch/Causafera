@@ -1654,10 +1654,11 @@ addresses.
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
   P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e (`0abf5ff`) complete; P2 is closed
   with the carry-overs of D34.
-- [ ] P3: in progress; page tree, page codec and V10 save/resume complete (see "P3a and P3b
+- [ ] P3: in progress (P3f, `88e29db`, paged hydrology); page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution").
 - [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
-  complete (see "P4a execution" and "P4b execution").
+  complete, P4c (crash matrix) complete; `GroupCommit`, input admission, scrub and open counters
+  remain.
 - [ ] P5–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2325,3 +2326,19 @@ Still open in P3: the same value/origin separation for the other sections and he
 change tracking, the clone of the other sections during export, zstd (the crate is not vendored and
 fetching a dependency needs the user's approval), the larger-than-256 MiB codec fixture and the
 serialization scratch bound.
+
+### P4c execution (2026-12-29)
+
+`causafera_persistence::failpoint::reach` names sixteen points between the writes of the page store,
+the journal and the durable session; it does nothing without the `failpoints` feature, which only the
+runtime's dev-dependency enables. `runtime/tests/durable_crash.rs` runs a session in a child process
+that aborts, or gets an I/O error, at each point's 1st to 55th occurrence, then requires the
+directory to open at the last acknowledged tick or the next one with that tick's exact root and to
+continue. A directory left before genesis reports `JournalError::Missing` (it reported a database
+error before the matrix found it) and can be created again.
+
+Evidence: 3 tests passed (7.5 s, release); with checkpoint pages written after their journal row, both
+matrix cases fail with "the manifest is missing".
+
+What it does not show: an abort keeps the operating system's cache, so power loss, torn sectors and a
+lying `fsync` are not covered. SQLite's own crash safety is relied on, not tested here.
