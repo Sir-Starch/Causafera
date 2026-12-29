@@ -19,6 +19,8 @@ This project follows a structured changelog format. Each entry includes:
 
 - A V10 history explains its water as V9 does: `DurableSession::hydrology_explanation` gives the
   storage, forcing, conservation and transfer claims after the last tick, citing events by address.
+- It also explains heat conservation, the founding and the material-surface loop. The loop's
+  observation window is the replayed one and can start later than V9's.
 
 ### Detailed Development: Performance redesign, P5h paged ancestry
 

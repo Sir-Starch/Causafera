@@ -8,11 +8,15 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 use causafera_core::EventAddressV1;
-use causafera_explanation::ExplanationReport;
+use causafera_explanation::{
+    ExplanationReport, MATERIAL_SURFACE_LOOP_WINDOW_SCHEMA, NumericClaimValue,
+};
 use causafera_runtime::{
-    ActiveChunkShape, AncestryPage, AncestryStop, AuditTap, ChildStop, DurableSession, EventLookup,
+    ActiveChunkShape, AddressedExplanation, AncestryPage, AncestryStop, AuditTap, ChildStop,
+    DurableSession, EXPERIMENT_RECIPE_MANA_SOURCE_POLICY_SCHEMA_V1, EventLookup,
+    ExperimentRecipeManaSource, ExperimentRecipeManaSourceRecipe, MAX_MATERIAL_SURFACE_TRANSITIONS,
     QueryBudget, ReplayJob, ReplayStop, ReplayedTick, Runtime, RuntimeConfig, RuntimeError,
-    Witness, hydrology_benchmark_config,
+    TerrainParticipation, Witness, hydrology_benchmark_config,
 };
 use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId};
 
@@ -695,6 +699,39 @@ fn claimed(report: &ExplanationReport) -> Vec<String> {
         .collect()
 }
 
+/// The same claims as V9's, citing exactly the listed events, each of which
+/// the history knows.
+fn assert_explains(
+    session: &DurableSession,
+    found: &AddressedExplanation,
+    expected: &ExplanationReport,
+) {
+    assert_eq!(claimed(&found.report), claimed(expected));
+    assert!(!claimed(&found.report).is_empty());
+    assert_cites(session, found);
+}
+
+/// The evidence is exactly the listed events, each of which the history knows.
+fn assert_cites(session: &DurableSession, found: &AddressedExplanation) {
+    assert!(found.events.windows(2).all(|pair| pair[0] < pair[1]));
+    let cited: BTreeSet<u64> = found
+        .report
+        .frames
+        .iter()
+        .flat_map(|frame| &frame.claims)
+        .flat_map(|claim| &claim.evidence_traces)
+        .map(|trace| trace.raw())
+        .collect();
+    // Positions count from one and every listed event is cited.
+    assert_eq!(cited, (1..=found.events.len() as u64).collect());
+    for &address in &found.events {
+        assert!(matches!(
+            session.event(address, &mut || false).unwrap(),
+            EventLookup::Found { .. } | EventLookup::Genesis
+        ));
+    }
+}
+
 #[test]
 fn a_v10_session_explains_its_water_as_v9_does() {
     let directory = Directory::new("water");
@@ -709,30 +746,132 @@ fn a_v10_session_explains_its_water_as_v9_does() {
             .hydrology_explanation(scope, &mut || false)
             .unwrap()
             .unwrap();
-        assert_eq!(claimed(&found.report), claimed(&expected), "{scope:?}");
-        assert!(!claimed(&found.report).is_empty());
-
-        assert!(found.events.windows(2).all(|pair| pair[0] < pair[1]));
-        let cited: BTreeSet<u64> = found
-            .report
-            .frames
-            .iter()
-            .flat_map(|frame| &frame.claims)
-            .flat_map(|claim| &claim.evidence_traces)
-            .map(|trace| trace.raw())
-            .collect();
-        assert!(!cited.is_empty());
-        // Positions count from one and every listed event is cited.
-        assert_eq!(cited, (1..=found.events.len() as u64).collect());
-        for &address in &found.events {
-            assert!(matches!(
-                session.event(address, &mut || false).unwrap(),
-                EventLookup::Found { .. } | EventLookup::Genesis
-            ));
-        }
+        assert_explains(&session, &found, &expected);
     }
     assert_eq!(
         session.hydrology_explanation(None, &mut || true).unwrap(),
         None
     );
+}
+
+#[test]
+fn a_v10_session_explains_its_heat_and_its_founding_as_v9_does() {
+    let directory = Directory::new("heat");
+    let session = session(&directory);
+    let mut legacy = Runtime::new(config()).unwrap();
+    legacy.run_ticks(TICKS).unwrap();
+
+    let heat = session
+        .thermal_conservation_explanation(&mut || false)
+        .unwrap()
+        .unwrap();
+    assert_explains(
+        &session,
+        &heat,
+        &legacy.observer_thermal_conservation_explanation().unwrap(),
+    );
+    assert_eq!(
+        session
+            .thermal_conservation_explanation(&mut || true)
+            .unwrap(),
+        None
+    );
+
+    assert_explains(
+        &session,
+        &session.bootstrap_record_explanation().unwrap(),
+        &legacy.observer_bootstrap_record_explanation().unwrap(),
+    );
+}
+
+/// An actor beside a surface, and a mana field that moves at the least change.
+fn contact_config(seed: u64, actors: u8, population: u64) -> RuntimeConfig {
+    let mut config = RuntimeConfig::new(seed);
+    config.actor_count = actors;
+    config.sensor_count = 1;
+    config.bootstrap_population = population;
+    config.mana_parameters.effect_threshold = 1;
+    config.mana_parameters.effect_hysteresis = 0;
+    config
+}
+
+/// One bounded mana source over a surface, with nothing else feeding the field.
+fn source_config(seed: u64) -> RuntimeConfig {
+    let mut config = contact_config(seed, 1, 8);
+    config.mana_parameters.diffusion = 0;
+    config.mana_parameters.decay = 0;
+    config.terrain_participation = TerrainParticipation::Inert;
+    config.experiment_recipe_mana_sources = ExperimentRecipeManaSourceRecipe {
+        records: vec![ExperimentRecipeManaSource {
+            source_record_id: 1,
+            enabled: true,
+            scheduled_tick: 2,
+            target_chunk: ChartChunkCoord::new(config.chart_id, ChunkCoord::new(0, 0, 0)),
+            cell_index: 0,
+            amount: 3,
+            per_record_maximum: 10,
+            policy_schema_id: EXPERIMENT_RECIPE_MANA_SOURCE_POLICY_SCHEMA_V1,
+        }],
+        recipe_budget: 3,
+    };
+    config
+}
+
+/// Where the observation the report describes began, which is then zeroed.
+fn window_start(report: &mut ExplanationReport) -> i64 {
+    let mut began = None;
+    for claim in report.frames.iter_mut().flat_map(|frame| &mut frame.claims) {
+        if claim.schema == MATERIAL_SURFACE_LOOP_WINDOW_SCHEMA
+            && let NumericClaimValue::Range { start, .. } = &mut claim.value
+        {
+            began = Some(std::mem::take(start));
+        }
+    }
+    began.unwrap()
+}
+
+#[test]
+fn a_v10_session_explains_its_surfaces_as_v9_does() {
+    // No contact at all, a few contacts, and more than one window of them.
+    for (name, config, ticks) in [
+        ("untouched", config(), TICKS),
+        ("touched", contact_config(981, 1, 8), 4),
+        ("sourced", source_config(985), 4),
+        ("crowded", contact_config(984, 16, 64), 140),
+    ] {
+        let directory = Directory::new(name);
+        let mut session = DurableSession::create(&directory.0, config.clone(), INTERVAL).unwrap();
+        for _ in 0..ticks {
+            session.advance_tick().unwrap();
+        }
+        let mut legacy = Runtime::new(config).unwrap();
+        legacy.run_ticks(ticks).unwrap();
+
+        let found = session
+            .material_surface_loop_explanation(None, &mut || false)
+            .unwrap()
+            .unwrap();
+        let mut expected = legacy.observer_material_surface_loop_explanation().unwrap();
+        if name == "crowded" {
+            // V9 still holds mana transitions older than the replayed window,
+            // so only where the observation began differs.
+            let began = window_start(&mut expected);
+            let seen = window_start(&mut found.report.clone());
+            assert!(began < seen, "{began} {seen}");
+            // V10's began inside the last span of ticks.
+            assert!(seen > (ticks - MAX_MATERIAL_SURFACE_TRANSITIONS as u64) as i64);
+            let mut found = found.clone();
+            window_start(&mut found.report);
+            assert_explains(&session, &found, &expected);
+        } else {
+            assert_explains(&session, &found, &expected);
+        }
+        assert_eq!(
+            session
+                .material_surface_loop_explanation(None, &mut || true)
+                .unwrap(),
+            None,
+            "{name}"
+        );
+    }
 }

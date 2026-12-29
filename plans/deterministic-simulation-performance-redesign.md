@@ -1777,7 +1777,7 @@ changed without a version saying so.
   (`2e83288`, kept conveyance graph and handle order), P7f (`7d725a7`, no allocation per resident
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
-- [ ] P6: in progress; P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
+- [ ] P6: in progress; P6j adds the heat, founding and surface-loop explanations (see "P6j execution"). P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
   adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8: the million-cell gate is met on 8 workers since P8d (`0825dc5`, see "P8d execution"), and
   large worlds start with them (D44); the per-cell clause of the memory row is not met (D45); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
@@ -3203,3 +3203,32 @@ Cost: one replayed tick for the head and one per distinct tick that applied a fo
 from its nearest checkpoint, so a schedule of many records far apart makes the question slow. It
 takes `cancel`. The other V10 views (material-surface loop, the two thermal ones, bootstrap record)
 and a command for this one are not written; V9 has no command for it either.
+
+### P6j execution: heat, founding and the surface loop (2026-12-29)
+
+`DurableSession` now also answers `thermal_conservation_explanation`, `bootstrap_record_explanation`
+and `material_surface_loop_explanation`, each tested against V9 the way P6i is. The founding claims
+read the head state; the heat claim replays the head tick.
+
+The surface loop reads a window of 128 transitions that V9 keeps in its state and V10 does not keep
+in its continuation. It is replayed: the last 128 ticks, then further spans until a mana effect on
+the surface is found, so the transition described is the one V9 describes. A native history followed
+back to tick 1 also takes the founding's transitions, from a founding rebuilt from the recipe (the
+only transition of a world nothing has touched is one of these). The same eviction rule is applied
+to what was collected.
+
+Where this differs from V9:
+
+- The window's start. In the 140-tick, 16-actor test V9 still holds mana-affected transitions from
+  tick 2, which its eviction keeps before all others; V10 reports the start of what it replayed.
+  Every other claim is equal. Matching it exactly would take a replay of the whole history, or the
+  window in the continuation, which is a versioned format change for one number.
+- An upgraded history has no founding to rebuild and no replay before its first tick, so a question
+  whose answer lies there is refused as missing history. No test covers this.
+- The gate claim is unknown where V9 might still hold an older gate transition of the surface from
+  before the replayed spans.
+
+Cost: at least 128 replayed ticks (fewer in a shorter history), all of history when the surface has
+never felt mana. Not measured on a large world. Still unwritten: the two material-surface thermal
+views, the views of an earlier batch (`..._for_batch`, `..._for_trace`), and commands for any of
+them.

@@ -136,6 +136,48 @@ pub(super) fn transfer_events(
 }
 
 impl RuntimeState {
+    /// The material transitions the state holds, by address.
+    pub(crate) fn material_window(
+        &self,
+        address: impl Fn(TraceId) -> Result<EventAddressV1, RuntimeError>,
+    ) -> Result<(Vec<MaterialContactEvidence>, Vec<MaterialGateEvidence>), RuntimeError> {
+        let optional = |trace: Option<TraceId>| trace.map(&address).transpose();
+        let material_contacts = self
+            .material_surface_transitions
+            .iter()
+            .map(|transition| {
+                Ok(MaterialContactEvidence {
+                    id: transition.id,
+                    occurred_at: transition.occurred_at,
+                    before_condition: transition.before_condition,
+                    after_condition: transition.after_condition,
+                    mana_total: transition.mana_total,
+                    contact: optional(transition.contact_trace)?,
+                    mana_effect: optional(transition.mana_effect_trace)?,
+                    transition: address(transition.transition_trace)?,
+                })
+            })
+            .collect::<Result<_, RuntimeError>>()?;
+        let material_gates = self
+            .material_surface_gate_transitions
+            .iter()
+            .map(|transition| {
+                Ok(MaterialGateEvidence {
+                    id: transition.id,
+                    occurred_at: transition.occurred_at,
+                    before_active: transition.before_active,
+                    after_active: transition.after_active,
+                    local_mana_before: transition.local_mana_before,
+                    local_mana_after: transition.local_mana_after,
+                    local_mana: address(transition.local_mana_trace)?,
+                    contact: optional(transition.contact_trace)?,
+                    transition: address(transition.transition_trace)?,
+                })
+            })
+            .collect::<Result<_, RuntimeError>>()?;
+        Ok((material_contacts, material_gates))
+    }
+
     /// The evidence this state holds, which in a witnessed tick is that tick's.
     /// `causes` resolves a parent list and `address` a single reference.
     pub(super) fn typed_evidence(
@@ -197,39 +239,7 @@ impl RuntimeState {
             });
         }
 
-        let material_contacts = self
-            .material_surface_transitions
-            .iter()
-            .map(|transition| {
-                Ok(MaterialContactEvidence {
-                    id: transition.id,
-                    occurred_at: transition.occurred_at,
-                    before_condition: transition.before_condition,
-                    after_condition: transition.after_condition,
-                    mana_total: transition.mana_total,
-                    contact: optional(transition.contact_trace)?,
-                    mana_effect: optional(transition.mana_effect_trace)?,
-                    transition: address(transition.transition_trace)?,
-                })
-            })
-            .collect::<Result<_, RuntimeError>>()?;
-        let material_gates = self
-            .material_surface_gate_transitions
-            .iter()
-            .map(|transition| {
-                Ok(MaterialGateEvidence {
-                    id: transition.id,
-                    occurred_at: transition.occurred_at,
-                    before_active: transition.before_active,
-                    after_active: transition.after_active,
-                    local_mana_before: transition.local_mana_before,
-                    local_mana_after: transition.local_mana_after,
-                    local_mana: address(transition.local_mana_trace)?,
-                    contact: optional(transition.contact_trace)?,
-                    transition: address(transition.transition_trace)?,
-                })
-            })
-            .collect::<Result<_, RuntimeError>>()?;
+        let (material_contacts, material_gates) = self.material_window(&address)?;
         let material_exchanges = self
             .material_surface_thermal_transitions
             .iter()
