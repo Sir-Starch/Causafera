@@ -1,0 +1,1 @@
+100 ticks, 9 rounds: unwatched median 1559.2 ms, watched median 1558.2 ms, overhead -0.1%, 70156 bytes answered per watched run, roots equal

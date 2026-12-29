@@ -1,0 +1,6 @@
+w0 control      median 9.2237 ms  min 9.1987  max 9.3003  against control +0.0%
+w0 head legacy  median 9.5014 ms  min 9.4276  max 9.5847  against control +3.0%
+w0 head v10     median 0.1804 ms  min 0.1786  max 0.1840  against control -98.0%
+wa control      median 21.1470 ms  min 21.1089  max 21.1975  against control +0.0%
+wa head legacy  median 21.4312 ms  min 21.3554  max 21.6661  against control +1.3%
+wa head v10     median 0.7901 ms  min 0.7809  max 0.8109  against control -96.3%

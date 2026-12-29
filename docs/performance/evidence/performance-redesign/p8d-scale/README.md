@@ -36,3 +36,21 @@ Budget: at most 2x.
 The default recipe, whose world is small, opened 100 times each, alternating. After 100 and after
 10,000 ticks an open reads the same 13 pages and 62,346 bytes and replays nothing; p95 5.72 ms and
 5.73 ms, ratio 1.00 against a budget of 1.25. A large world's history was not aged.
+
+## Watching a session
+
+`v10_observer_overhead <empty directory> 9` on the nine-chunk conductive wet recipe (W9), built from
+the commit that adds that example: 100 ticks of a durable V10 session, unwatched against one runtime
+summary queried and encoded after every tick. `observer_overhead.txt`; budget 5%, roots equal.
+
+```bash
+cargo run --release -p causafera-runtime --example v10_observer_overhead -- <empty directory> 9
+```
+
+## W0 and WA against the P0 control
+
+The control is `e0a35b9`, the tree before this redesign, with `examples/control_cost.rs` copied in
+and its V10 branch removed; extract it with `git archive` and build it into its own target
+directory. `control_cost.py` runs control, the V9 path and V10 in separate processes, nine
+alternating rounds; `control_cost.txt`. Budget: no more than 10% slower than the control. The V9
+path is 3.0% (W0) and 1.3% (WA) slower; V10 takes 2% and 4% of the control's time.

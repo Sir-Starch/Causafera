@@ -2810,6 +2810,11 @@ Growth shape and history age were read from the same build
 time per cell or edge grows 1.27x from 81 to 1,024 chunks (budget 2x), and opening a small world
 after 10,000 ticks costs what it costs after 100 (p95 ratio 1.00, budget 1.25, identical reads).
 
+Two more gate rows read from the same evidence directory: one runtime summary after every tick of
+the nine-chunk session costs -0.1% on the median of nine rounds (budget 5%, roots equal), and against
+`e0a35b9` the V9 path is 3.0% (W0) and 1.3% (WA) slower (budget 10%) while V10 takes 2% and 4% of its
+time.
+
 Still open of P8's text: a single simulation executor owning the runtime, varied part sizes and
 reversed input enumeration under stress, and the CPU, allocation and NUMA report.
 
