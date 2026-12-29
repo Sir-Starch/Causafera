@@ -709,3 +709,28 @@ fn a_damaged_page_set_is_refused_or_means_exactly_what_it_says() {
     }
     assert!(refused > accepted, "{refused} refused, {accepted} accepted");
 }
+
+#[test]
+fn a_v10_session_saved_to_a_directory_reopens_from_its_root() {
+    let directory = std::env::temp_dir().join(format!(
+        "causafera-continuation-store-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&directory);
+    let mut runtime =
+        Runtime::new_continuation(sourced(production_loop_config(7)), AuditTap::None).expect("V10");
+    advance(&mut runtime, 2).expect("run");
+    let first = runtime.save_continuation(&directory).expect("saves");
+    assert_eq!(first.root, runtime.continuation_root().expect("root"));
+    let resumed = Runtime::open_continuation(&directory, first.root).expect("opens");
+    assert_same_sections(2, "stored", &continued(&runtime), &continued(&resumed));
+
+    advance(&mut runtime, 1).expect("run");
+    let second = runtime.save_continuation(&directory).expect("saves");
+    assert_ne!(second.root, first.root);
+    assert!(second.reused_pages > 0, "{second:?}");
+    // The earlier save is still complete.
+    let earlier = Runtime::open_continuation(&directory, first.root).expect("opens");
+    assert_eq!(earlier.current_time(), resumed.current_time());
+    std::fs::remove_dir_all(&directory).expect("removes");
+}

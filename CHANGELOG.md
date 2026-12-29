@@ -30,8 +30,9 @@ This project follows a structured changelog format. Each entry includes:
   now builds only the last one. A V10 session refuses the V9-shaped read models, exports and history
   handles.
 - RUNTIME (experimental): a V10 session writes its continuation as pages and resumes from them
-  (`Runtime::continuation_pages`, `from_continuation_pages`, `continuation_root`). Nothing stores
-  them yet.
+  (`Runtime::continuation_pages`, `from_continuation_pages`, `continuation_root`) and saves them to
+  a directory (`save_continuation`, `open_continuation`). The caller keeps the root; there is no
+  catalog or journal yet.
 - CORE/PERSISTENCE: `CausalHandleTable::restore`, an incremental page tree (`PageMap`) and a bounded
   page codec.
 

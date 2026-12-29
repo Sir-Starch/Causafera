@@ -29,10 +29,13 @@ const MAX_MANIFEST_ENTRIES: usize = 1 << 20;
 /// Header, key, digest and lengths around a payload, generously.
 const MAX_OBJECT_LEN: u64 = (MAX_PAGE_PAYLOAD + 256) as u64;
 
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum PageStoreError {
-    #[error("page store I/O failed: {0}")]
-    Io(#[from] std::io::Error),
+    #[error("page store I/O failed: {message}")]
+    Io {
+        kind: std::io::ErrorKind,
+        message: String,
+    },
     #[error(transparent)]
     Page(#[from] PageError),
     #[error("two pages have the same key")]
@@ -47,6 +50,15 @@ pub enum PageStoreError {
     BadManifest,
     #[error("unsupported manifest major {found}")]
     UnsupportedManifest { found: u16 },
+}
+
+impl From<std::io::Error> for PageStoreError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io {
+            kind: error.kind(),
+            message: error.to_string(),
+        }
+    }
 }
 
 /// What one [`PageStore::write`] did.

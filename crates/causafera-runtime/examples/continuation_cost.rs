@@ -143,5 +143,46 @@ fn main() -> Result<()> {
             samples[samples.len() - 1],
         );
     }
+    persistence(config, ticks)
+}
+
+/// What saving and reopening the V10 continuation costs, measured once.
+fn persistence(config: RuntimeConfig, ticks: u64) -> Result<()> {
+    let directory = std::env::temp_dir().join(format!("continuation-cost-{}", std::process::id()));
+    let mut runtime = Runtime::new_continuation(config, AuditTap::None)?;
+    for _ in 0..ticks {
+        runtime.advance_tick()?;
+    }
+    let timed = |label: &str, started: Instant| {
+        println!(
+            "  {label:<24} {:>9.3} ms",
+            started.elapsed().as_secs_f64() * 1_000.0
+        );
+    };
+
+    let started = Instant::now();
+    let pages = runtime.continuation_pages()?;
+    timed("encode pages", started);
+    println!(
+        "  {} pages, {} payload bytes",
+        pages.len(),
+        pages.iter().map(|page| page.payload.len()).sum::<usize>()
+    );
+    let started = Instant::now();
+    runtime.save_continuation(&directory)?;
+    timed("first save", started);
+
+    runtime.advance_tick()?;
+    let started = Instant::now();
+    let next = runtime.save_continuation(&directory)?;
+    timed("save one tick later", started);
+    println!(
+        "  {} pages written, {} reused, {} bytes",
+        next.written_pages, next.reused_pages, next.written_bytes
+    );
+    let started = Instant::now();
+    Runtime::open_continuation(&directory, next.root)?;
+    timed("open", started);
+    std::fs::remove_dir_all(&directory)?;
     Ok(())
 }

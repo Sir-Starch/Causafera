@@ -2232,3 +2232,23 @@ no current head; that belongs to the P4 catalog.
 
 Checks, in release: `causafera-persistence`, all features and targets, passed; clippy on that crate
 with `-D warnings`.
+
+### P3e execution (2026-12-29)
+
+`Runtime::save_continuation` and `open_continuation` put the page set in a `PageStore` directory and
+resume from a root. The stored session reopens equal, later saves reuse unchanged pages and earlier
+roots stay readable.
+
+`examples/continuation_cost`, release, Ryzen 9 7950X3D, btrfs on NVMe, one measurement after five
+ticks without audit:
+
+| Workload | Payload | Encode | First save | Save one tick later | Open |
+|---|---:|---:|---:|---:|---:|
+| wet1 | 539 KB, 13 pages | 1.4 ms | 27 ms | 19 ms | 46 ms |
+| wet9 | 4.8 MB, 17 pages | 15 ms | 54 ms | 43 ms | 83 ms |
+
+On wet9 encoding alone is over a quarter of the 54 ms tick, and a tick later 11 of 17 pages and
+most bytes are rewritten because a section is one object. A continuation root in every committed
+tick (P4) therefore needs partitioned pages that are encoded only when changed.
+
+Checks, in release: causal-ledger tests (18) pass. Workspace checks follow with the next wave.

@@ -8,9 +8,12 @@
 //! pages is the continuation identity.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use causafera_core::{CausalAddressError, CausalHandleTable, CausalTraceSnapshot, EventAddressV1};
-use causafera_persistence::{MAX_PAGE_PAYLOAD, Page, PageKey, PersistenceError, page_tree_root};
+use causafera_persistence::{
+    MAX_PAGE_PAYLOAD, Page, PageKey, PageStore, PageWrite, PersistenceError, page_tree_root,
+};
 use causafera_types::TraceId;
 
 use crate::snapshot_sections::*;
@@ -71,6 +74,18 @@ impl Runtime {
             .map(|page| (page.key, page.digest()))
             .collect();
         Ok(page_tree_root(&digests))
+    }
+
+    /// Makes the continuation durable under `directory` and returns the root
+    /// that names it. Recording which root is current is the caller's.
+    pub fn save_continuation(&self, directory: &Path) -> Result<PageWrite, RuntimeError> {
+        let pages = self.continuation_pages()?;
+        Ok(PageStore::open(directory)?.write(&pages)?)
+    }
+
+    /// Resumes the continuation that `root` names under `directory`.
+    pub fn open_continuation(directory: &Path, root: [u8; 32]) -> Result<Self, RuntimeError> {
+        Self::from_continuation_pages(&PageStore::open(directory)?.read(root)?)
     }
 
     /// Resumes an unaudited V10 session from its pages.

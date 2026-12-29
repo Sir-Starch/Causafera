@@ -1261,6 +1261,8 @@ pub enum RuntimeError {
     UnaddressedEvent { kind: u64 },
     #[error("a V10 continuation session has no legacy read model, export or history")]
     ContinuationSession,
+    #[error(transparent)]
+    PageStore(#[from] causafera_persistence::PageStoreError),
     #[error("mana physical effect refers to unknown cause {cause}")]
     UnknownManaPhysicalEffectCause { cause: TraceId },
     #[error("mana evolution failed: {0:?}")]
