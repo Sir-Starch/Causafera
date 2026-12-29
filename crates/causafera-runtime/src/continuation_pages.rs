@@ -103,7 +103,7 @@ impl Runtime {
         }
         let config = data.recipe.config.clone().validate()?;
         let completed = data.recipe.completed_time;
-        let state = RuntimeState::import_continuation(data, table)?;
+        let mut state = RuntimeState::import_continuation(data, table)?;
         // A page set has one form. Anything import tolerated but would not write
         // itself, such as stray evidence or an unused address, is refused.
         let written = state.continuation_pages()?;
@@ -112,6 +112,7 @@ impl Runtime {
                 "the page set is not the canonical form of its state",
             ));
         }
+        state.use_default_field_workers();
         let mut runtime = Self::assemble(&config, state);
         runtime.restore_time(completed);
         runtime.counted_from_tick = completed.raw();

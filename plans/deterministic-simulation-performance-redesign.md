@@ -1707,6 +1707,15 @@ the next pass. Demands through exterior faces are still listed; there are only a
 
 Refused and not taken: a whole-chunk skip of face evaluation. It would have to know how many
 demands it left out, which needs the faces or a cached count with its own invalidation.
+### D44 — a large V10 world starts with up to eight field workers (2026-12-29)
+
+P8 disables parallel execution by default unless it gives 2x on 16 cores. P8d measures 2.37x on
+8 workers, and nothing called `set_field_workers`, the command line included, so the gain reached
+no one. A V10 session of 16 resident chunks or more now starts with as many field workers as the
+machine runs at once, at most 8, both new and resumed (`field_workers.rs`). Smaller worlds have
+nothing to cut apart and keep one. No result depends on the number. A machine that refuses the
+threads computes on the calling one. 8 rather than 16: the second eight bought 9% on the median and
+took the peak over the memory limit.
 
 ## Progress
 
@@ -1745,8 +1754,8 @@ demands it left out, which needs the faces or a cached count with its own invali
   for what is left.
 - [ ] P6: in progress; P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
   adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
-- [ ] P8: the million-cell gate is met on 8 workers since P8d (see "P8d execution"); P8a (`37b94e1`)
-  added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
+- [ ] P8: the million-cell gate is met on 8 workers since P8d (`0825dc5`, see "P8d execution"), and
+  large worlds start with them (D44); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
   conveyance and block lookups. Still open: the items "P8d execution" lists.
 - [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39). P9b adds
   rectangle active regions up to 32 by 32 chunks (D42); P9c the zero-state skips and activity

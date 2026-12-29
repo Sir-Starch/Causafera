@@ -25,6 +25,7 @@ mod durable;
 mod event_order;
 mod experiment;
 mod field_raster;
+mod field_workers;
 mod historical_replay;
 #[cfg(test)]
 mod history_digest_tests;

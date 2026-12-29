@@ -22,6 +22,8 @@ This project follows a structured changelog format. Each entry includes:
   parts on the field workers. Results do not depend on the number of workers. `field_scale` measures
   a chosen rectangle: on 1,048,576 cells with 8 workers, p95 949 ms per tick and 3.67 GiB peak,
   2.37x one worker on the median. A second hydrology batch of one tick is now refused.
+- A V10 session of 16 resident chunks or more starts with up to 8 field workers; before, every
+  session computed on one thread unless a caller asked otherwise.
 
 ### Detailed Development: Performance redesign, P6g V10 runtime summary
 

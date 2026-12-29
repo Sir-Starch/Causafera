@@ -215,7 +215,10 @@ impl Runtime {
             config,
             &crate::history_transaction::HistoryTarget::Temporary,
         )?;
-        runtime.lock_state()?.enter_continuation(tap)?;
+        let mut state = runtime.lock_state()?;
+        state.enter_continuation(tap)?;
+        state.use_default_field_workers();
+        drop(state);
         Ok(runtime)
     }
 
@@ -388,18 +391,6 @@ impl Runtime {
         drop(self.lock_legacy()?);
         self.commit_next_tick()?;
         Ok(self.lock_state()?.snapshot(self.scheduler.current_time()))
-    }
-
-    /// How many threads compute the independent parts of a field's tick. One,
-    /// the default, is the calling thread alone. No result depends on it.
-    pub fn set_field_workers(
-        &mut self,
-        workers: std::num::NonZeroUsize,
-    ) -> Result<(), RuntimeError> {
-        let workers = causafera_domains::HydrologyWorkers::new(workers)
-            .map_err(|error| RuntimeError::FieldWorkers(error.to_string()))?;
-        self.lock_state()?.field_workers = std::sync::Arc::new(workers);
-        Ok(())
     }
 
     /// Commit one tick and build no read model.

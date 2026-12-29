@@ -31,6 +31,13 @@ impl HydrologyWorkers {
             .map(|pool| Self(Some(pool)))
     }
 
+    /// How many threads compute: one is the calling thread alone.
+    pub fn threads(&self) -> usize {
+        self.0
+            .as_ref()
+            .map_or(1, rayon::ThreadPool::current_num_threads)
+    }
+
     pub fn is_sequential(&self) -> bool {
         self.0.is_none()
     }
