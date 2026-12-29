@@ -321,3 +321,16 @@ fn recorded_hydrology_edges_follow_substage_and_microstage_order() {
         "(parent substage, parent process, child substage, child process): {violations:?}"
     );
 }
+
+/// A journal pins this digest, so a change to the registry is a deliberate one.
+#[test]
+fn the_trace_registry_digest_is_pinned() {
+    let hex = super::v10_trace_registry_digest()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    assert_eq!(
+        hex,
+        "0ad6bc8bf532ceff448067c42541931e11fa4d14709d18a3e3694034989ae002"
+    );
+}

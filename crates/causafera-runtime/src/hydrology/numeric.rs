@@ -46,6 +46,7 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
             resolution_policy: hydrology.resolution_policy,
             previous_conservation: hydrology.fields.conservation_last_change(),
             limits: HydrologyEvolutionLimits::default(),
+            forcing_origin: state.traces.forcing_origin_identity(),
         },
     )?;
 

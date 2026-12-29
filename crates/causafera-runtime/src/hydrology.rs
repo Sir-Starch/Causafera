@@ -224,6 +224,7 @@ impl HydrologyRuntimeSystem {
                     resolution_policy: hydrology.resolution_policy,
                     previous_conservation: hydrology.fields.conservation_last_change(),
                     limits: HydrologyEvolutionLimits::default(),
+                    forcing_origin: state.traces.forcing_origin_identity(),
                 },
             )?
         };

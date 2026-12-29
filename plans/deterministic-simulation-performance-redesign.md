@@ -1621,6 +1621,21 @@ writes, and leaves record checks to replay (P5). Thermal aggregate conservation 
 likewise unavailable until the journal carries compact obligations (P4). This is a weaker trust
 boundary than V9 import and is stated as such.
 
+### D36 — the V10 forcing-input fingerprint does not cover the origin's trace ID (2026-12-29)
+
+`forcing_settlement_fingerprint` hashed each allocation's `origin.raw()`, and the result is stored in
+the cell state. D33 established that a V10 handle is not identity but missed this use: a session
+resumed from genesis pages numbered the origins differently and saved different bytes at tick 3 than
+an uninterrupted run (water was equal). V9 keeps the fingerprint byte for byte. V10 uses a separate
+domain (`causafera.hydrology.forcing-input.v2`) without the origin; `(scheduled_tick, forcing_id)`,
+which the fingerprint covers, already names the record. Hashing the origin's `EventAddressV1` was
+rejected: it adds a table lookup inside the solver for no extra information.
+
+The same class of defect remains in V10 audit output: coarse witness fingerprints hash trace IDs
+(`write_reference` in `runtime/src/hydrology_events.rs`). They enter no state today. Before compact
+audit digests are committed to the journal (P4) or compared across resumes (P5), they must name
+addresses.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1641,7 +1656,8 @@ boundary than V9 import and is stated as such.
   with the carry-overs of D34.
 - [ ] P3: in progress; page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution").
-- [ ] P4: in progress; P4a (commit journal) complete (see "P4a execution").
+- [ ] P4: in progress; P4a (commit journal) and P4b (durable V10 session) complete (see "P4a
+  execution" and "P4b execution").
 - [ ] P5–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2271,3 +2287,21 @@ Evidence: 6 journal tests; with the chain check disabled, the edited-row and del
 `cargo test --release -p causafera-persistence --all-features` 145 passed, 0 failed, 1 ignored;
 clippy for the package, fmt and `git diff --check` clean. Not yet covered: process-kill and
 fsync-failure injection, `GroupCommit`, input admission.
+
+### P4b execution (2026-12-29)
+
+`runtime::DurableSession` (`runtime/src/durable.rs`) joins the unaudited V10 session, the page store
+and the journal in one directory. `create` leases the directory, makes the genesis page set durable
+and then writes the genesis row; `advance_tick` returns only after the tick's row is durable, writing
+the page set first on a checkpoint tick; a tick that ran but was not recorded ends the session.
+`open` restores the newest checkpoint, checks the recipe fingerprint and the trace registry digest,
+and replays the tail comparing each continuation root. `Journal::reserve` was added so that the lease
+precedes the genesis page writes.
+
+The sweep `a_resume_from_any_tick_reaches_the_same_pages` found the defect in D36 (RED: world `rain`,
+resumed at tick 0, differs at tick 3). V9/V10 comparisons now exclude that one value and compare the
+two audit taps with it.
+
+Not covered: process-kill and fsync-failure injection, `GroupCommit`, input admission (no input
+exists), compact audit. Every tick encodes the whole page set to compute its root (15 ms for the 4.8
+MB case measured at P3e); dirty-page reuse remains under P3.

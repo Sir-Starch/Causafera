@@ -20,6 +20,7 @@ mod continuation_inventory;
 #[cfg(test)]
 mod digest_inventory;
 mod digests;
+mod durable;
 mod event_order;
 mod experiment;
 mod field_raster;
@@ -64,6 +65,7 @@ pub use causal_ledger::AuditTap;
 mod continuation_pages;
 pub use config::*;
 pub use digests::*;
+pub use durable::*;
 pub use event_order::{
     ADMISSION_OPERATION, ADMISSION_PRODUCER_ID, DERIVED_EVENT_KINDS, GENESIS_PRODUCER_ID,
     HYDROLOGY_PROCESS_RANKED_EVENT_KINDS, v10_ordering_table,

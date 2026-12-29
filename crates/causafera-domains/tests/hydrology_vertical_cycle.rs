@@ -1096,7 +1096,12 @@ fn a_settlement_fingerprint_is_recomputable_from_the_allocations_it_persists() {
     );
     assert_eq!(
         settlement.fingerprint_after,
-        causafera_domains::forcing_settlement_fingerprint(1, cell(0, 0), &settlement.allocations),
+        causafera_domains::forcing_settlement_fingerprint(
+            1,
+            cell(0, 0),
+            &settlement.allocations,
+            causafera_domains::ForcingOriginIdentity::Trace,
+        ),
         "the persisted fingerprint is the one the allocations produce"
     );
     // And the after-state carries that same fingerprint as the cell's durable

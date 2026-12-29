@@ -192,6 +192,24 @@ fn addressed(section: &str, address: &dyn Fn(TraceId) -> String) -> String {
     out
 }
 
+/// The one value V9 and V10 define differently: V9's forcing settlement
+/// fingerprint covers the origin's trace ID, which in V10 is a run-local handle.
+fn without_forcing_input(sections: &[String]) -> Vec<String> {
+    const OPEN: &str = "forcing_input_fingerprint: StateFingerprint([";
+    sections
+        .iter()
+        .map(|section| {
+            let mut pieces = section.split(OPEN);
+            let mut out = pieces.next().unwrap_or_default().to_owned();
+            for piece in pieces {
+                let (_, rest) = piece.split_once("])").expect("a closed fingerprint");
+                out.push_str(rest);
+            }
+            out
+        })
+        .collect()
+}
+
 fn assert_same_sections(tick: u64, name: &str, expected: &[String], found: &[String]) {
     assert_eq!(expected.len(), found.len());
     for (expected, found) in expected.iter().zip(found) {
@@ -325,16 +343,16 @@ fn assert_v10_matches_v9(name: &str, config: RuntimeConfig, ticks: u64) {
         let name_in = |state: &RuntimeState, trace| {
             format!("{:?}", state.traces.address(trace).expect("a held handle"))
         };
-        let expected = projection(&legacy, &|trace| name_in(&full, trace));
+        let expected = without_forcing_input(&projection(&legacy, &|trace| name_in(&full, trace)));
         assert!(
             expected
                 .iter()
                 .any(|section| section.contains("EventAddressV1"))
         );
         let audited = projection(&full, &|trace| name_in(&full, trace));
-        assert_same_sections(tick, name, &expected, &audited);
+        assert_same_sections(tick, name, &expected, &without_forcing_input(&audited));
         let unaudited = projection(&none, &|trace| name_in(&none, trace));
-        assert_same_sections(tick, name, &expected, &unaudited);
+        assert_same_sections(tick, name, &audited, &unaudited);
     }
 }
 
@@ -605,6 +623,39 @@ fn a_resumed_world_still_gets_its_pending_rain() {
 #[test]
 fn a_resumed_genesis_continues_exactly() {
     assert_resumes_exactly("genesis", sourced(production_loop_config(7)), 0, 3);
+}
+
+/// Handles are numbered by what a continuation refers to, so a session resumed
+/// at another tick numbers them differently. Nothing it saves may depend on that.
+#[test]
+fn a_resume_from_any_tick_reaches_the_same_pages() {
+    const TICKS: u64 = 8;
+    for (name, config) in [
+        ("production loop", sourced(production_loop_config(7))),
+        ("wet", sourced(support_hydrology::wet_runtime_config())),
+        ("rain", support_hydrology::enabled_runtime_config()),
+        (
+            "benchmark",
+            crate::hydrology_benchmark_config(0, crate::ActiveChunkShape::Line, true, true),
+        ),
+    ] {
+        let mut whole = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+        let mut pages = vec![whole.continuation_pages().expect("pages")];
+        for _ in 0..TICKS {
+            whole.advance_tick().expect("run");
+            pages.push(whole.continuation_pages().expect("pages"));
+        }
+        for from in 0..TICKS as usize {
+            let mut resumed = Runtime::from_continuation_pages(&pages[from]).expect("resumes");
+            for (tick, expected) in pages.iter().enumerate().skip(from + 1) {
+                resumed.advance_tick().expect("resumed");
+                assert!(
+                    resumed.continuation_pages().expect("pages") == *expected,
+                    "{name}: resumed at tick {from}, differs at tick {tick}"
+                );
+            }
+        }
+    }
 }
 
 /// The audit tap is not part of the continuation, so it cannot show in it.

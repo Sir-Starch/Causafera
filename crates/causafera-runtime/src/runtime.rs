@@ -1263,6 +1263,14 @@ pub enum RuntimeError {
     ContinuationSession,
     #[error(transparent)]
     PageStore(#[from] causafera_persistence::PageStoreError),
+    #[error(transparent)]
+    Journal(#[from] causafera_persistence::JournalError),
+    #[error("the journal cannot be resumed: {0}")]
+    IncompatibleJournal(&'static str),
+    #[error("replaying tick {tick} from the checkpoint did not reproduce its commit")]
+    CommitReplayDiverged { tick: u64 },
+    #[error("a tick was not made durable; reopen the session")]
+    DurabilityLost,
     #[error("mana physical effect refers to unknown cause {cause}")]
     UnknownManaPhysicalEffectCause { cause: TraceId },
     #[error("mana evolution failed: {0:?}")]

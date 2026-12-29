@@ -251,7 +251,9 @@ prefix.
 | Per-field resume-influence tests for Continuation fields | Executable; every field has one |
 | Page codec with its unsupported-major controls | Implemented in `causafera-persistence`; no writer uses it |
 | Continuation page set | Sections with address dictionaries (plan D35), stored as objects and manifests; no catalog |
-| Partitioned page layout, journal codec | Not written (P3, P4) |
+| Commit journal | SQLite chain of `CommitRoot` rows (format 2) in `causafera-persistence` |
+| Durable session | `DurableSession`: every tick committed, checkpoint page sets, replay on open; no external inputs, no audit, one tick per transaction |
+| Partitioned page layout, `GroupCommit`, input admission | Not written (P3, P4) |
 | Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |
 
 ## Non-goals

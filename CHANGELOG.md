@@ -15,6 +15,17 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P4a and P4b durable V10 sessions
+
+- PERSISTENCE: `Journal` records one `CommitRoot` row per tick in SQLite (WAL, full
+  synchronisation), leases its directory to one writer and verifies the chain it replays.
+- RUNTIME (experimental): `DurableSession` commits every V10 tick durably, writes a checkpoint page
+  set every 64 ticks by default and on open replays from the newest one, refusing a replay whose
+  continuation root differs.
+- RUNTIME, DOMAINS: fixed a V10 resume that saved different bytes than an uninterrupted run. The
+  forcing-input fingerprint covered the origin's trace ID, which V10 renumbers on every resume. V10
+  fingerprints the record instead (`forcing-input.v2`); V9 is unchanged and no water value moved.
+
 ### Detailed Development: Performance redesign, P2a and P2b witness boundaries
 
 - DOMAINS: `HydrologyEvolutionModel::advance` computes a hydrology tick without events, receipts or

@@ -166,6 +166,16 @@ impl CausalLedger {
         self.continuation.is_some()
     }
 
+    /// Whether this ledger's trace IDs may enter a forcing fingerprint: a V10
+    /// handle is renumbered by every resume.
+    pub(crate) fn forcing_origin_identity(&self) -> causafera_domains::ForcingOriginIdentity {
+        if self.is_continuation() {
+            causafera_domains::ForcingOriginIdentity::Record
+        } else {
+            causafera_domains::ForcingOriginIdentity::Trace
+        }
+    }
+
     /// The handle table of a V10 session.
     pub(crate) fn table(&self) -> Option<&CausalHandleTable> {
         self.continuation.as_ref().map(|state| &state.table)

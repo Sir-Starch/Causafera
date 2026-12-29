@@ -29,11 +29,11 @@ pub use projection::{
     HydrologyCellProjection, HydrologyEdgeProjection, HydrologySubstageProjection,
 };
 pub use proposal::{
-    HydrologyCoarseMember, HydrologyCoarseProcess, HydrologyEventEffect, HydrologyEventKind,
-    HydrologyEventPlan, HydrologyEvolutionProposal, HydrologyEvolutionRequest, HydrologyProperty,
-    HydrologyProposalParts, HydrologyRepresentationChange, HydrologyTerminalLeaf,
-    absent_fingerprint, forcing_applied_fingerprint, forcing_settlement_fingerprint,
-    resolution_fingerprint, volume_fingerprint,
+    ForcingOriginIdentity, HydrologyCoarseMember, HydrologyCoarseProcess, HydrologyEventEffect,
+    HydrologyEventKind, HydrologyEventPlan, HydrologyEvolutionProposal, HydrologyEvolutionRequest,
+    HydrologyProperty, HydrologyProposalParts, HydrologyRepresentationChange,
+    HydrologyTerminalLeaf, absent_fingerprint, forcing_applied_fingerprint,
+    forcing_settlement_fingerprint, resolution_fingerprint, volume_fingerprint,
 };
 pub use receipts::{
     HydrologyConservationParts, HydrologyConservationReceipt, HydrologyReceiptTotals,

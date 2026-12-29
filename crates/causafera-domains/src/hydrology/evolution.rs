@@ -14,18 +14,18 @@ use causafera_types::{
 };
 
 use super::{
-    HydrologyBlockKey, HydrologyCellProjection, HydrologyCoarseMember, HydrologyCoarseProcess,
-    HydrologyConstitutiveKey, HydrologyEdgeProjection, HydrologyResolutionPlan,
-    HydrologySubstageProjection, allocate_capped, clamp_to_allocatable,
-};
-use super::{
-    HydrologyBucket, HydrologyCellChange, HydrologyConservationParts, HydrologyConservationReceipt,
-    HydrologyEdgeChange, HydrologyError, HydrologyEventEffect, HydrologyEventKind,
-    HydrologyEventPlan, HydrologyEvolutionProposal, HydrologyEvolutionRequest,
+    ForcingOriginIdentity, HydrologyBucket, HydrologyCellChange, HydrologyConservationParts,
+    HydrologyConservationReceipt, HydrologyEdgeChange, HydrologyError, HydrologyEventEffect,
+    HydrologyEventKind, HydrologyEventPlan, HydrologyEvolutionProposal, HydrologyEvolutionRequest,
     HydrologyForcingAllocation, HydrologyForcingSettlement, HydrologyProperty,
     HydrologyProposalParts, HydrologyTerminalLeaf, HydrologyTransferParts,
     HydrologyTransferReceipt, forcing_applied_fingerprint, forcing_settlement_fingerprint, process,
     substage, volume_fingerprint,
+};
+use super::{
+    HydrologyBlockKey, HydrologyCellProjection, HydrologyCoarseMember, HydrologyCoarseProcess,
+    HydrologyConstitutiveKey, HydrologyEdgeProjection, HydrologyResolutionPlan,
+    HydrologySubstageProjection, allocate_capped, clamp_to_allocatable,
 };
 use super::{HydrologyForcingAccount, HydrologyNumericTick, HydrologyOrigin};
 
@@ -206,6 +206,7 @@ struct Batch<W> {
     /// water has already left and entered the sink accumulator. Only the receipt
     /// materialization waits for substage 8.
     pending_exports: Vec<PendingExport>,
+    forcing_origin: ForcingOriginIdentity,
 }
 
 impl<W: Witnessing> Batch<W> {
@@ -479,6 +480,7 @@ fn run<W: Witnessing>(
         accepted_evapotranspiration: WaterAccumulator::ZERO,
         boundary_exports: WaterAccumulator::ZERO,
         pending_exports: Vec::new(),
+        forcing_origin: request.forcing_origin,
     };
 
     // The chart of every resident chunk must have a registered metric, and
@@ -1998,7 +2000,12 @@ fn finalise_settlements<W: Witnessing>(
     for (cell, settlement) in settlements {
         let entry = cell_work(work, cell).expect("a settled cell is resident");
         let before = entry.forcing_fingerprint;
-        let after = forcing_settlement_fingerprint(batch.tick, cell, &settlement.allocations);
+        let after = forcing_settlement_fingerprint(
+            batch.tick,
+            cell,
+            &settlement.allocations,
+            batch.forcing_origin,
+        );
         entry.forcing_fingerprint = after;
         // The settlement is recorded after the later vertical substages, so it
         // takes the surface anchor back from them. V9 anchors that way.

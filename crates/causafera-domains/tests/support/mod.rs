@@ -16,7 +16,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use causafera_core::StateFingerprint;
 use causafera_domains::{
-    HydrologyEvolutionLimits, HydrologyEvolutionRequest, HydrologyResolutionPolicy,
+    ForcingOriginIdentity, HydrologyEvolutionLimits, HydrologyEvolutionRequest,
+    HydrologyResolutionPolicy,
 };
 use causafera_geography::{
     ElevationMm, FaceDirection, FluxBoundary, HydraulicFraction, HydraulicSubstrateCell,
@@ -501,6 +502,7 @@ impl Scenario {
             resolution_policy: self.resolution_policy,
             previous_conservation: PREVIOUS_CONSERVATION,
             limits: HydrologyEvolutionLimits::default(),
+            forcing_origin: ForcingOriginIdentity::Trace,
         }
     }
 }

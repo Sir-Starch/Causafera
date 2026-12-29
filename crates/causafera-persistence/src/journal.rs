@@ -8,7 +8,7 @@
 //! at a time.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
@@ -171,29 +171,22 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JournalEntry> {
 const COLUMNS: &str =
     "tick, predecessor, input_batch, continuation_root, compact_audit, commit_root";
 
-impl Journal {
-    /// Starts a journal at its genesis tick, whose page set must already be
-    /// durable.
-    pub fn create(
-        directory: &Path,
+/// A directory leased to one writer that holds no journal yet.
+#[derive(Debug)]
+pub struct PendingJournal {
+    directory: PathBuf,
+    connection: Connection,
+    lease: File,
+}
+
+impl PendingJournal {
+    /// Records the genesis tick, whose page set must already be durable.
+    pub fn start(
+        self,
         identity: JournalIdentity,
         genesis: JournalTick,
-    ) -> Result<Self, JournalError> {
-        fs::create_dir_all(directory).map_err(io)?;
-        let lease = lease(directory)?;
-        // A creation that stopped before its transaction leaves a database with
-        // no tables, which is not yet a journal.
-        let mut connection = connect(directory)?;
-        let tables: i64 = connection
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(database("inspect the journal"))?;
-        if tables != 0 {
-            return Err(JournalError::Exists);
-        }
+    ) -> Result<Journal, JournalError> {
+        let mut connection = self.connection;
         let head = identity.entry([0; 32], genesis);
         let transaction = connection
             .transaction()
@@ -233,14 +226,51 @@ impl Journal {
         transaction
             .commit()
             .map_err(database("start the journal"))?;
-        File::open(directory)
+        File::open(&self.directory)
             .and_then(|handle| handle.sync_all())
             .map_err(io)?;
-        Ok(Self {
+        Ok(Journal {
             connection,
             identity,
             head,
-            _lease: lease,
+            _lease: self.lease,
+        })
+    }
+}
+
+impl Journal {
+    /// Starts a journal at its genesis tick, whose page set must already be
+    /// durable.
+    pub fn create(
+        directory: &Path,
+        identity: JournalIdentity,
+        genesis: JournalTick,
+    ) -> Result<Self, JournalError> {
+        Self::reserve(directory)?.start(identity, genesis)
+    }
+
+    /// Leases a directory that holds no journal, so that its writer can make the
+    /// genesis page set durable before [`PendingJournal::start`].
+    pub fn reserve(directory: &Path) -> Result<PendingJournal, JournalError> {
+        fs::create_dir_all(directory).map_err(io)?;
+        let lease = lease(directory)?;
+        // A creation that stopped before its transaction leaves a database with
+        // no tables, which is not yet a journal.
+        let connection = connect(directory)?;
+        let tables: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(database("inspect the journal"))?;
+        if tables != 0 {
+            return Err(JournalError::Exists);
+        }
+        Ok(PendingJournal {
+            directory: directory.to_path_buf(),
+            connection,
+            lease,
         })
     }
 

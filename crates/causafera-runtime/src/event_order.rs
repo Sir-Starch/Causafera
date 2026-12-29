@@ -143,6 +143,32 @@ pub fn v10_ordering_table() -> Result<OrderingTable, CausalAddressError> {
     Ok(table)
 }
 
+/// The identity of the ordering registry, which a journal pins: under another
+/// registry the same events would be addressed or ordered differently.
+pub fn v10_trace_registry_digest() -> [u8; 32] {
+    let mut producers: Vec<&Producer> = PRODUCERS.iter().collect();
+    producers.sort_by_key(|producer| producer.0);
+    let mut bytes = b"cf/trace-registry/v10".to_vec();
+    for &(producer, phase, rank, operations) in producers {
+        // `Phase::ALL` holds every phase, so the position always exists.
+        let phase_rank = Phase::ALL
+            .iter()
+            .take_while(|other| **other != phase)
+            .count();
+        let mut operations = operations.to_vec();
+        operations.sort_unstable();
+        for value in [producer, phase_rank as u32, rank, operations.len() as u32] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for (operation, microstage) in operations {
+            bytes.extend_from_slice(&operation.to_le_bytes());
+            bytes.extend_from_slice(&microstage.to_le_bytes());
+        }
+    }
+    causafera_core::cost_profile::hashed(bytes.len() as u64);
+    *blake3::hash(&bytes).as_bytes()
+}
+
 #[cfg(test)]
 mod tests;
 

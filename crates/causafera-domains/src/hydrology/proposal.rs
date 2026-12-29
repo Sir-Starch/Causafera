@@ -43,6 +43,19 @@ pub struct HydrologyEvolutionRequest<'a> {
     pub resolution_policy: HydrologyResolutionPolicy,
     pub previous_conservation: TraceId,
     pub limits: HydrologyEvolutionLimits,
+    pub forcing_origin: ForcingOriginIdentity,
+}
+
+/// What a forcing settlement's fingerprint says about where its allocations
+/// came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForcingOriginIdentity {
+    /// The origin's trace ID, which is history identity (V9).
+    Trace,
+    /// Nothing beyond the record. A V10 trace ID is a handle numbered by the
+    /// run that holds it, and `(scheduled_tick, forcing_id)` already names the
+    /// record.
+    Record,
 }
 
 /// Which authoritative property one causal effect transitions.
@@ -331,6 +344,7 @@ impl HydrologyEvolutionProposal {
 const DOMAIN_VOLUME: &[u8] = b"causafera.hydrology.volume.v1";
 const DOMAIN_ABSENT: &[u8] = b"causafera.hydrology.absent.v1";
 const DOMAIN_FORCING_INPUT: &[u8] = b"causafera.hydrology.forcing-input.v1";
+const DOMAIN_FORCING_INPUT_BY_RECORD: &[u8] = b"causafera.hydrology.forcing-input.v2";
 const DOMAIN_FORCING_RECORD: &[u8] = b"causafera.hydrology.forcing-record.v1";
 const DOMAIN_RESOLUTION: &[u8] = b"causafera.hydrology.resolution.v1";
 
@@ -384,16 +398,25 @@ pub fn forcing_settlement_fingerprint(
     tick: u64,
     cell: HydrologyCellKey,
     allocations: &[HydrologyForcingAllocation],
+    origin: ForcingOriginIdentity,
 ) -> StateFingerprint {
     let mut hasher = blake3::Hasher::new();
-    write_prefixed(&mut hasher, DOMAIN_FORCING_INPUT);
+    write_prefixed(
+        &mut hasher,
+        match origin {
+            ForcingOriginIdentity::Trace => DOMAIN_FORCING_INPUT,
+            ForcingOriginIdentity::Record => DOMAIN_FORCING_INPUT_BY_RECORD,
+        },
+    );
     hasher.update(&tick.to_be_bytes());
     write_prefixed(&mut hasher, &HydrologyCarrierKey::Cell(cell).encode());
     hasher.update(&(allocations.len() as u64).to_be_bytes());
     for allocation in allocations {
         hasher.update(&allocation.scheduled_tick.to_be_bytes());
         hasher.update(&allocation.forcing_id.to_be_bytes());
-        hasher.update(&allocation.origin.raw().to_be_bytes());
+        if origin == ForcingOriginIdentity::Trace {
+            hasher.update(&allocation.origin.raw().to_be_bytes());
+        }
         hasher.update(&allocation.precipitation.get().to_be_bytes());
         hasher.update(&allocation.external_inflow.get().to_be_bytes());
         hasher.update(&allocation.potential_et.get().to_be_bytes());
@@ -515,21 +538,21 @@ mod tests {
         let swapped = [allocation(2, 20), allocation(1, 10)];
 
         assert_eq!(
-            forcing_settlement_fingerprint(5, cell(0), &ordered),
-            forcing_settlement_fingerprint(5, cell(0), &ordered)
+            forcing_settlement_fingerprint(5, cell(0), &ordered, ForcingOriginIdentity::Trace),
+            forcing_settlement_fingerprint(5, cell(0), &ordered, ForcingOriginIdentity::Trace)
         );
         assert_ne!(
-            forcing_settlement_fingerprint(5, cell(0), &ordered),
-            forcing_settlement_fingerprint(5, cell(0), &swapped),
+            forcing_settlement_fingerprint(5, cell(0), &ordered, ForcingOriginIdentity::Trace),
+            forcing_settlement_fingerprint(5, cell(0), &swapped, ForcingOriginIdentity::Trace),
             "order is part of the claim, so a reordering is a different one"
         );
         assert_ne!(
-            forcing_settlement_fingerprint(5, cell(0), &ordered),
-            forcing_settlement_fingerprint(5, cell(1), &ordered)
+            forcing_settlement_fingerprint(5, cell(0), &ordered, ForcingOriginIdentity::Trace),
+            forcing_settlement_fingerprint(5, cell(1), &ordered, ForcingOriginIdentity::Trace)
         );
         assert_ne!(
-            forcing_settlement_fingerprint(5, cell(0), &[]),
-            forcing_settlement_fingerprint(6, cell(0), &[]),
+            forcing_settlement_fingerprint(5, cell(0), &[], ForcingOriginIdentity::Trace),
+            forcing_settlement_fingerprint(6, cell(0), &[], ForcingOriginIdentity::Trace),
             "an empty settlement is still tick-specific"
         );
     }
