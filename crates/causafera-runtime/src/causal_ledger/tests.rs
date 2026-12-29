@@ -1032,3 +1032,82 @@ fn witnesses_are_the_events_the_full_audit_records() {
         }
     }
 }
+
+/// Every tick issues handles, and a saved session keeps only those its state
+/// names. A running one must not keep the rest for ever.
+#[test]
+fn the_handle_table_stays_within_a_multiple_of_what_the_state_names() {
+    let config = crate::hydrology_benchmark_config(0, crate::ActiveChunkShape::Line, true, true);
+    let mut runtime = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+    let held = |runtime: &Runtime| {
+        runtime
+            .lock_state()
+            .expect("state")
+            .traces
+            .table()
+            .expect("V10")
+            .len()
+    };
+    let named = |runtime: &Runtime| {
+        let pages = runtime.continuation_pages().expect("pages");
+        held(&Runtime::from_continuation_pages(&pages).expect("resumes"))
+    };
+
+    let mut peak = 0;
+    let mut most_issued_in_a_tick = 0;
+    for _ in 0..120 {
+        let before = runtime.lock_state().expect("state").traces.next_trace_id();
+        advance(&mut runtime, 1).expect("run");
+        let after = runtime.lock_state().expect("state").traces.next_trace_id();
+        most_issued_in_a_tick = most_issued_in_a_tick.max((after - before) as usize);
+        peak = peak.max(held(&runtime));
+    }
+    let bound = 4 * named(&runtime) + (1 << 16) + most_issued_in_a_tick;
+    assert!(peak <= bound, "{peak} handles held, {bound} allowed");
+
+    // Collecting changes nothing a session saves, so it goes on as one that
+    // was resumed, and so holds only what was named.
+    let pages = runtime.continuation_pages().expect("pages");
+    let mut resumed = Runtime::from_continuation_pages(&pages).expect("resumes");
+    for _ in 0..40 {
+        advance(&mut runtime, 1).expect("run");
+        advance(&mut resumed, 1).expect("run");
+    }
+    assert_eq!(
+        runtime.continuation_root().expect("root"),
+        resumed.continuation_root().expect("root"),
+    );
+}
+
+/// A collection that dropped a handle the future needs would show in the worlds
+/// that carry actors, matter, people and water, so collect in them as often as
+/// possible.
+#[test]
+fn collecting_after_every_tick_changes_nothing_that_is_saved() {
+    for (name, config) in [
+        ("production loop", sourced(production_loop_config(7))),
+        ("wet", sourced(support_hydrology::wet_runtime_config())),
+        ("rain", support_hydrology::enabled_runtime_config()),
+        (
+            "benchmark",
+            crate::hydrology_benchmark_config(0, crate::ActiveChunkShape::Line, true, true),
+        ),
+    ] {
+        let mut kept = Runtime::new_continuation(config.clone(), AuditTap::None).expect("V10");
+        let mut collected = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+        for tick in 1..=16_u64 {
+            kept.advance_tick().expect("run");
+            collected.advance_tick().expect("collected run");
+            collected
+                .lock_state()
+                .expect("state")
+                .collect_handles()
+                .unwrap_or_else(|error| panic!("{name} at tick {tick}: {error:?}"));
+            assert!(
+                collected.continuation_pages().expect("pages")
+                    == kept.continuation_pages().expect("pages"),
+                "{name}: differs at tick {tick}"
+            );
+        }
+    }
+}

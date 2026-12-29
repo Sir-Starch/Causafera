@@ -128,6 +128,49 @@ impl Writer<'_> {
     }
 }
 
+/// Visits every handle [`encode`] writes, without encoding anything.
+pub(super) fn visit_references(state: &HydrologyRuntimeState, visit: &mut dyn FnMut(TraceId)) {
+    let HydrologyRuntimeState {
+        enabled,
+        fields,
+        conveyance,
+        resolution,
+        forcing,
+        // No event references.
+        boundaries: _,
+        metrics: _,
+        active: _,
+        resolution_policy: _,
+        registry: _,
+        // Evidence and its numbering, which V10 does not keep.
+        next_node_id: _,
+        receipts: _,
+        conservation_receipts: _,
+        retained_batches: _,
+    } = state;
+    visit(fields.conservation_last_change());
+    if !enabled {
+        return;
+    }
+    for entry in resolution.values() {
+        visit(entry.last_change());
+    }
+    for record in forcing {
+        visit(record.origin_trace());
+    }
+    for field in fields.fields().values() {
+        for cell in field.cells() {
+            visit(cell.surface_last_change());
+            visit(cell.soil_last_change());
+            visit(cell.groundwater_last_change());
+            visit(cell.forcing_last_change());
+        }
+    }
+    for edge in conveyance.edges().values() {
+        visit(edge.last_change());
+    }
+}
+
 pub(super) fn encode(
     state: &HydrologyRuntimeState,
     table: &CausalHandleTable,

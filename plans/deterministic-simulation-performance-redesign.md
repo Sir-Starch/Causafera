@@ -1663,7 +1663,7 @@ sequence.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
   P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e (`0abf5ff`) complete; P2 is closed
-  with the carry-overs of D34.
+  with the carry-overs of D34. P2f fixed unbounded handle growth (see "P2f execution").
 - [ ] P3: in progress (P3f, `88e29db`, paged hydrology); page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution").
 - [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
@@ -2456,3 +2456,19 @@ reference are unchanged.
 Evidence, same method as P7a, two alternating runs on a machine with other load: wet 9-chunk 19.9 and
 20.0 to 17.2 and 17.4 ms per tick, wet 1-chunk 1.71 to 1.44 and 1.45 ms. The edge working set and the
 rebuilt conveyance graph are still ordered maps.
+
+### P2f execution (2026-12-29)
+
+P2 left a defect: `CausalHandleTable::retain` existed and nothing called it, so a running V10 session
+kept every handle it ever issued. On wet 9-chunk the table passed two million entries by tick 200 and
+resident memory grew by about 0.7 MiB per tick. A resumed session holds only the handles its pages
+name, so the sweeps that compare resumed with uninterrupted runs could not see it.
+
+An unaudited session now collects after a completed tick, when the table exceeds four times what was
+named at the last collection plus 65,536: it keeps the handles the state's references name (the walk
+the pages are written from, with a matching one for hydrology) and the anchor. A named handle that is
+not held fails the session. An audited session keeps every record and is not collected.
+
+Evidence: a bound test on a long wet run (RED: 173,256 handles held, 83,468 allowed); collecting
+after every one of 16 ticks in four worlds saves the same pages as never collecting. Wet 9-chunk over
+1,000 ticks: 74 MiB resident at ticks 200 through 1,000, 17.2 ms per tick.

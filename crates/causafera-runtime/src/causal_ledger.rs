@@ -58,7 +58,15 @@ struct Continuation {
     subjects: SubjectRegistry,
     ordinal_tick: u64,
     ordinals: BTreeMap<OrdinalScope, u32>,
+    /// The table size at which unnamed handles are next collected.
+    collect_above: usize,
 }
+
+/// Handles a table may hold beyond [`COLLECT_GROWTH`] times what was named at
+/// the last collection, so that a small world is not collected every tick.
+const COLLECT_SLACK: usize = 1 << 16;
+/// Keeps the cost of a collection proportional to the events between two.
+const COLLECT_GROWTH: usize = 4;
 
 impl Continuation {
     fn address(
@@ -464,6 +472,27 @@ impl CausalLedger {
         Ok(handles)
     }
 
+    /// Whether an unaudited session holds enough handles to be worth
+    /// collecting. An audited one retains every record anyway.
+    pub(crate) fn handles_overgrown(&self) -> bool {
+        self.continuation.as_ref().is_some_and(|state| {
+            state.tap == AuditTap::None && state.table.len() > state.collect_above
+        })
+    }
+
+    /// Keeps the handles in `named` and the anchor. Refused inside a tick, and
+    /// when a named handle is not held.
+    pub(crate) fn retain_handles(&mut self, named: Vec<TraceId>) -> Result<(), RuntimeError> {
+        let Some(state) = self.continuation.as_mut() else {
+            return Err(RuntimeError::InvalidSnapshot(
+                "only a V10 session holds handles",
+            ));
+        };
+        state.table.retain(named)?;
+        state.collect_above = state.table.len() * COLLECT_GROWTH + COLLECT_SLACK;
+        Ok(())
+    }
+
     /// Opens a tick.
     pub(crate) fn begin_tick(&mut self) -> Result<(), RuntimeError> {
         if let Some(state) = self.continuation.as_mut() {
@@ -553,6 +582,7 @@ impl Continuation {
         Ok(Self {
             tap,
             capture: None,
+            collect_above: COLLECT_SLACK,
             table,
             subjects: SubjectRegistry::bootstrap(HYDROLOGY_SUBJECT_NAMESPACE, hydrology_carriers)?,
             ordinal_tick: 0,

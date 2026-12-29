@@ -426,6 +426,15 @@ impl Runtime {
         if state.advanced_through != self.scheduler.current_time() {
             return Err(RuntimeError::PhaseDesynchronized);
         }
+        // Only a completed tick is collected: the handles of an open one can
+        // still be undone. A refusal means the state names an event the table
+        // lost, so the session cannot go on.
+        if state.traces.handles_overgrown()
+            && let Err(error) = state.collect_handles()
+        {
+            state.failure = Some(error.clone());
+            return Err(error);
+        }
         Ok(())
     }
 

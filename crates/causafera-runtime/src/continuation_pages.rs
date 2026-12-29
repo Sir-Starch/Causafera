@@ -146,6 +146,25 @@ impl RuntimeState {
         }
         Ok(pages)
     }
+
+    /// Drops the handles no saved state would name. A resumed session holds
+    /// exactly the named ones, so nothing a later tick does can need another.
+    pub(crate) fn collect_handles(&mut self) -> Result<(), RuntimeError> {
+        let _cost = causafera_core::cost_profile::span("continuation.collect_handles");
+        let mut data = self.export_without_hydrology();
+        strip(&mut data);
+        let mut named = Vec::new();
+        for &(section, _) in SECTIONS {
+            if section == HYDROLOGY_SECTION_ID {
+                hydrology::visit_references(&self.hydrology, &mut |handle| named.push(handle));
+            } else {
+                references::visit_references(&mut data, section, &mut |handle| {
+                    named.push(*handle);
+                });
+            }
+        }
+        self.traces.retain_handles(named)
+    }
 }
 
 /// Removes what no later tick reads.

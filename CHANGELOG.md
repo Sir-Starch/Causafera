@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P2f bounded handle table
+
+- RUNTIME (experimental): fixed a V10 session keeping every causal handle it issued. Memory grew
+  without bound, about 0.7 MiB per tick on the wet 9-chunk benchmark; it now stays at 74 MiB over
+  1,000 ticks. Saved state is unchanged.
+
 ### Detailed Development: Performance redesign, P7a dense lateral routing
 
 - DOMAINS: hydrology's surface and groundwater routing keep per-cell values in flat arrays instead
