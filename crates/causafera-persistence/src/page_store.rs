@@ -262,6 +262,29 @@ impl PageStore {
             .collect()
     }
 
+    /// Reads and checks every page of the manifest named `root` that is not in
+    /// `verified`, adding it there. Returns how many pages and bytes that was.
+    pub fn verify(
+        &self,
+        root: [u8; 32],
+        verified: &mut BTreeSet<String>,
+    ) -> Result<(u64, u64), PageStoreError> {
+        let (mut pages, mut total) = (0, 0);
+        for (key, digest) in self.manifest(root)? {
+            let name = object_name(key, &digest);
+            if verified.contains(&name) {
+                continue;
+            }
+            let bytes = read_bounded(&self.pages.join(&name), MAX_OBJECT_LEN)?
+                .ok_or(PageStoreError::MissingPage)?;
+            Page::decode(&bytes, key, digest)?;
+            pages += 1;
+            total += bytes.len() as u64;
+            verified.insert(name);
+        }
+        Ok((pages, total))
+    }
+
     /// Every object name the manifests in `roots` reach.
     pub fn reachable(
         &self,

@@ -256,6 +256,7 @@ prefix.
 | Partitioned page layout | Hydrology only: immutable, value and origin pages, per chunk; other domains are section pages |
 | Physical root, change tracking, compression | Not written (P3) |
 | Crash matrix | Process abort and I/O error at sixteen points; power loss not covered |
+| Scrub | Chain from genesis and every checkpoint page; no external witness of the head |
 | `GroupCommit`, input admission | Not written (P4) |
 | Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |
 

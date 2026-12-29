@@ -29,6 +29,7 @@ This project follows a structured changelog format. Each entry includes:
   origin pages. V10 directories written before this change do not open.
 - PERSISTENCE: test-only failpoints and a crash matrix for durable V10 sessions. A directory left
   before its genesis commit now reports that there is no journal.
+- RUNTIME, PERSISTENCE: `DurableSession::save`, `open_report` and `scrub`.
 
 ### Detailed Development: Performance redesign, P2a and P2b witness boundaries
 

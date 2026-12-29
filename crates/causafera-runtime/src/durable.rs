@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use causafera_persistence::{
-    Journal, JournalIdentity, JournalTick, Page, PageStore, PageStoreError, failpoint,
-    page_tree_root,
+    Journal, JournalIdentity, JournalTick, Page, PageStore, PageStoreError, ScrubError,
+    ScrubReport, failpoint, page_tree_root,
 };
 
 use crate::{AuditTap, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary};
@@ -22,10 +22,21 @@ const EMPTY_INPUT_BATCH: &[u8] = b"cf/input-batch/v10/empty";
 /// A durable session builds no witnesses, so every tick commits this digest.
 const NO_AUDIT: &[u8] = b"cf/compact-audit/v10/none";
 
+/// What opening a directory had to read and recompute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenReport {
+    pub checkpoint_tick: u64,
+    pub replayed_ticks: u64,
+    pub pages_read: u64,
+    /// Page payload bytes.
+    pub bytes_read: u64,
+}
+
 pub struct DurableSession {
     runtime: Runtime,
     journal: Journal,
     pages: PageStore,
+    opened: Option<OpenReport>,
     /// Set when memory is ahead of the journal.
     lost: bool,
 }
@@ -58,6 +69,7 @@ impl DurableSession {
             runtime,
             journal,
             pages,
+            opened: None,
             lost: false,
         })
     }
@@ -82,8 +94,14 @@ impl DurableSession {
             return Err(RuntimeError::IncompatibleJournal("it has no checkpoint"));
         };
         let pages = PageStore::open(directory)?;
-        let mut runtime =
-            Runtime::from_continuation_pages(&pages.read(checkpoint.record.continuation_root)?)?;
+        let held = pages.read(checkpoint.record.continuation_root)?;
+        let opened = OpenReport {
+            checkpoint_tick: checkpoint.record.tick,
+            replayed_ticks: replayed.len() as u64,
+            pages_read: held.len() as u64,
+            bytes_read: held.iter().map(|page| page.payload.len() as u64).sum(),
+        };
+        let mut runtime = Runtime::from_continuation_pages(&held)?;
         if runtime.current_time().raw() != checkpoint.record.tick {
             return Err(RuntimeError::IncompatibleJournal(
                 "the checkpoint holds another tick",
@@ -106,8 +124,32 @@ impl DurableSession {
             runtime,
             journal,
             pages,
+            opened: Some(opened),
             lost: false,
         })
+    }
+
+    /// What [`Self::open`] read; `None` for a created session.
+    pub fn open_report(&self) -> Option<OpenReport> {
+        self.opened
+    }
+
+    /// Makes the last committed tick a checkpoint, so that opening replays
+    /// nothing.
+    pub fn save(&mut self) -> Result<(), RuntimeError> {
+        self.check()?;
+        let head = self.journal.head().record;
+        let written = self.pages.write(&self.runtime.continuation_pages()?)?;
+        if written.root != head.continuation_root {
+            return Err(RuntimeError::CommitReplayDiverged { tick: head.tick });
+        }
+        self.journal.checkpoint_head()?;
+        Ok(())
+    }
+
+    /// Checks everything this directory's commits can reach.
+    pub fn scrub(&self, cancel: &mut dyn FnMut() -> bool) -> Result<ScrubReport, ScrubError> {
+        causafera_persistence::scrub(&self.journal, &self.pages, cancel)
     }
 
     /// Commits one tick. When this returns it is durable.

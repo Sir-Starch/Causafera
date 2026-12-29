@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use causafera_persistence::{Journal, JournalError, JournalTick};
+use causafera_persistence::{Journal, JournalError, JournalTick, PageStore, ScrubError};
 use causafera_runtime::{
     ActiveChunkShape, AuditTap, DurableSession, Runtime, RuntimeConfig, RuntimeError,
     hydrology_benchmark_config,
@@ -182,4 +182,85 @@ fn a_lost_checkpoint_page_is_reported() {
     drop(created(&directory, INTERVAL));
     fs::remove_dir_all(directory.0.join("pages")).unwrap();
     assert!(matches!(refusal(&directory), RuntimeError::PageStore(_)));
+}
+
+/// The continuation root each checkpoint of the directory names.
+fn checkpoint_roots(directory: &Directory) -> Vec<(u64, [u8; 32])> {
+    let journal = Journal::open(&directory.0).unwrap();
+    let mut roots = Vec::new();
+    journal
+        .scan(&mut |entry, checkpoint| {
+            if checkpoint {
+                roots.push((entry.record.tick, entry.record.continuation_root));
+            }
+            true
+        })
+        .unwrap();
+    roots
+}
+
+#[test]
+fn a_saved_tick_opens_without_replay() {
+    let directory = Directory::new("saved");
+    let mut session = DurableSession::create(&directory.0, config(), 64).unwrap();
+    for _ in 0..5 {
+        session.advance_tick().unwrap();
+    }
+    drop(session);
+
+    let mut session = DurableSession::open(&directory.0).unwrap();
+    let report = session.open_report().unwrap();
+    assert_eq!((report.checkpoint_tick, report.replayed_ticks), (0, 5));
+    session.save().unwrap();
+    session.save().unwrap();
+    drop(session);
+
+    let session = DurableSession::open(&directory.0).unwrap();
+    let report = session.open_report().unwrap();
+    assert_eq!((report.checkpoint_tick, report.replayed_ticks), (5, 0));
+    assert!(report.pages_read > 0 && report.bytes_read > 0);
+    assert_eq!(session.continuation_root().unwrap(), uninterrupted(5));
+    drop(session);
+    assert_eq!(
+        checkpoint_roots(&directory)
+            .iter()
+            .map(|(tick, _)| *tick)
+            .collect::<Vec<_>>(),
+        vec![0, 5]
+    );
+}
+
+/// Opening reads the newest checkpoint only; a scrub reads everything a commit
+/// can reach.
+#[test]
+fn a_scrub_finds_damage_to_an_old_checkpoint() {
+    let directory = Directory::new("scrub");
+    let session = created(&directory, 7);
+    let report = session.scrub(&mut || false).unwrap();
+    assert!(report.completed);
+    assert_eq!((report.commits, report.checkpoints), (8, 3));
+    assert!(report.pages_verified > 0);
+    assert!(!session.scrub(&mut || true).unwrap().completed);
+    drop(session);
+
+    let roots = checkpoint_roots(&directory);
+    let store = PageStore::open(&directory.0).unwrap();
+    let newest = store.reachable([roots.last().unwrap().1]).unwrap();
+    let only_old = store
+        .reachable([roots[0].1])
+        .unwrap()
+        .difference(&newest)
+        .next()
+        .unwrap()
+        .clone();
+    let object = directory.0.join("pages").join(only_old);
+    let mut bytes = fs::read(&object).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&object, bytes).unwrap();
+
+    let session = DurableSession::open(&directory.0).unwrap();
+    assert!(matches!(
+        session.scrub(&mut || false),
+        Err(ScrubError::Pages { tick: 0, .. })
+    ));
 }

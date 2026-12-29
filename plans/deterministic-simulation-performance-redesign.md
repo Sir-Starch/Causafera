@@ -1657,8 +1657,8 @@ addresses.
 - [ ] P3: in progress (P3f, `88e29db`, paged hydrology); page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution").
 - [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
-  complete, P4c (crash matrix) complete; `GroupCommit`, input admission, scrub and open counters
-  remain.
+  complete, P4c (`55ba0c3`, crash matrix) and P4d (save, open report, scrub) complete;
+  `GroupCommit`, input admission and per-tick write counters remain.
 - [ ] P5–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
@@ -2342,3 +2342,15 @@ matrix cases fail with "the manifest is missing".
 
 What it does not show: an abort keeps the operating system's cache, so power loss, torn sectors and a
 lying `fsync` are not covered. SQLite's own crash safety is relied on, not tested here.
+
+### P4d execution (2026-12-29)
+
+`DurableSession::save` writes the head's page set and marks its row a checkpoint, so that opening
+replays nothing. `open_report` states the checkpoint tick, the replayed ticks and the pages and page
+payload bytes read. `causafera_persistence::scrub` verifies the commit chain from genesis
+(`Journal::scan`) and every page of every checkpoint, each shared object once, and can be cancelled
+between commits. Tests: a saved tick opens with no replay; damage to an object only an old checkpoint
+reaches leaves opening intact and fails the scrub at that checkpoint's tick.
+
+The checkpoint mark is not part of `CommitRoot`: it says where a resume may start, not what happened.
+A scrub cannot detect a journal truncated to an earlier head; that needs a root held elsewhere.

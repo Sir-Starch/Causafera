@@ -362,6 +362,55 @@ impl Journal {
         Ok(entry)
     }
 
+    /// Records that the head's page set is durable, so that a resume may start
+    /// from it.
+    pub fn checkpoint_head(&mut self) -> Result<(), JournalError> {
+        self.connection
+            .execute(
+                "UPDATE commits SET checkpoint = 1 WHERE tick = ?1",
+                params![self.head.record.tick as i64],
+            )
+            .map_err(database("mark a checkpoint"))?;
+        Ok(())
+    }
+
+    /// Visits every commit from genesis in tick order, after checking its place
+    /// in the chain, with whether it is a checkpoint. `visit` returns `false` to
+    /// stop.
+    pub fn scan(
+        &self,
+        visit: &mut dyn FnMut(&JournalEntry, bool) -> bool,
+    ) -> Result<(), JournalError> {
+        let mut statement = self
+            .connection
+            .prepare(&format!(
+                "SELECT {COLUMNS}, checkpoint FROM commits ORDER BY tick"
+            ))
+            .map_err(database("scan the journal"))?;
+        let mut rows = statement.query([]).map_err(database("scan the journal"))?;
+        let mut expected = (0, [0; 32]);
+        while let Some(found) = rows.next().map_err(database("scan the journal"))? {
+            let (entry, checkpoint) = row(found)
+                .and_then(|entry| Ok((entry, found.get::<_, i64>(6)? != 0)))
+                .map_err(database("scan the journal"))?;
+            if (entry.record.tick, entry.predecessor) != expected
+                || self.identity.entry(entry.predecessor, entry.record) != entry
+            {
+                return Err(JournalError::BrokenChain {
+                    tick: entry.record.tick,
+                });
+            }
+            if !visit(&entry, checkpoint) {
+                return Ok(());
+            }
+            expected = (entry.record.tick + 1, entry.commit_root);
+        }
+        if expected != (self.head.record.tick + 1, self.head.commit_root) {
+            return Err(JournalError::BrokenChain { tick: expected.0 });
+        }
+        Ok(())
+    }
+
     /// The newest checkpointed tick followed by every tick after it, with the
     /// chain between them checked.
     pub fn since_checkpoint(&self) -> Result<Vec<JournalEntry>, JournalError> {
