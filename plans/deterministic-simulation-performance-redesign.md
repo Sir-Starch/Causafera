@@ -1671,8 +1671,8 @@ sequence.
   `GroupCommit`, input admission and per-tick write counters remain.
 - [ ] P5: in progress; P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
-- [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (anchor commit without maps)
-  complete (see "P7a execution" and "P7b execution"). Taken before P6:
+- [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (`7c58ed4`, anchor commit without maps)
+  and P7c (kept resolution plan and terrain) complete (see "P7a execution" to "P7c execution"). Taken before P6:
   it depends on P2–P3 contracts and not on the API work.
 - [ ] P6, P8–P11: not started; mandatory dependency gates retained.
 
@@ -2428,3 +2428,17 @@ on the previous code) pins continuation roots and witnesses of three worlds.
 Evidence, same method as P7a, two alternating runs on a machine with other load: wet 9-chunk 29.0 and
 29.7 to 28.2 and 27.2 ms per tick, wet 1-chunk 2.45 to 2.35 ms. The gain is small; each anchored value
 still allocates its key and the table remains an ordered map.
+
+### P7c execution (2026-12-29)
+
+The profile after P7a had two things rebuilt every tick from unchanged inputs: the resolution plan
+(about 4.4 ms on wet 9-chunk) and the resident terrain, regenerated from the world seed. Both are now
+kept by the runtime's hydrology system. `HydrologyPlanCache` (`domains/src/hydrology/plan_cache.rs`)
+holds copies of everything a plan is built from and reuses it only while all compare equal, so there
+are no dependency epochs to maintain; a witnessed or legacy tick still builds its own. Terrain is a
+function of seed and chunk and is regenerated only when either changes.
+
+Evidence: `domains/tests/hydrology_plan_cache.rs` (a rebuild for each changed input, none otherwise,
+every kept-plan tick equal to a fresh one); V10 reference unchanged. Same method as P7a, two
+alternating runs: wet 9-chunk 28.1 and 27.4 to 19.9 and 19.8 ms per tick, wet 1-chunk 2.37 and 2.36
+to 1.71 ms.

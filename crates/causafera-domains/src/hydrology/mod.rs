@@ -16,6 +16,7 @@
 mod evolution;
 mod numeric;
 mod parameters;
+mod plan_cache;
 mod projection;
 mod proposal;
 mod receipts;
@@ -25,6 +26,7 @@ mod resolution;
 pub use evolution::{HydrologyEvolutionModel, allocate_largest_remainder, groundwater_head_mm};
 pub use numeric::{HydrologyForcingAccount, HydrologyNumericTick, HydrologyOrigin};
 pub use parameters::{HYDROLOGY_AGGREGATION_ARITY, HydrologyEvolutionLimits, process, substage};
+pub use plan_cache::HydrologyPlanCache;
 pub use projection::{
     HydrologyCellProjection, HydrologyEdgeProjection, HydrologySubstageProjection,
 };

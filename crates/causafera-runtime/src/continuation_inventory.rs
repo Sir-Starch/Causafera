@@ -205,7 +205,18 @@ const SYSTEMS: &[(&str, &str, &[Field])] = &[
     ("actors/cognition.rs", "ActorCognitionSystem", &[]),
     ("actors/perception.rs", "ActorPerceptionSystem", &[]),
     ("experiment.rs", "ExperimentRecipeManaSourceSystem", &[]),
-    ("hydrology.rs", "HydrologyRuntimeSystem", &[]),
+    (
+        "hydrology.rs",
+        "HydrologyRuntimeSystem",
+        &[
+            ("terrain", DerivedCache, "world seed and resident chunks"),
+            (
+                "plan",
+                DerivedCache,
+                "compared with substrate, boundaries, metrics, levels and policy",
+            ),
+        ],
+    ),
     (
         "mana.rs",
         "ManaEffectsSystem",

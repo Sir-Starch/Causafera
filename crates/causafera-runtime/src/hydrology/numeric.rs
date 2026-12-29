@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use causafera_core::CausalEventProposalKey;
 use causafera_domains::{
     HydrologyEventPlan, HydrologyEvolutionLimits, HydrologyEvolutionModel,
-    HydrologyEvolutionRequest, HydrologyOrigin, HydrologyRepresentationChange, process, substage,
+    HydrologyEvolutionRequest, HydrologyOrigin, HydrologyPlanCache, HydrologyRepresentationChange,
+    process, substage,
 };
 use causafera_geography::{
     HydrologyCarrierKey, HydrologyForcingRecord, HydrologyResolutionState, TerrainChunk,
@@ -28,11 +29,12 @@ pub(super) struct Inputs<'a> {
     pub(super) due: &'a [HydrologyForcingRecord],
     pub(super) resolution: &'a BTreeMap<ChartChunkCoord, HydrologyResolutionState>,
     pub(super) representations: &'a [(HydrologyRepresentationChange, HydrologyEventPlan)],
+    pub(super) plan: &'a mut HydrologyPlanCache,
 }
 
 pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<(), RuntimeError> {
     let hydrology = &state.hydrology;
-    let tick = HydrologyEvolutionModel::advance(
+    let tick = HydrologyEvolutionModel::advance_cached(
         &hydrology.fields,
         HydrologyEvolutionRequest {
             tick: inputs.time.raw(),
@@ -48,6 +50,7 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
             limits: HydrologyEvolutionLimits::default(),
             forcing_origin: state.traces.forcing_origin_identity(),
         },
+        inputs.plan,
     )?;
 
     // One slot for each value that has to be anchored: cell buckets, then edges,

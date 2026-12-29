@@ -31,7 +31,7 @@ use super::{
     HydrologyConstitutiveKey, HydrologyEdgeProjection, HydrologyResolutionPlan,
     HydrologySubstageProjection, allocate_capped, clamp_to_allocatable,
 };
-use super::{HydrologyForcingAccount, HydrologyNumericTick, HydrologyOrigin};
+use super::{HydrologyForcingAccount, HydrologyNumericTick, HydrologyOrigin, HydrologyPlanCache};
 
 /// Whether a run of the solver records why, besides what.
 ///
@@ -341,7 +341,17 @@ impl HydrologyEvolutionModel {
         state: &HydrologyFieldSet,
         request: HydrologyEvolutionRequest<'_>,
     ) -> Result<HydrologyNumericTick, HydrologyError> {
-        Self::advance_inner(state, request, None)
+        Self::advance_inner(state, request, None, None)
+    }
+
+    /// [`Self::advance`], reusing the resolution plan `cache` holds while its
+    /// inputs are unchanged.
+    pub fn advance_cached(
+        state: &HydrologyFieldSet,
+        request: HydrologyEvolutionRequest<'_>,
+        cache: &mut HydrologyPlanCache,
+    ) -> Result<HydrologyNumericTick, HydrologyError> {
+        Self::advance_inner(state, request, None, Some(cache))
     }
 
     /// [`Self::advance`] with the diagnostic copies of
@@ -351,17 +361,18 @@ impl HydrologyEvolutionModel {
         request: HydrologyEvolutionRequest<'_>,
         mut observer: impl FnMut(HydrologySubstageProjection),
     ) -> Result<HydrologyNumericTick, HydrologyError> {
-        Self::advance_inner(state, request, Some(&mut observer))
+        Self::advance_inner(state, request, Some(&mut observer), None)
     }
 
     fn advance_inner(
         state: &HydrologyFieldSet,
         request: HydrologyEvolutionRequest<'_>,
         observer: Option<&mut dyn FnMut(HydrologySubstageProjection)>,
+        cache: Option<&mut HydrologyPlanCache>,
     ) -> Result<HydrologyNumericTick, HydrologyError> {
         let _cost = causafera_core::cost_profile::span("hydrology.advance");
         let tick = request.tick;
-        let run = run::<Unwitnessed>(state, request, observer)?;
+        let run = run::<Unwitnessed>(state, request, observer, cache)?;
 
         let mut cell_origins = Vec::new();
         for (chunk, entries) in &run.work {
@@ -424,7 +435,7 @@ impl HydrologyEvolutionModel {
             after_state,
             after_conveyance,
             conservation,
-        } = run::<Witnessed>(state, request, observer)?;
+        } = run::<Witnessed>(state, request, observer, None)?;
 
         let settlements = accounts
             .into_iter()
@@ -489,6 +500,7 @@ fn run<W: Witnessing>(
     state: &HydrologyFieldSet,
     request: HydrologyEvolutionRequest<'_>,
     mut observer: Option<&mut dyn FnMut(HydrologySubstageProjection)>,
+    cache: Option<&mut HydrologyPlanCache>,
 ) -> Result<Run<W>, HydrologyError> {
     let batch_sequence = state
         .batch_sequence()
@@ -539,13 +551,20 @@ fn run<W: Witnessing>(
         return Err(HydrologyError::ResidencyMismatch);
     }
 
-    let plan = HydrologyResolutionPlan::build(
-        state,
-        request.boundaries,
-        request.metrics,
-        request.resolution,
-        request.resolution_policy,
-    )?;
+    let built;
+    let plan = match cache {
+        Some(cache) => cache.plan(state, &request)?,
+        None => {
+            built = HydrologyResolutionPlan::build(
+                state,
+                request.boundaries,
+                request.metrics,
+                request.resolution,
+                request.resolution_policy,
+            )?;
+            &built
+        }
+    };
 
     let mut work = build_work(state);
     let mut edges = build_edge_work(request.conveyance);
@@ -556,36 +575,36 @@ fn run<W: Witnessing>(
         &mut work,
         state,
         &request,
-        &plan,
+        plan,
         &mut coarse_processes,
         &mut applied_forcing,
     )?;
     observe(&mut observer, substage::FORCING, &work, &edges, &batch);
-    substage_infiltration(&mut batch, &mut work, state, &plan)?;
+    substage_infiltration(&mut batch, &mut work, state, plan)?;
     coarse_vertical_pass(
         &mut batch,
         &mut work,
         state,
-        &plan,
+        plan,
         &mut coarse_processes,
         &COARSE_INFILTRATION,
     )?;
     observe(&mut observer, substage::INFILTRATION, &work, &edges, &batch);
-    substage_percolation(&mut batch, &mut work, state, &plan)?;
+    substage_percolation(&mut batch, &mut work, state, plan)?;
     coarse_vertical_pass(
         &mut batch,
         &mut work,
         state,
-        &plan,
+        plan,
         &mut coarse_processes,
         &COARSE_PERCOLATION,
     )?;
     observe(&mut observer, substage::PERCOLATION, &work, &edges, &batch);
-    substage_evapotranspiration(&mut batch, &mut work, &mut settlements, &plan)?;
+    substage_evapotranspiration(&mut batch, &mut work, &mut settlements, plan)?;
     coarse_evapotranspiration(
         &mut batch,
         &mut work,
-        &plan,
+        plan,
         &mut settlements,
         &mut coarse_processes,
     )?;
@@ -604,7 +623,7 @@ fn run<W: Witnessing>(
         &mut edges,
         state,
         &request,
-        &plan,
+        plan,
         &SURFACE_CHANNEL,
         &mut routing,
     )?;
@@ -621,7 +640,7 @@ fn run<W: Witnessing>(
         &mut edges,
         state,
         &request,
-        &plan,
+        plan,
         &GROUNDWATER_CHANNEL,
         &mut routing,
     )?;
