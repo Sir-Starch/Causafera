@@ -1664,13 +1664,14 @@ sequence.
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
   P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e (`0abf5ff`) complete; P2 is closed
   with the carry-overs of D34. P2f fixed unbounded handle growth (see "P2f execution").
-- [ ] P3: in progress (P3f, `88e29db`, paged hydrology); page tree, page codec and V10 save/resume complete (see "P3a and P3b
+- [ ] P3: in progress (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
+  resolution); page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution").
 - [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
   complete, P4c (`55ba0c3`, crash matrix) and P4d (save, open report, scrub) complete;
   P4e (`2a5936f`) added `GroupCommit`. P4f (`a71dbeb`) added per-tick write
   counters. Input admission remains, deferred until something produces external input.
-- [ ] P5: in progress; P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
+- [ ] P5: in progress; P5b added event, parent and child queries (see "P5b execution"). P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
 - [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (`7c58ed4`, anchor commit without maps)
   P7c (`8c9a8e0`, kept resolution plan and
@@ -2536,3 +2537,23 @@ Milliseconds per tick of a durable `EveryTick` session on tmpfs, 60 ticks after 
 The totals before are from the 200-tick run in P4e and the spans before from a 60-tick run, so the
 columns compare as sizes, not to the last digit. Root hashing is 0.97 ms and unchanged. What is left
 is proportional to the whole continuation each tick; removing it needs change tracking.
+
+### P5b execution (2026-12-29)
+
+`DurableSession::event`, `parents`, `children` and `more_children`
+(`runtime/src/historical_replay/query.rs`) answer from verified replay; one walker serves them and
+`witnesses`, restoring one checkpoint and streaming the ticks after it (`Journal::replay_range`,
+`Journal::entry`). A `QueryBudget` bounds the ticks whose witnesses are rebuilt and the events
+returned. `event` distinguishes found, genesis, absent and cancelled. `parents` lists the causes it
+did not look up. A child search states the last tick it searched completely and claims nothing
+later; its cursor pins the head commit the search began at, so later ticks do not change the answer,
+and a cursor of another history is refused. No derived index exists.
+
+Evidence: against a run that collected every witness, three budgets page the most cited, the longest
+cited across, an uncited and a genesis parent to the same list; cancellation resumes; unreadable
+pages are errors, not empty answers. Planted faults (ignoring the cursor position; claiming a partly
+read tick) each fail the paging test.
+
+Still open in P5: ranges, typed hydrology, thermal and material evidence views, conservation and
+negative evaluations, caching, job deduplication, the eager/lazy comparison of fingerprints. A child
+search replays every tick it covers; its cost has not been measured.

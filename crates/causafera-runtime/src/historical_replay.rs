@@ -4,9 +4,15 @@
 //! replaying from a checkpoint before the tick, and are accepted only if every
 //! replayed tick reproduces the continuation the journal committed.
 
-use causafera_persistence::{Journal, PageStore};
+use std::ops::ControlFlow;
 
-use crate::{Runtime, RuntimeError, Witness};
+use causafera_persistence::{Journal, JournalEntry, PageStore};
+
+use crate::{DurableSession, Runtime, RuntimeError, Witness};
+
+mod query;
+
+pub use query::{ChildCursor, ChildPage, ChildStop, EventLookup, Parents, QueryBudget};
 
 /// The events of one committed tick.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,40 +25,79 @@ pub struct TickWitnesses {
     pub witnesses: Vec<Witness>,
 }
 
-/// `None` if `cancel` answered `true`; it is asked before each replayed tick.
-pub(crate) fn witnesses(
+/// Replays up to `through` and hands `visit` the witnesses of every tick from
+/// `from` on, in address order. `true` if `cancel`, asked before each replayed
+/// tick, answered `true`.
+fn walk(
     journal: &Journal,
     pages: &PageStore,
-    tick: u64,
+    (from, through): (u64, u64),
     cancel: &mut dyn FnMut() -> bool,
-) -> Result<Option<TickWitnesses>, RuntimeError> {
-    let range = journal.replay_of(tick)?;
-    let (Some((checkpoint, replayed)), Some(target)) = (range.split_first(), range.last()) else {
-        return Err(RuntimeError::NoSuchTick { tick });
+    visit: &mut dyn FnMut(&JournalEntry, Vec<Witness>) -> ControlFlow<()>,
+) -> Result<bool, RuntimeError> {
+    let range = journal.replay_range(from, through)?;
+    let Some((checkpoint, replayed)) = range.split_first() else {
+        return Err(RuntimeError::NoSuchTick { tick: through });
     };
     crate::durable::require_applicable(&range)?;
     let mut runtime =
         Runtime::from_continuation_pages(&pages.read(checkpoint.record.continuation_root)?)?;
-    let mut witnesses = Vec::new();
     for entry in replayed {
         if cancel() {
-            return Ok(None);
+            return Ok(true);
         }
-        if entry.record.tick == tick {
-            witnesses = runtime.advance_tick_witnessed()?;
+        let witnesses = if entry.record.tick >= from {
+            Some(runtime.advance_tick_witnessed()?)
         } else {
             runtime.advance_tick()?;
-        }
+            None
+        };
         if runtime.continuation_root()? != entry.record.continuation_root {
             return Err(RuntimeError::CommitReplayDiverged {
                 tick: entry.record.tick,
             });
         }
+        if let Some(witnesses) = witnesses
+            && visit(entry, witnesses).is_break()
+        {
+            break;
+        }
     }
-    Ok(Some(TickWitnesses {
-        tick,
-        commit_root: target.commit_root,
-        replayed_ticks: replayed.len() as u64,
-        witnesses,
-    }))
+    Ok(false)
+}
+
+impl DurableSession {
+    /// Why the committed `tick` happened. The live session is not touched.
+    /// `None` if `cancel` answered `true`.
+    pub fn witnesses(
+        &self,
+        tick: u64,
+        cancel: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<TickWitnesses>, RuntimeError> {
+        self.read_history(|journal, pages| {
+            let mut answer = None;
+            let mut replayed_ticks = 0;
+            let mut counted = || {
+                let cancelled = cancel();
+                replayed_ticks += u64::from(!cancelled);
+                cancelled
+            };
+            walk(
+                journal,
+                pages,
+                (tick, tick),
+                &mut counted,
+                &mut |entry, witnesses| {
+                    answer = Some((entry.commit_root, witnesses));
+                    ControlFlow::Break(())
+                },
+            )?;
+            Ok(answer.map(|(commit_root, witnesses)| TickWitnesses {
+                tick,
+                commit_root,
+                replayed_ticks,
+                witnesses,
+            }))
+        })
+    }
 }

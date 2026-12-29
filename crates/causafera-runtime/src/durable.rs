@@ -16,7 +16,7 @@ use causafera_persistence::{
     PageStoreError, PageWrite, ScrubError, ScrubReport, failpoint, page_tree_root,
 };
 
-use crate::{AuditTap, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary, TickWitnesses};
+use crate::{AuditTap, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary};
 
 /// Ticks between checkpoints unless the creator chooses otherwise.
 pub const DEFAULT_CHECKPOINT_INTERVAL: u64 = 64;
@@ -261,18 +261,6 @@ impl DurableSession {
         Ok(())
     }
 
-    /// Why the committed `tick` happened, rebuilt by replaying it. The live
-    /// session is not touched. `None` if `cancel` answered `true`.
-    pub fn witnesses(
-        &self,
-        tick: u64,
-        cancel: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<TickWitnesses>, RuntimeError> {
-        self.commits()?.read(|journal| {
-            crate::historical_replay::witnesses(journal, &self.pages, tick, cancel)
-        })?
-    }
-
     /// Checks everything this directory's commits can reach.
     pub fn scrub(&self, cancel: &mut dyn FnMut() -> bool) -> Result<ScrubReport, ScrubError> {
         let Some(commits) = &self.commits else {
@@ -309,6 +297,14 @@ impl DurableSession {
     pub fn continuation_root(&self) -> Result<[u8; 32], RuntimeError> {
         self.check()?;
         self.runtime.continuation_root()
+    }
+
+    /// Reads the directory once everything committed is durable.
+    pub(crate) fn read_history<T>(
+        &self,
+        read: impl FnOnce(&Journal, &PageStore) -> Result<T, RuntimeError>,
+    ) -> Result<T, RuntimeError> {
+        self.commits()?.read(|journal| read(journal, &self.pages))?
     }
 
     fn commits(&self) -> Result<&Commits, RuntimeError> {

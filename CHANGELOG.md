@@ -21,6 +21,8 @@ This project follows a structured changelog format. Each entry includes:
   thread (`Durability::Group`), with at most 32 ticks unforced. Forcing every tick stays the default.
 - RUNTIME (experimental): `DurableSession::last_write` reports the rows, pages and bytes written.
 - CORE, RUNTIME: a V10 commit resolves its event references in one pass over the handle table.
+- RUNTIME (experimental): a durable session answers for an event, its causes and, page by page, its
+  effects, from verified replay, stating how far each search looked.
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 

@@ -380,18 +380,32 @@ impl Journal {
         Ok(head)
     }
 
-    /// The commits that rebuild `tick`: the newest checkpoint before it and
-    /// every commit after that one up to `tick`, with the chain between them
-    /// checked. Empty if `tick` has no checkpoint before it.
+    /// The commits that rebuild `tick`: [`Self::replay_range`] of that tick.
     pub fn replay_of(&self, tick: u64) -> Result<Vec<JournalEntry>, JournalError> {
-        if tick > self.head.record.tick {
+        self.replay_range(tick, tick)
+    }
+
+    /// The commits that rebuild the ticks `from..=through`: the newest
+    /// checkpoint before `from` and every commit after that one up to
+    /// `through`, with the chain between them checked. Empty if `from` has no
+    /// checkpoint before it or `through` is past the head.
+    pub fn replay_range(&self, from: u64, through: u64) -> Result<Vec<JournalEntry>, JournalError> {
+        if through > self.head.record.tick || from > through {
             return Ok(Vec::new());
         }
         self.range(
             "tick >= (SELECT MAX(tick) FROM commits WHERE checkpoint = 1 AND tick < ?1)
-             AND tick <= ?1",
-            params![tick as i64],
+             AND tick <= ?2",
+            params![from as i64, through as i64],
         )
+    }
+
+    /// The commit of `tick`, if the journal holds it.
+    pub fn entry(&self, tick: u64) -> Result<Option<JournalEntry>, JournalError> {
+        if tick > self.head.record.tick {
+            return Ok(None);
+        }
+        Ok(self.range("tick = ?1", params![tick as i64])?.pop())
     }
 
     /// Records that the head's page set is durable, so that a resume may start

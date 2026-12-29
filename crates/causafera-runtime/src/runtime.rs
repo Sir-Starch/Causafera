@@ -1298,6 +1298,8 @@ pub enum RuntimeError {
     CommitReplayDiverged { tick: u64 },
     #[error("tick {tick} is not a committed tick that can be replayed")]
     NoSuchTick { tick: u64 },
+    #[error("tick {tick} witnessed no event at that address")]
+    NoSuchEvent { tick: u64 },
     #[error("a tick was not made durable; reopen the session")]
     DurabilityLost,
     #[error("mana physical effect refers to unknown cause {cause}")]

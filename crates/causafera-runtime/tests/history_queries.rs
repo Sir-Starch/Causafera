@@ -1,0 +1,346 @@
+//! Queries over a durable session's history, checked against a run that kept
+//! every witness.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::num::{NonZeroU64, NonZeroUsize};
+use std::path::PathBuf;
+
+use causafera_core::EventAddressV1;
+use causafera_runtime::{
+    ActiveChunkShape, AuditTap, ChildStop, DurableSession, EventLookup, QueryBudget, Runtime,
+    RuntimeConfig, RuntimeError, Witness, hydrology_benchmark_config,
+};
+
+const INTERVAL: u64 = 3;
+const TICKS: u64 = 10;
+
+struct Directory(PathBuf);
+
+impl Directory {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("causafera-queries-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        Self(path)
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn config() -> RuntimeConfig {
+    hydrology_benchmark_config(0, ActiveChunkShape::Line, true, true)
+}
+
+fn session(directory: &Directory) -> DurableSession {
+    let mut session = DurableSession::create(&directory.0, config(), INTERVAL).unwrap();
+    for _ in 0..TICKS {
+        session.advance_tick().unwrap();
+    }
+    session
+}
+
+/// Every witness of every tick, from a run that was watched as it happened.
+struct History(BTreeMap<EventAddressV1, Witness>);
+
+impl History {
+    fn watched() -> Self {
+        let mut runtime = Runtime::new_continuation(config(), AuditTap::None).unwrap();
+        let mut all = BTreeMap::new();
+        for _ in 0..TICKS {
+            for witness in runtime.advance_tick_witnessed().unwrap() {
+                all.insert(witness.address, witness);
+            }
+        }
+        Self(all)
+    }
+
+    fn children(&self, parent: EventAddressV1) -> Vec<Witness> {
+        let mut children: Vec<_> = self
+            .0
+            .values()
+            .filter(|witness| witness.causes.contains(&parent))
+            .cloned()
+            .collect();
+        children.sort_by_key(|witness| (witness.address.completed_tick, witness.address));
+        children
+    }
+
+    /// Parents worth asking about: the most cited, the longest cited across,
+    /// one nothing cites, and one from genesis.
+    fn parents_of_interest(&self) -> Vec<EventAddressV1> {
+        let mut cited = BTreeMap::<EventAddressV1, (usize, u64)>::new();
+        for witness in self.0.values() {
+            for &cause in &witness.causes {
+                let entry = cited.entry(cause).or_default();
+                entry.0 += 1;
+                entry.1 = entry
+                    .1
+                    .max(witness.address.completed_tick - cause.completed_tick);
+            }
+        }
+        let witnessed = |address: &EventAddressV1| address.completed_tick > 0;
+        let most = cited
+            .iter()
+            .filter(|(address, _)| witnessed(address))
+            .max_by_key(|(_, (count, _))| *count)
+            .unwrap();
+        let farthest = cited
+            .iter()
+            .filter(|(address, _)| witnessed(address))
+            .max_by_key(|(_, (_, span))| *span)
+            .unwrap();
+        let leaf = self
+            .0
+            .keys()
+            .find(|address| !cited.contains_key(address))
+            .unwrap();
+        let genesis = cited.keys().find(|address| !witnessed(address)).unwrap();
+        vec![*most.0, *farthest.0, *leaf, *genesis]
+    }
+}
+
+fn budget(ticks: u64, results: usize) -> QueryBudget {
+    QueryBudget {
+        ticks: NonZeroU64::new(ticks).unwrap(),
+        results: NonZeroUsize::new(results).unwrap(),
+    }
+}
+
+/// Every page of a child search, checking that each claims no more than it read.
+fn all_children(
+    session: &DurableSession,
+    parent: EventAddressV1,
+    budget: QueryBudget,
+) -> Vec<Witness> {
+    let mut page = session.children(parent, budget, &mut || false).unwrap();
+    let mut children = Vec::new();
+    // A search that stops going forward must fail rather than run for ever.
+    for _ in 0..1_000 {
+        assert!(page.children.len() <= budget.results.get());
+        assert_eq!(page.through, TICKS);
+        children.extend(page.children);
+        let Some(cursor) = page.next else {
+            assert_eq!(page.stop, ChildStop::Complete);
+            assert_eq!(page.searched_through, TICKS);
+            return children;
+        };
+        assert_ne!(page.stop, ChildStop::Complete);
+        assert!(page.searched_through < TICKS);
+        page = session
+            .more_children(&cursor, budget, &mut || false)
+            .unwrap();
+    }
+    panic!("the search did not finish");
+}
+
+#[test]
+fn an_event_is_found_by_its_address_at_the_commit_that_made_it() {
+    let directory = Directory::new("lookup");
+    let session = session(&directory);
+    let history = History::watched();
+    for witness in history.0.values().step_by(history.0.len() / 12) {
+        let tick = witness.address.completed_tick;
+        let committed = session.witnesses(tick, &mut || false).unwrap().unwrap();
+        assert_eq!(
+            session.event(witness.address, &mut || false).unwrap(),
+            EventLookup::Found {
+                witness: witness.clone(),
+                commit_root: committed.commit_root,
+            }
+        );
+    }
+
+    let real = *history.0.keys().next().unwrap();
+    let absent = EventAddressV1 {
+        operation_ordinal: u32::MAX,
+        ..real
+    };
+    assert_eq!(
+        session.event(absent, &mut || false).unwrap(),
+        EventLookup::Absent
+    );
+    for asked in [
+        session
+            .children(absent, budget(100, 10), &mut || false)
+            .err(),
+        session
+            .parents(absent, budget(100, 10), &mut || false)
+            .err(),
+    ] {
+        assert!(matches!(asked, Some(RuntimeError::NoSuchEvent { .. })));
+    }
+    let genesis = EventAddressV1 {
+        completed_tick: 0,
+        ..real
+    };
+    assert_eq!(
+        session.event(genesis, &mut || false).unwrap(),
+        EventLookup::Genesis
+    );
+    assert_eq!(
+        session.event(real, &mut || true).unwrap(),
+        EventLookup::Cancelled
+    );
+    let later = EventAddressV1 {
+        completed_tick: TICKS + 1,
+        ..real
+    };
+    assert!(matches!(
+        session.event(later, &mut || false),
+        Err(RuntimeError::NoSuchTick { .. })
+    ));
+}
+
+#[test]
+fn the_budget_changes_how_children_are_paged_and_not_which_they_are() {
+    let directory = Directory::new("children");
+    let session = session(&directory);
+    let history = History::watched();
+    let parents = history.parents_of_interest();
+    assert!(history.children(parents[0]).len() > 3);
+    assert!(history.children(parents[2]).is_empty());
+    for parent in parents {
+        let expected = history.children(parent);
+        for budget in [budget(TICKS + 1, 100_000), budget(1, 100_000), budget(4, 3)] {
+            assert_eq!(
+                all_children(&session, parent, budget),
+                expected,
+                "{parent:?} {budget:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_child_search_answers_for_the_head_it_started_at() {
+    let directory = Directory::new("pinned");
+    let mut session = session(&directory);
+    let history = History::watched();
+    let parent = history.parents_of_interest()[1];
+    let budget = budget(2, 100_000);
+    let mut page = session.children(parent, budget, &mut || false).unwrap();
+    let mut children = page.children.clone();
+    for _ in 0..4 {
+        session.advance_tick().unwrap();
+    }
+    for _ in 0..1_000 {
+        let Some(cursor) = page.next else {
+            break;
+        };
+        page = session
+            .more_children(&cursor, budget, &mut || false)
+            .unwrap();
+        assert_eq!(page.through, TICKS);
+        children.extend(page.children.clone());
+    }
+    assert_eq!(children, history.children(parent));
+}
+
+#[test]
+fn a_cancelled_child_search_resumes_where_it_stopped() {
+    let directory = Directory::new("cancel");
+    let session = session(&directory);
+    let history = History::watched();
+    let parent = history.parents_of_interest()[1];
+    let budget = budget(100, 100_000);
+    let mut asked = 0;
+    let first = session
+        .children(parent, budget, &mut || {
+            asked += 1;
+            asked > 4
+        })
+        .unwrap();
+    assert_eq!(first.stop, ChildStop::Cancelled);
+    assert!(first.searched_through < TICKS);
+    let rest = session
+        .more_children(&first.next.unwrap(), budget, &mut || false)
+        .unwrap();
+    assert_eq!(rest.stop, ChildStop::Complete);
+    let children: Vec<_> = first.children.into_iter().chain(rest.children).collect();
+    assert_eq!(children, history.children(parent));
+}
+
+#[test]
+fn a_cursor_of_another_history_is_refused() {
+    let directory = Directory::new("cursor");
+    let other = Directory::new("cursor-other");
+    let first = session(&directory);
+    let mut second = DurableSession::create(
+        &other.0,
+        hydrology_benchmark_config(1, ActiveChunkShape::Area, true, true),
+        INTERVAL,
+    )
+    .unwrap();
+    for _ in 0..TICKS {
+        second.advance_tick().unwrap();
+    }
+    let parent = History::watched().parents_of_interest()[1];
+    let page = first
+        .children(parent, budget(1, 10), &mut || false)
+        .unwrap();
+    assert!(matches!(
+        second.more_children(&page.next.unwrap(), budget(1, 10), &mut || false),
+        Err(RuntimeError::IncompatibleJournal(_))
+    ));
+}
+
+#[test]
+fn the_parents_an_answer_leaves_out_are_listed() {
+    let directory = Directory::new("parents");
+    let session = session(&directory);
+    let history = History::watched();
+    // The event whose causes span the most ticks.
+    let child = history
+        .0
+        .values()
+        .max_by_key(|witness| {
+            let mut ticks: Vec<_> = witness.causes.iter().map(|c| c.completed_tick).collect();
+            ticks.sort_unstable();
+            ticks.dedup();
+            ticks.retain(|&tick| tick > 0);
+            ticks.len()
+        })
+        .unwrap();
+    for ticks in [1, 100] {
+        let parents = session
+            .parents(child.address, budget(ticks, 100_000), &mut || false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(parents.event, *child);
+        for witness in &parents.resolved {
+            assert_eq!(history.0.get(&witness.address), Some(witness));
+        }
+        assert!(parents.genesis.iter().all(|a| a.completed_tick == 0));
+        let mut listed: Vec<_> = parents
+            .resolved
+            .iter()
+            .map(|witness| witness.address)
+            .chain(parents.unresolved.iter().copied())
+            .chain(parents.genesis.iter().copied())
+            .collect();
+        listed.sort_unstable();
+        assert_eq!(listed, child.causes);
+        if ticks > 1 {
+            assert!(parents.unresolved.is_empty());
+        }
+    }
+}
+
+#[test]
+fn history_that_cannot_be_read_is_an_error_and_not_an_empty_answer() {
+    let directory = Directory::new("missing");
+    let session = session(&directory);
+    let parent = History::watched().parents_of_interest()[2];
+    fs::remove_dir_all(directory.0.join("pages")).unwrap();
+    assert!(
+        session
+            .children(parent, budget(100, 10), &mut || false)
+            .is_err()
+    );
+    assert!(session.event(parent, &mut || false).is_err());
+}
