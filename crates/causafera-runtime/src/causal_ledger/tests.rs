@@ -1794,6 +1794,53 @@ fn an_upgrade_refuses_a_bundle_that_lost_ticks_until_it_is_resumed() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A bundle of several sealed segments is carried over, and every one of them
+/// is checked: a byte altered in any refuses the upgrade and leaves no history.
+#[test]
+fn an_upgrade_checks_every_sealed_segment_of_its_source() {
+    let root = std::env::temp_dir().join(format!("causafera-segments-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let source = root.join("v9");
+    {
+        let config =
+            crate::hydrology_benchmark_config(0, crate::ActiveChunkShape::Line, true, true);
+        let mut bundle = Runtime::create_bundle(config, &source, crate::BundleOptions::default())
+            .expect("a bundle");
+        bundle.run_ticks(12).expect("V9 ticks");
+        bundle.save_bundle().expect("saved");
+    }
+    let sealed: Vec<_> = std::fs::read_dir(source.join("segments"))
+        .expect("segments")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| !name.contains("active"))
+        })
+        .collect();
+    assert!(sealed.len() >= 2, "{sealed:?}");
+
+    crate::upgrade_bundle_to_v10(&source, &root.join("v10"), 3).expect("upgraded");
+
+    for segment in &sealed {
+        let intact = std::fs::read(segment).expect("a segment");
+        let mut bytes = intact.clone();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 1;
+        std::fs::write(segment, bytes).expect("damaged");
+        let damaged = files(&source);
+        let destination = root.join("refused");
+        assert!(
+            crate::upgrade_bundle_to_v10(&source, &destination, 3).is_err(),
+            "{segment:?}"
+        );
+        assert_eq!(files(&source), damaged);
+        assert!(files(&destination).is_empty());
+        std::fs::write(segment, intact).expect("restored");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A source written while it is being carried over is refused and leaves no
 /// history, and a proof that was altered anywhere is not read.
 #[test]

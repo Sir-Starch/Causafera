@@ -3268,3 +3268,12 @@ change, so the address is a stable cursor; one from another tick is refused. `hi
 `--after` and prints `next`. The page is cut from the kept tick, so only the first one replays.
 
 RED first: neither the method nor `next` existed. Evidence: `history_queries`, `history_cli`.
+
+### P6l execution: upgrading a segmented bundle (2026-12-30)
+
+`an_upgrade_checks_every_sealed_segment_of_its_source` upgrades a bundle of 12 wet ticks, about
+50 MB in six sealed segments, then alters one byte in each segment in turn: every time the upgrade
+is refused, the source is left as it was and the destination holds nothing. The behaviour already
+held. With the open-time segment identity check removed every case is still refused, so the test
+shows the refusal and not which check makes it. This closes what P6h left untested; a bundle of
+many gigabytes has not been upgraded. Runtime library tests: 222 passed, 0 failed, 2 ignored.
