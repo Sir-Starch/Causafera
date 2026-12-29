@@ -1,0 +1,512 @@
+//! The V10 commit journal: one row per committed tick, chained by
+//! [`CommitDescriptorV10`].
+//!
+//! A row is visible only through a SQLite transaction in WAL mode with full
+//! synchronisation, so a tick is either wholly recorded and durable or absent.
+//! A checkpoint row says that the page set named by that tick's continuation
+//! root was durable before the tick was appended. One process writes a journal
+//! at a time.
+
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use thiserror::Error;
+
+use crate::page_tree::CommitDescriptorV10;
+
+const JOURNAL_FORMAT: u64 = 2;
+const DATABASE: &str = "journal.sqlite";
+const LOCK: &str = "journal.lock";
+
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum JournalError {
+    #[error("journal database failed while trying to {operation}: {message}")]
+    Database {
+        operation: &'static str,
+        message: String,
+    },
+    #[error("journal I/O failed: {message}")]
+    Io {
+        kind: std::io::ErrorKind,
+        message: String,
+    },
+    #[error("another process is writing this journal")]
+    Locked,
+    #[error("a journal already exists here")]
+    Exists,
+    #[error("there is no journal here")]
+    Missing,
+    #[error("unsupported journal format {found}")]
+    UnsupportedFormat { found: u64 },
+    #[error("tick {found} does not follow tick {head}")]
+    NotSuccessor { head: u64, found: u64 },
+    #[error("the commit chain is broken at tick {tick}")]
+    BrokenChain { tick: u64 },
+}
+
+/// What one tick contributes to its commit root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JournalTick {
+    pub tick: u64,
+    pub input_batch: [u8; 32],
+    pub continuation_root: [u8; 32],
+    pub compact_audit: [u8; 32],
+}
+
+/// A recorded tick with its place in the chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JournalEntry {
+    pub record: JournalTick,
+    pub predecessor: [u8; 32],
+    pub commit_root: [u8; 32],
+}
+
+/// What every commit of one journal shares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JournalIdentity {
+    pub executor_recipe: [u8; 32],
+    pub trace_registry: [u8; 32],
+    /// Completed ticks between checkpoints.
+    pub checkpoint_interval: u64,
+}
+
+#[derive(Debug)]
+pub struct Journal {
+    connection: Connection,
+    identity: JournalIdentity,
+    head: JournalEntry,
+    /// Held for the life of the writer; the lock ends with the file handle.
+    _lease: File,
+}
+
+fn database(operation: &'static str) -> impl Fn(rusqlite::Error) -> JournalError {
+    move |error| JournalError::Database {
+        operation,
+        message: error.to_string(),
+    }
+}
+
+fn io(error: std::io::Error) -> JournalError {
+    JournalError::Io {
+        kind: error.kind(),
+        message: error.to_string(),
+    }
+}
+
+fn lease(directory: &Path) -> Result<File, JournalError> {
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(directory.join(LOCK))
+        .map_err(io)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(JournalError::Locked),
+        Err(TryLockError::Error(error)) => Err(io(error)),
+    }
+}
+
+fn connect(directory: &Path) -> Result<Connection, JournalError> {
+    let connection =
+        Connection::open(directory.join(DATABASE)).map_err(database("open the journal"))?;
+    connection
+        .pragma_update(None, "journal_mode", "WAL")
+        .and_then(|()| connection.pragma_update(None, "synchronous", "FULL"))
+        .map_err(database("configure the journal"))?;
+    Ok(connection)
+}
+
+impl JournalIdentity {
+    fn entry(&self, predecessor: [u8; 32], record: JournalTick) -> JournalEntry {
+        let commit_root = CommitDescriptorV10 {
+            predecessor,
+            completed_tick: record.tick,
+            executor_recipe: self.executor_recipe,
+            input_batch: record.input_batch,
+            continuation_root: record.continuation_root,
+            compact_audit: record.compact_audit,
+            trace_registry: self.trace_registry,
+        }
+        .root();
+        JournalEntry {
+            record,
+            predecessor,
+            commit_root,
+        }
+    }
+}
+
+fn insert(connection: &Connection, entry: &JournalEntry, checkpoint: bool) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO commits VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            entry.record.tick as i64,
+            entry.predecessor,
+            entry.record.input_batch,
+            entry.record.continuation_root,
+            entry.record.compact_audit,
+            entry.commit_root,
+            checkpoint,
+        ],
+    )?;
+    Ok(())
+}
+
+fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JournalEntry> {
+    Ok(JournalEntry {
+        record: JournalTick {
+            tick: row.get::<_, i64>(0)? as u64,
+            input_batch: row.get(2)?,
+            continuation_root: row.get(3)?,
+            compact_audit: row.get(4)?,
+        },
+        predecessor: row.get(1)?,
+        commit_root: row.get(5)?,
+    })
+}
+
+const COLUMNS: &str =
+    "tick, predecessor, input_batch, continuation_root, compact_audit, commit_root";
+
+impl Journal {
+    /// Starts a journal at its genesis tick, whose page set must already be
+    /// durable.
+    pub fn create(
+        directory: &Path,
+        identity: JournalIdentity,
+        genesis: JournalTick,
+    ) -> Result<Self, JournalError> {
+        fs::create_dir_all(directory).map_err(io)?;
+        let lease = lease(directory)?;
+        // A creation that stopped before its transaction leaves a database with
+        // no tables, which is not yet a journal.
+        let mut connection = connect(directory)?;
+        let tables: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(database("inspect the journal"))?;
+        if tables != 0 {
+            return Err(JournalError::Exists);
+        }
+        let head = identity.entry([0; 32], genesis);
+        let transaction = connection
+            .transaction()
+            .map_err(database("start the journal"))?;
+        transaction
+            .execute_batch(
+                "CREATE TABLE identity (
+                     id INTEGER PRIMARY KEY CHECK (id = 1),
+                     format INTEGER NOT NULL,
+                     executor_recipe BLOB NOT NULL,
+                     trace_registry BLOB NOT NULL,
+                     checkpoint_interval INTEGER NOT NULL
+                 );
+                 CREATE TABLE commits (
+                     tick INTEGER PRIMARY KEY,
+                     predecessor BLOB NOT NULL,
+                     input_batch BLOB NOT NULL,
+                     continuation_root BLOB NOT NULL,
+                     compact_audit BLOB NOT NULL,
+                     commit_root BLOB NOT NULL,
+                     checkpoint INTEGER NOT NULL
+                 );",
+            )
+            .and_then(|()| {
+                transaction.execute(
+                    "INSERT INTO identity VALUES (1, ?1, ?2, ?3, ?4)",
+                    params![
+                        JOURNAL_FORMAT as i64,
+                        identity.executor_recipe,
+                        identity.trace_registry,
+                        identity.checkpoint_interval as i64,
+                    ],
+                )
+            })
+            .and_then(|_| insert(&transaction, &head, true))
+            .map_err(database("start the journal"))?;
+        transaction
+            .commit()
+            .map_err(database("start the journal"))?;
+        File::open(directory)
+            .and_then(|handle| handle.sync_all())
+            .map_err(io)?;
+        Ok(Self {
+            connection,
+            identity,
+            head,
+            _lease: lease,
+        })
+    }
+
+    /// Opens an existing journal for writing. Only the head is read and checked;
+    /// [`Self::since_checkpoint`] checks the tail a resume replays.
+    pub fn open(directory: &Path) -> Result<Self, JournalError> {
+        if !directory.join(DATABASE).is_file() {
+            return Err(JournalError::Missing);
+        }
+        let lease = lease(directory)?;
+        let connection = connect(directory)?;
+        let (format, identity) = connection
+            .query_row(
+                "SELECT format, executor_recipe, trace_registry, checkpoint_interval
+                 FROM identity WHERE id = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)? as u64,
+                        JournalIdentity {
+                            executor_recipe: row.get(1)?,
+                            trace_registry: row.get(2)?,
+                            checkpoint_interval: row.get::<_, i64>(3)? as u64,
+                        },
+                    ))
+                },
+            )
+            .map_err(database("read the journal identity"))?;
+        if format != JOURNAL_FORMAT {
+            return Err(JournalError::UnsupportedFormat { found: format });
+        }
+        let head = connection
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM commits ORDER BY tick DESC LIMIT 1"),
+                [],
+                row,
+            )
+            .optional()
+            .map_err(database("read the head commit"))?
+            .ok_or(JournalError::BrokenChain { tick: 0 })?;
+        if identity.entry(head.predecessor, head.record) != head {
+            return Err(JournalError::BrokenChain {
+                tick: head.record.tick,
+            });
+        }
+        Ok(Self {
+            connection,
+            identity,
+            head,
+            _lease: lease,
+        })
+    }
+
+    pub fn identity(&self) -> JournalIdentity {
+        self.identity
+    }
+
+    pub fn head(&self) -> JournalEntry {
+        self.head
+    }
+
+    /// Appends the next tick. It is durable when this returns.
+    pub fn append(
+        &mut self,
+        record: JournalTick,
+        checkpoint: bool,
+    ) -> Result<JournalEntry, JournalError> {
+        if self.head.record.tick.checked_add(1) != Some(record.tick) {
+            return Err(JournalError::NotSuccessor {
+                head: self.head.record.tick,
+                found: record.tick,
+            });
+        }
+        let entry = self.identity.entry(self.head.commit_root, record);
+        insert(&self.connection, &entry, checkpoint).map_err(database("append a tick"))?;
+        self.head = entry;
+        Ok(entry)
+    }
+
+    /// The newest checkpointed tick followed by every tick after it, with the
+    /// chain between them checked.
+    pub fn since_checkpoint(&self) -> Result<Vec<JournalEntry>, JournalError> {
+        let mut statement = self
+            .connection
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM commits
+                 WHERE tick >= (SELECT MAX(tick) FROM commits WHERE checkpoint = 1)
+                 ORDER BY tick"
+            ))
+            .map_err(database("read the tail"))?;
+        let entries = statement
+            .query_map([], row)
+            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+            .map_err(database("read the tail"))?;
+        let first = entries
+            .first()
+            .ok_or(JournalError::BrokenChain { tick: 0 })?;
+        let mut previous = (first.record.tick, first.predecessor);
+        for (position, entry) in entries.iter().enumerate() {
+            let follows = position == 0
+                || (entry.record.tick == previous.0 + 1 && entry.predecessor == previous.1);
+            if !follows || self.identity.entry(entry.predecessor, entry.record) != *entry {
+                return Err(JournalError::BrokenChain {
+                    tick: entry.record.tick,
+                });
+            }
+            previous = (entry.record.tick, entry.commit_root);
+        }
+        Ok(entries)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    struct Directory(PathBuf);
+
+    impl Directory {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("causafera-journal-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            Self(path)
+        }
+    }
+
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const IDENTITY: JournalIdentity = JournalIdentity {
+        executor_recipe: [1; 32],
+        trace_registry: [2; 32],
+        checkpoint_interval: 4,
+    };
+
+    fn tick(tick: u64) -> JournalTick {
+        JournalTick {
+            tick,
+            input_batch: [3; 32],
+            continuation_root: [tick as u8 + 10; 32],
+            compact_audit: [4; 32],
+        }
+    }
+
+    fn filled(directory: &Path, ticks: u64) -> Journal {
+        let mut journal = Journal::create(directory, IDENTITY, tick(0)).expect("creates");
+        for number in 1..=ticks {
+            journal
+                .append(tick(number), number % 4 == 0)
+                .expect("appends");
+        }
+        journal
+    }
+
+    #[test]
+    fn a_reopened_journal_returns_the_tail_of_its_last_checkpoint() {
+        let directory = Directory::new("tail");
+        let journal = filled(&directory.0, 6);
+        let head = journal.head();
+        drop(journal);
+        let journal = Journal::open(&directory.0).expect("opens");
+        assert_eq!(journal.identity(), IDENTITY);
+        assert_eq!(journal.head(), head);
+        let tail = journal.since_checkpoint().expect("tail");
+        assert_eq!(
+            tail.iter().map(|entry| entry.record).collect::<Vec<_>>(),
+            vec![tick(4), tick(5), tick(6)]
+        );
+        assert_eq!(tail[2].commit_root, head.commit_root);
+        assert_eq!(tail[1].predecessor, tail[0].commit_root);
+    }
+
+    #[test]
+    fn only_the_next_tick_can_be_appended() {
+        let directory = Directory::new("order");
+        let mut journal = filled(&directory.0, 2);
+        for wrong in [0, 2, 4] {
+            assert_eq!(
+                journal.append(tick(wrong), false),
+                Err(JournalError::NotSuccessor {
+                    head: 2,
+                    found: wrong
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn one_writer_holds_a_journal_and_it_is_not_recreated() {
+        let directory = Directory::new("lease");
+        let journal = filled(&directory.0, 1);
+        assert_eq!(
+            Journal::open(&directory.0).map(drop),
+            Err(JournalError::Locked)
+        );
+        drop(journal);
+        assert_eq!(
+            Journal::create(&directory.0, IDENTITY, tick(0)).map(drop),
+            Err(JournalError::Exists)
+        );
+        let empty = Directory::new("empty");
+        assert_eq!(
+            Journal::open(&empty.0).map(drop),
+            Err(JournalError::Missing)
+        );
+    }
+
+    #[test]
+    fn a_creation_that_stopped_before_its_transaction_can_be_repeated() {
+        let directory = Directory::new("interrupted");
+        fs::create_dir_all(&directory.0).expect("creates");
+        drop(connect(&directory.0).expect("connects"));
+        assert!(Journal::open(&directory.0).is_err());
+        assert_eq!(filled(&directory.0, 1).head().record.tick, 1);
+    }
+
+    #[test]
+    fn an_edited_row_is_a_broken_chain() {
+        for (column, at) in [
+            ("continuation_root", 5),
+            ("predecessor", 6),
+            ("commit_root", 5),
+            ("input_batch", 6),
+        ] {
+            let directory = Directory::new(column);
+            drop(filled(&directory.0, 6));
+            connect(&directory.0)
+                .expect("connects")
+                .execute(
+                    &format!("UPDATE commits SET {column} = ?1 WHERE tick = ?2"),
+                    params![[9_u8; 32], at],
+                )
+                .expect("edits");
+            let outcome = Journal::open(&directory.0)
+                .and_then(|journal| journal.since_checkpoint().map(drop));
+            assert!(
+                matches!(outcome, Err(JournalError::BrokenChain { .. })),
+                "{column}: {outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_deleted_row_is_a_broken_chain_and_another_format_is_refused() {
+        let directory = Directory::new("gap");
+        drop(filled(&directory.0, 6));
+        let connection = connect(&directory.0).expect("connects");
+        connection
+            .execute("DELETE FROM commits WHERE tick = 5", [])
+            .expect("deletes");
+        assert_eq!(
+            Journal::open(&directory.0).and_then(|journal| journal.since_checkpoint()),
+            Err(JournalError::BrokenChain { tick: 6 })
+        );
+        connection
+            .execute("UPDATE identity SET format = 3", [])
+            .expect("edits");
+        assert_eq!(
+            Journal::open(&directory.0).map(drop),
+            Err(JournalError::UnsupportedFormat { found: 3 })
+        );
+    }
+}

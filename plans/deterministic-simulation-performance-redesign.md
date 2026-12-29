@@ -1641,7 +1641,8 @@ boundary than V9 import and is stated as such.
   with the carry-overs of D34.
 - [ ] P3: in progress; page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution").
-- [ ] P4–P11: not started; mandatory dependency gates retained.
+- [ ] P4: in progress; P4a (commit journal) complete (see "P4a execution").
+- [ ] P5–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
 
@@ -2252,3 +2253,21 @@ most bytes are rewritten because a section is one object. A continuation root in
 tick (P4) therefore needs partitioned pages that are encoded only when changed.
 
 Checks, in release: causal-ledger tests (18) pass. Workspace checks follow with the next wave.
+
+### P4a execution (2026-12-29)
+
+`causafera_persistence::Journal` is the durable record of a V10 experiment: one SQLite database
+(`journal.sqlite`, WAL, `synchronous=FULL`) holding the identity (executor recipe, trace registry,
+checkpoint interval) and one row per completed tick with its predecessor, input batch, continuation
+root, compact audit digest and `CommitRoot`. A lock file leases the directory to one writer. Only
+the successor of the head can be appended, the row is durable when `append` returns, and
+`since_checkpoint` returns the newest checkpoint and every later commit after recomputing each
+commit root and predecessor link. A creation interrupted before its transaction can be repeated.
+
+The journal stores no page bytes: a checkpoint is the page set named by that row's continuation
+root, so the caller must make the page set durable before appending the row.
+
+Evidence: 6 journal tests; with the chain check disabled, the edited-row and deleted-row tests fail;
+`cargo test --release -p causafera-persistence --all-features` 145 passed, 0 failed, 1 ignored;
+clippy for the package, fmt and `git diff --check` clean. Not yet covered: process-kill and
+fsync-failure injection, `GroupCommit`, input admission.
