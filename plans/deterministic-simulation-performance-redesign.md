@@ -1646,6 +1646,19 @@ evidence and aggregation node number 1, and restores both afterwards: otherwise 
 on how many ticks had been witnessed before, and the next unwitnessed tick refuses the retained batch
 sequence.
 
+### D38 — P4 closes without input admission; P7 closes on its hydrology acceptance (2026-12-29)
+
+No session accepts external input, so admission, ordering and deduplication would have no caller and
+nothing but invented inputs to test them. They are written with the first producer of such input.
+Every commit records the empty batch and `require_applicable` refuses any other, so a later producer
+cannot slip inputs past them. P5, P6 and P8 read P4 as met.
+
+P7's acceptance speaks of the numeric hydrology path and is met. Two items of its text are not done:
+a tick builds its output anew instead of into a second set of buffers, which costs no page faults
+worth counting (about 27 a tick on the timing runs), and the mana and thermal paths still allocate as
+they did. Those two are now most of a tick's allocations, and mana is about 0.74 ms of a 13 ms wet
+9-chunk tick. They are taken up if a later profile makes them hot.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1667,18 +1680,16 @@ sequence.
 - [ ] P3: in progress (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
   resolution); page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution").
-- [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
-  complete, P4c (`55ba0c3`, crash matrix) and P4d (save, open report, scrub) complete;
-  P4e (`2a5936f`) added `GroupCommit`. P4f (`a71dbeb`) added per-tick write
-  counters. Input admission remains, deferred until something produces external input.
+- [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
+  crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
+  per-tick write counters). Input admission moves to the first input producer (D38).
 - [ ] P5: in progress; P5b (`1c2ebd0`) added event, parent and child queries (see "P5b execution"). P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
-- [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (`7c58ed4`, anchor commit without maps)
-  P7c (`8c9a8e0`, kept resolution plan and
-  terrain), P7d (conveyance without per-edge maps), P7e (`2e83288`, kept conveyance graph and
-  handle order), P7f (`7d725a7`, no allocation per resident cell) and P7g (edges held in vectors) complete
-  (see "P7a execution" to "P7g execution"). Taken before P6:
-  it depends on P2–P3 contracts and not on the API work.
+- [x] P7: P7a (`8ea970c`, dense lateral routing), P7b (`7c58ed4`, anchor commit without maps), P7c
+  (`8c9a8e0`, kept resolution plan and terrain), P7d (conveyance without per-edge maps), P7e
+  (`2e83288`, kept conveyance graph and handle order), P7f (`7d725a7`, no allocation per resident
+  cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
+  for what is left.
 - [ ] P6: in progress; P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8–P11: not started; mandatory dependency gates retained.
 
