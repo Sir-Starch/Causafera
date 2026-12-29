@@ -12,8 +12,12 @@ use crate::page_tree::PageKey;
 const MAGIC: [u8; 4] = *b"CFPG";
 const FORMAT_MAJOR: u16 = 1;
 const PAGE_DOMAIN: &[u8] = b"cf/page/v1";
-/// The only codec so far: the payload as it is.
+/// The payload as it is.
 const CODEC_RAW: u8 = 0;
+/// The payload as one zstd frame, chosen when that is smaller.
+const CODEC_ZSTD: u8 = 1;
+/// Cheap to write; page columns repeat enough that higher levels buy little.
+const ZSTD_LEVEL: i32 = 1;
 
 /// Magic, format, key, schema version, codec, length, digest.
 const HEADER_LEN: usize = 4 + 2 + PageKey::ENCODED_LEN + 2 + 1 + 4 + 32;
@@ -42,6 +46,8 @@ pub enum PageError {
     Truncated,
     #[error("page has bytes after its payload")]
     TrailingBytes,
+    #[error("page payload does not decompress within the page bound")]
+    BadCompression,
     #[error("page payload does not match its digest")]
     DigestMismatch,
     #[error("page is stored under another key")]
@@ -70,15 +76,22 @@ impl Page {
         if length > MAX_PAGE_PAYLOAD {
             return Err(PageError::TooLarge { length });
         }
-        let mut out = Vec::with_capacity(HEADER_LEN + length);
+        let compressed = zstd::bulk::compress(&self.payload, ZSTD_LEVEL)
+            .map_err(|_| PageError::BadCompression)?;
+        let (codec, body) = if compressed.len() < length {
+            (CODEC_ZSTD, &compressed)
+        } else {
+            (CODEC_RAW, &self.payload)
+        };
+        let mut out = Vec::with_capacity(HEADER_LEN + body.len());
         out.extend_from_slice(&MAGIC);
         out.extend_from_slice(&FORMAT_MAJOR.to_le_bytes());
         out.extend_from_slice(&self.key.encode());
         out.extend_from_slice(&self.schema_version.to_le_bytes());
-        out.push(CODEC_RAW);
-        out.extend_from_slice(&(length as u32).to_le_bytes());
+        out.push(codec);
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
         out.extend_from_slice(&self.digest());
-        out.extend_from_slice(&self.payload);
+        out.extend_from_slice(body);
         Ok(out)
     }
 
@@ -98,7 +111,7 @@ impl Page {
         let stored_key = take::<{ PageKey::ENCODED_LEN }>(&mut rest)?;
         let schema_version = u16::from_le_bytes(take(&mut rest)?);
         let [codec] = take(&mut rest)?;
-        if codec != CODEC_RAW {
+        if codec != CODEC_RAW && codec != CODEC_ZSTD {
             return Err(PageError::UnsupportedCodec { found: codec });
         }
         let length = u32::from_le_bytes(take(&mut rest)?) as usize;
@@ -114,13 +127,22 @@ impl Page {
         if stored_key != key.encode() {
             return Err(PageError::KeyMismatch);
         }
-        if stored_digest != digest || page_digest(schema_version, rest) != digest {
+        let payload = if codec == CODEC_ZSTD {
+            let mut payload = zstd::bulk::decompress(rest, MAX_PAGE_PAYLOAD)
+                .map_err(|_| PageError::BadCompression)?;
+            payload.shrink_to_fit();
+            payload
+        } else {
+            rest.to_vec()
+        };
+        // The digest is of what was stored, not of how it was stored.
+        if stored_digest != digest || page_digest(schema_version, &payload) != digest {
             return Err(PageError::DigestMismatch);
         }
         Ok(Self {
             key,
             schema_version,
-            payload: rest.to_vec(),
+            payload,
         })
     }
 }
@@ -183,6 +205,68 @@ mod tests {
                 "byte {index} flipped"
             );
         }
+    }
+
+    /// A page whose payload repeats, as the columns of a chunk do.
+    fn compressible() -> Page {
+        Page {
+            payload: (0..64_u32)
+                .flat_map(|row| [row.to_le_bytes(); 256])
+                .flatten()
+                .collect(),
+            ..page()
+        }
+    }
+
+    #[test]
+    fn a_compressible_page_is_stored_smaller_and_keeps_its_identity() {
+        let page = compressible();
+        let bytes = page.encode().expect("encodes");
+        assert!(bytes.len() < page.payload.len() / 4, "{}", bytes.len());
+        assert_eq!(
+            Page::decode(&bytes, page.key, page.digest()),
+            Ok(page.clone())
+        );
+        assert_eq!(
+            page.digest(),
+            page_digest(page.schema_version, &page.payload)
+        );
+    }
+
+    #[test]
+    fn no_damage_to_a_compressed_page_yields_another_page() {
+        let page = compressible();
+        let bytes = page.encode().expect("encodes");
+        let decode = |bytes: &[u8]| Page::decode(bytes, page.key, page.digest());
+        for length in 0..bytes.len() {
+            assert!(decode(&bytes[..length]).is_err(), "truncated to {length}");
+        }
+        for index in 0..bytes.len() {
+            let mut damaged = bytes.clone();
+            damaged[index] ^= 1;
+            // A bit the frame format does not read may change nothing.
+            if let Ok(read) = decode(&damaged) {
+                assert_eq!(read, page, "byte {index} flipped");
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_that_expands_past_the_page_bound_is_refused() {
+        let page = page();
+        let raw = page.encode().expect("encodes");
+        let bomb = zstd::bulk::compress(&vec![0; MAX_PAGE_PAYLOAD + 1], 1).expect("compresses");
+        // The codec byte, the stored length, then the digest and the frame.
+        let codec_at = HEADER_LEN - 32 - 4 - 1;
+        let mut bytes = raw[..codec_at].to_vec();
+        bytes.push(CODEC_ZSTD);
+        bytes.extend_from_slice(&(bomb.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&page.digest());
+        bytes.extend_from_slice(&bomb);
+        assert_eq!(
+            Page::decode(&bytes, page.key, page.digest()),
+            Err(PageError::BadCompression)
+        );
     }
 
     #[test]

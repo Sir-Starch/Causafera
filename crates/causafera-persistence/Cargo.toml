@@ -19,5 +19,6 @@ serde_json = { workspace = true }
 blake3 = "1"
 rusqlite = { version = "=0.40.1", default-features = false, features = ["bundled", "trace"] }
 thiserror = { workspace = true }
+zstd = { workspace = true }
 
 [dev-dependencies]

@@ -38,6 +38,8 @@ This project follows a structured changelog format. Each entry includes:
 - CORE, RUNTIME: a V10 tick names its events faster on large worlds (wet 81-chunk: 233 to 215 ms).
 - GEOGRAPHY, DOMAINS: hydrology ticks no longer search trees for conveyance neighbours or block
   members (wet 9-chunk V10 tick: about 12.6 to 10.3 ms).
+- PERSISTENCE (experimental): continuation pages are stored compressed (about 6.7x on a wet
+  9-chunk world). No digest or root changes.
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 

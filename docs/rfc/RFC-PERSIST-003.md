@@ -258,11 +258,12 @@ prefix.
 | Commit journal | SQLite chain of `CommitRoot` rows (format 2) in `causafera-persistence` |
 | Durable session | `DurableSession`: every tick committed, checkpoint page sets, replay on open; no external inputs, no audit; `EveryTick` (default) or grouped transactions |
 | Partitioned page layout | Hydrology only: immutable, value and origin pages, per chunk; other domains are section pages |
-| Physical root, change tracking, compression | Not written (P3) |
+| Compression | A page object holds its payload as one zstd frame when that is smaller; digests and roots are of the payload |
+| Physical root, change tracking | Not written (P3) |
 | Crash matrix | Process abort and I/O error at sixteen points; power loss not covered |
 | Scrub | Chain from genesis and every checkpoint page; no external witness of the head |
 | `GroupCommit` | `group_commit::GroupJournal`: one writer thread, one transaction per batch of at most 32 ticks |
-| Input admission | Not written (P4); no producer of external input exists |
+| Input admission | Written with the first producer of external input (plan D38) |
 | Command line | `create`, `open`, `resume`, `history`, `archive verify --full`; no upgrade from V9 (P6) |
 | Historical witnesses | By replay: one tick, one event, its parents, and its children in pages with stated coverage; no typed evidence or cache (P5) |
 | Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |

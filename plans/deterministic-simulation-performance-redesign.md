@@ -1687,7 +1687,7 @@ wake-up certificates) stay in P9.
   with the carry-overs of D34. P2f fixed unbounded handle growth (see "P2f execution").
 - [ ] P3: in progress (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
   resolution); page tree, page codec and V10 save/resume complete (see "P3a and P3b
-  execution" and "P3c execution").
+  execution" and "P3c execution"); P3i compresses stored pages.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
   crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
   per-tick write counters). Input admission moves to the first input producer (D38).
@@ -2712,3 +2712,15 @@ conveyance, vertical passes and receiver application, parallel delta application
 (tiles are chunks), and the CPU, allocation and NUMA report. Each of those stages writes shared
 accumulators in canonical order; splitting them per chunk is the work a further attempt at the gate
 would start with.
+
+### P3i execution (2026-12-29)
+
+A page object now holds its payload as one zstd frame (level 1) when that is shorter, under codec 1;
+raw objects written earlier still read. The page digest is of the payload, so no digest or root
+moves. Decompression is bounded by the page payload limit. Tests: a repeating page is stored in under
+a quarter of its size; no truncation or flipped byte yields another page; a frame that expands past
+the bound is refused. `zstd` and `zstd-sys` came from the local registry cache.
+
+Measured once on wet 9-chunk pages after 40 ticks, release: 4.69 MB of payload stored in 0.70 MB,
+5.6 ms to encode and 3.7 ms to decode. Pages are encoded when a checkpoint is written, not for the
+per-tick root.

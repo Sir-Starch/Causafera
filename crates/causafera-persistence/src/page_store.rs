@@ -392,9 +392,13 @@ mod tests {
         let mut damaged = intact.clone();
         *damaged.last_mut().expect("bytes") ^= 1;
         fs::write(&object, &damaged).expect("damages");
+        // The last byte belongs to the compressed frame, which may notice
+        // first.
         assert!(matches!(
             store.read(root),
-            Err(PageStoreError::Page(PageError::DigestMismatch))
+            Err(PageStoreError::Page(
+                PageError::DigestMismatch | PageError::BadCompression
+            ))
         ));
         let repaired = store.write(&pages).expect("writes");
         assert_eq!((repaired.written_pages, repaired.reused_pages), (1, 1));
