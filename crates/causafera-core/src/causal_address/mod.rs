@@ -45,6 +45,8 @@ pub enum CausalAddressError {
     DuplicateOperation(u32, u32),
     #[error("operation {1} of producer {0} is not registered")]
     UnknownOperation(u32, u32),
+    #[error("handle {0} is out of order or past the next one")]
+    HandleOutOfOrder(u64),
     #[error("two events share one place in the canonical order")]
     DuplicateAddress,
     #[error("an event belongs to a different tick than its batch")]

@@ -343,6 +343,16 @@ impl Journal {
         self.identity
     }
 
+    /// The tick the journal begins at: zero unless its history was upgraded from
+    /// another.
+    pub fn first_tick(&self) -> Result<u64, JournalError> {
+        let first: i64 = self
+            .connection
+            .query_row("SELECT MIN(tick) FROM commits", [], |row| row.get(0))
+            .map_err(database("read the first tick"))?;
+        Ok(first as u64)
+    }
+
     pub fn head(&self) -> JournalEntry {
         self.head
     }
@@ -425,7 +435,7 @@ impl Journal {
         Ok(())
     }
 
-    /// Visits every commit from genesis in tick order, after checking its place
+    /// Visits every commit from the first in tick order, after checking its place
     /// in the chain, with whether it is a checkpoint. `visit` returns `false` to
     /// stop.
     pub fn scan(
@@ -439,12 +449,15 @@ impl Journal {
             ))
             .map_err(database("scan the journal"))?;
         let mut rows = statement.query([]).map_err(database("scan the journal"))?;
-        let mut expected = (0, [0; 32]);
+        // The first commit has no predecessor, whatever its tick: a chain that
+        // lost its beginning starts at one that has.
+        let mut expected: Option<(u64, [u8; 32])> = None;
         while let Some(found) = rows.next().map_err(database("scan the journal"))? {
             let (entry, checkpoint) = row(found)
                 .and_then(|entry| Ok((entry, found.get::<_, i64>(6)? != 0)))
                 .map_err(database("scan the journal"))?;
-            if (entry.record.tick, entry.predecessor) != expected
+            let (tick, predecessor) = expected.unwrap_or((entry.record.tick, [0; 32]));
+            if (entry.record.tick, entry.predecessor) != (tick, predecessor)
                 || self.identity.entry(entry.predecessor, entry.record) != entry
             {
                 return Err(JournalError::BrokenChain {
@@ -454,10 +467,12 @@ impl Journal {
             if !visit(&entry, checkpoint) {
                 return Ok(());
             }
-            expected = (entry.record.tick + 1, entry.commit_root);
+            expected = Some((entry.record.tick + 1, entry.commit_root));
         }
-        if expected != (self.head.record.tick + 1, self.head.commit_root) {
-            return Err(JournalError::BrokenChain { tick: expected.0 });
+        if expected != Some((self.head.record.tick + 1, self.head.commit_root)) {
+            return Err(JournalError::BrokenChain {
+                tick: expected.map_or(0, |(tick, _)| tick),
+            });
         }
         Ok(())
     }
@@ -619,6 +634,34 @@ mod tests {
             Some(JournalError::Missing)
         );
         assert_eq!(filled(&directory.0, 1).head().record.tick, 1);
+    }
+
+    /// A history that goes on from another begins at that one's last tick.
+    #[test]
+    fn a_chain_may_begin_after_tick_zero_but_not_lose_its_beginning() {
+        let directory = Directory::new("late-start");
+        let mut journal = Journal::create(&directory.0, IDENTITY, tick(7)).expect("creates");
+        for next in 8..=9 {
+            journal.append(tick(next), false).expect("appends");
+        }
+        assert_eq!(journal.first_tick(), Ok(7));
+        let mut walked = Vec::new();
+        journal
+            .scan(&mut |entry, _| {
+                walked.push(entry.record.tick);
+                true
+            })
+            .expect("an unbroken chain");
+        assert_eq!(walked, [7, 8, 9]);
+
+        connect(&directory.0)
+            .expect("connects")
+            .execute("DELETE FROM commits WHERE tick = 7", [])
+            .expect("deletes");
+        assert_eq!(
+            journal.scan(&mut |_, _| true),
+            Err(JournalError::BrokenChain { tick: 8 })
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ use causafera_core::EventAddressV1;
 use causafera_persistence::{Journal, PageStore};
 
 use super::walk;
+use crate::event_order::LEGACY_PRODUCER_ID;
 use crate::{DurableSession, RuntimeError, Witness};
 
 /// What one answer may spend. Replaying from the checkpoint before a tick is
@@ -28,6 +29,12 @@ pub enum EventLookup {
         commit_root: [u8; 32],
     },
     /// The address is of the genesis state, whose events have no witnesses.
+    /// The address is of an event of the V9 history this one was upgraded from,
+    /// which only that history can show.
+    Legacy {
+        trace: u64,
+        tick: u64,
+    },
     Genesis,
     /// The tick is committed and witnessed nothing at this address.
     Absent,
@@ -44,6 +51,8 @@ pub struct Parents {
     pub unresolved: Vec<EventAddressV1>,
     /// Causes in the genesis state.
     pub genesis: Vec<EventAddressV1>,
+    /// Causes in the V9 history this one was upgraded from.
+    pub legacy: Vec<EventAddressV1>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,8 +129,9 @@ impl DurableSession {
                 parent,
                 through: head.record.tick,
                 through_root: head.commit_root,
-                // Genesis is not replayed: its children are in later ticks.
-                tick: parent.completed_tick.max(1),
+                // The first commit is a state and is not replayed: the children
+                // of anything at or before it are in later ticks.
+                tick: parent.completed_tick.max(journal.first_tick()? + 1),
                 after: None,
             };
             search(journal, pages, &start, budget, cancel)
@@ -154,6 +164,12 @@ fn event(
     cancel: &mut dyn FnMut() -> bool,
 ) -> Result<EventLookup, RuntimeError> {
     let tick = address.completed_tick;
+    if address.stable_producer_id == LEGACY_PRODUCER_ID {
+        return Ok(EventLookup::Legacy {
+            trace: address.stable_subject_id,
+            tick,
+        });
+    }
     if tick == 0 {
         return Ok(EventLookup::Genesis);
     }
@@ -191,17 +207,20 @@ fn parents(
     let event = match event(journal, pages, address, cancel)? {
         EventLookup::Found { witness, .. } => witness,
         EventLookup::Cancelled => return Ok(None),
-        EventLookup::Genesis | EventLookup::Absent => {
+        EventLookup::Genesis | EventLookup::Absent | EventLookup::Legacy { .. } => {
             return Err(RuntimeError::NoSuchEvent {
                 tick: address.completed_tick,
             });
         }
     };
     // Causes are in address order, so each tick's are adjacent.
-    let (genesis, witnessed): (Vec<_>, Vec<_>) = event
+    let (legacy, causes): (Vec<_>, Vec<_>) = event
         .causes
         .iter()
         .copied()
+        .partition(|cause| cause.stable_producer_id == LEGACY_PRODUCER_ID);
+    let (genesis, witnessed): (Vec<_>, Vec<_>) = causes
+        .into_iter()
         .partition(|cause| cause.completed_tick == 0);
     let mut resolved = Vec::new();
     let mut unresolved = Vec::new();
@@ -242,6 +261,7 @@ fn parents(
         resolved,
         unresolved,
         genesis,
+        legacy,
     }))
 }
 

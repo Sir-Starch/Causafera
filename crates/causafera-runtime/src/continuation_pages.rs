@@ -125,6 +125,11 @@ impl RuntimeState {
                 "only a V10 session has continuation pages",
             ));
         };
+        self.pages_over(table)
+    }
+
+    /// The pages of this state with its references resolved by `table`.
+    pub(crate) fn pages_over(&self, table: &CausalHandleTable) -> Result<Vec<Page>, RuntimeError> {
         let exported = causafera_core::cost_profile::span("continuation.export");
         let mut data = self.export_without_hydrology();
         strip(&mut data);
@@ -155,6 +160,12 @@ impl RuntimeState {
     /// exactly the named ones, so nothing a later tick does can need another.
     pub(crate) fn collect_handles(&mut self) -> Result<(), RuntimeError> {
         let _cost = causafera_core::cost_profile::span("continuation.collect_handles");
+        let named = self.named_references();
+        self.traces.retain_handles(named)
+    }
+
+    /// Every event a saved state would name, repeats included.
+    pub(crate) fn named_references(&self) -> Vec<TraceId> {
         let mut data = self.export_without_hydrology();
         strip(&mut data);
         let mut named = Vec::new();
@@ -167,7 +178,7 @@ impl RuntimeState {
                 });
             }
         }
-        self.traces.retain_handles(named)
+        named
     }
 }
 

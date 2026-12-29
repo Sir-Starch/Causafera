@@ -32,6 +32,10 @@ This project follows a structured changelog format. Each entry includes:
   on another thread while the session commits further ticks.
 - OBSERVER (experimental): a V10 session answers `ScopedFieldRaster`, a field raster whose events are
   named by address, and advertises no legacy query kind.
+- RUNTIME, CLI (experimental): `upgrade-to-v10` carries a V9 bundle on as a V10 history that computes
+  what the V9 run would have, leaving the bundle unwritten; `upgrade-proof` says what it was made
+  from.
+- PERSISTENCE: a commit chain may begin after tick zero; its first commit must have no predecessor.
 - CLI (experimental): `create --history-format v10`, `open`, `resume`, `history` and
   `archive verify --full` for V10 histories.
 - GEOGRAPHY, CORE: a wet 9-chunk V10 tick went from about 17.2 to 13.6 ms by keeping the conveyance

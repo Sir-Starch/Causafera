@@ -100,6 +100,37 @@ pub struct DurableSession {
 }
 
 impl DurableSession {
+    #[cfg(test)]
+    pub(crate) fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
+    /// Starts a journal in `directory` at a state already encoded, whose tick is
+    /// its genesis. Returns that commit's root.
+    pub(crate) fn start_from(
+        directory: &Path,
+        identity_runtime: &Runtime,
+        pages: &[Page],
+        checkpoint_interval: u64,
+    ) -> Result<[u8; 32], RuntimeError> {
+        if checkpoint_interval == 0 {
+            return Err(RuntimeError::IncompatibleJournal(
+                "the checkpoint interval is zero",
+            ));
+        }
+        let pending = Journal::reserve(directory)?;
+        let written = PageStore::open(directory)?.write(pages)?;
+        let journal = pending.start(
+            JournalIdentity {
+                executor_recipe: executor_recipe(identity_runtime)?,
+                trace_registry: crate::event_order::v10_trace_registry_digest(),
+                checkpoint_interval,
+            },
+            record(identity_runtime.current_time().raw(), written.root),
+        )?;
+        Ok(journal.head().commit_root)
+    }
+
     /// A new world in a directory that holds no journal.
     pub fn create(
         directory: &Path,

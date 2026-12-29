@@ -1675,6 +1675,16 @@ what a full audit of the same run recorded. A V10 batch now starts at one whethe
 witnessed, as its addresses do; V9 keeps its running number. Node numbers are evidence only: no
 page, root or later tick reads them.
 
+### D41 — an upgrade keeps V9 numbers and names them by a legacy producer (2026-12-29)
+
+The upgraded handle table holds the V9 trace numbers themselves (`restore_sparse`), so the state is
+carried over without rewriting one reference. Pages hold addresses, so a legacy reference is an
+address of producer `LEGACY_PRODUCER_ID` carrying the V9 tick, kind and trace number, not the RFC's
+tagged `CausalRef`: one reference form in pages instead of two. The producer is outside the ordering
+registry, so the registry digest and existing V10 histories are unchanged. No prefix-block manifest
+is built: opening a V10 history reads nothing of the bundle, and only the bundle answers for what it
+recorded. The source is copied before it is opened, because opening a bundle may write it.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -2817,3 +2827,24 @@ and refuse trace fields, a short event list and an index past the table.
 The TypeScript codec and the desktop application do not use it: the application runs V9 sessions.
 Still open in P6: V10 world summary and explanation views, `upgrade-to-v10` with its proof, and
 summary provenance.
+
+### P6e execution (2026-12-29)
+
+`upgrade-to-v10 --source <bundle> --path <new>` (`runtime/src/upgrade.rs`) copies the bundle, opens
+the copy with the V9 reader, addresses every event the state names and writes that state as the first
+commit of a V10 journal at the bundle's last tick, with a proof: a digest over the source's files,
+the fork tick, the count of inherited references and the first commit root. `history event` answers
+`legacy` for an inherited address, `parents` lists inherited causes apart and `children` searches
+from the fork.
+
+Evidence: over the production loop and a wet world, the upgraded session equals the uninterrupted V9
+run section by section at the fork and at every later tick, inherited references naming the V9 tick,
+kind and number and later ones the addresses of a full V10 run; descent from the mana anchor agrees
+with a walk of the V9 history for every named event; the source's files are unchanged. A planted
+fault in the descent flags survived the section comparison and is caught by the direct one. `archive
+verify` refused the first upgraded history: the chain check required tick zero.
+
+Not established: the upgrade verifies the checkpoint, the replayed tail and every record it reads,
+not every segment of the bundle; only V9 bundles are accepted, not the V8 single-file snapshot, which
+`resume --migrate-to` turns into a bundle first. No test covers a bundle that lost ticks, a source
+written during the upgrade, or a large bundle.

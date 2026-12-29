@@ -1332,6 +1332,8 @@ pub enum RuntimeError {
     Journal(#[from] causafera_persistence::JournalError),
     #[error("the journal cannot be resumed: {0}")]
     IncompatibleJournal(&'static str),
+    #[error("the bundle cannot be upgraded: {0}")]
+    Upgrade(String),
     #[error("replaying tick {tick} from the checkpoint did not reproduce its commit")]
     CommitReplayDiverged { tick: u64 },
     #[error("tick {tick} is not a committed tick that can be replayed")]

@@ -310,3 +310,47 @@ fn resolving_in_one_pass_answers_as_resolving_one_at_a_time() {
         );
     }
 }
+
+/// A table over handles issued elsewhere keeps their numbers and goes on after
+/// them.
+#[test]
+fn a_sparse_table_keeps_the_handles_it_is_given() {
+    let held = |raw| TraceId::new(raw);
+    let mut table = CausalHandleTable::restore_sparse(
+        [
+            (held(3), address(0), false),
+            (held(8), address(1), true),
+            (held(9), address(2), false),
+        ],
+        20,
+        Some(held(8)),
+    )
+    .unwrap();
+    assert_eq!(table.len(), 3);
+    assert_eq!(table.address(held(8)), Some(address(1)));
+    assert_eq!(table.address(held(4)), None);
+    assert_eq!(table.anchor(), Some(held(8)));
+    assert!(table.descends_from_anchor(held(8)));
+    assert!(!table.descends_from_anchor(held(9)));
+    assert_eq!(table.next_handle(), 20);
+    let next = table.commit(address(3), &[held(8)]).unwrap();
+    assert_eq!(next, held(20));
+    assert!(table.descends_from_anchor(next));
+
+    let entry = |raw, ordinal| (held(raw), address(ordinal), false);
+    for (entries, next, anchor) in [
+        (vec![entry(5, 0), entry(5, 1)], 9, None),
+        (vec![entry(5, 0), entry(4, 1)], 9, None),
+        (vec![entry(5, 0)], 5, None),
+        (vec![entry(5, 0), entry(6, 0)], 9, None),
+        // An anchor must be held and marked as its own descendant.
+        (vec![entry(5, 0)], 9, Some(held(5))),
+        (vec![(held(5), address(0), true)], 9, Some(held(6))),
+        (vec![(held(5), address(0), true)], 9, None),
+    ] {
+        assert!(
+            CausalHandleTable::restore_sparse(entries.clone(), next, anchor).is_err(),
+            "{entries:?} {next} {anchor:?}"
+        );
+    }
+}

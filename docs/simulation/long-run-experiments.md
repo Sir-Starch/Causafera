@@ -75,8 +75,7 @@ store unless `run --history` names a bundle.
 ### Experimental V10 histories
 
 A V10 history is a directory with a commit journal (`journal.sqlite`) and the pages of its
-checkpoints. It is experimental: no V9 bundle is converted to it, and it does not keep why anything
-happened. The reasons are recomputed by replay when asked.
+checkpoints. It is experimental, and it does not keep why anything happened. The reasons are recomputed by replay when asked.
 
 ```text
 cargo run -p causafera-cli -- create --history-format v10 --path run.v10 --seed 42 --ticks 1000
@@ -98,6 +97,18 @@ tick 0 belongs to the genesis state, which has no events to show. `children` rep
 `searched_through` and `complete`: with `complete=false`, later ticks may hold further effects, and
 raising `--max-ticks` or `--limit` searches further. Every command opens the directory as its only
 writer, so it is refused while another process is using it.
+
+A V9 bundle can be carried on as a new V10 history:
+
+```bash
+cargo run -p causafera-cli -- upgrade-to-v10 --source run.bundle --path run.v10
+cargo run -p causafera-cli -- upgrade-proof --path run.v10
+```
+
+The bundle is copied and only the copy is opened, so it needs as much free space as the bundle
+takes, and nothing may write it meanwhile. The history begins at the bundle's last tick. Events from
+before it are answered as `status=legacy` with their V9 trace number: why they happened is in the
+bundle, not in the history. A bundle that lost ticks in a crash must be resumed first.
 
 ## Bounded material-surface diagnostic
 

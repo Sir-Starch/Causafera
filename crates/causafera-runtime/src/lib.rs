@@ -67,6 +67,7 @@ pub use causal_ledger::{
     MaterialGateEvidence, ThermalReservoirEvidence, ThermalTransferEvidence, TickEvidence, Witness,
 };
 mod continuation_pages;
+mod upgrade;
 pub use config::*;
 pub use digests::*;
 pub use durable::*;
@@ -95,3 +96,4 @@ pub use snapshot_sections::*;
 pub use snapshots::*;
 pub(crate) use thermal::*;
 pub(crate) use tick_transaction::*;
+pub use upgrade::{UpgradeProof, upgrade_bundle_to_v10};

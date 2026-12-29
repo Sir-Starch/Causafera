@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use causafera_core::EventAddressV1;
 use causafera_runtime::{
     ChildStop, DEFAULT_CHECKPOINT_INTERVAL, Durability, DurableSession, EventLookup, QueryBudget,
-    RuntimeConfig, Witness,
+    RuntimeConfig, UpgradeProof, Witness, upgrade_bundle_to_v10,
 };
 use clap::{Args, Subcommand, ValueEnum};
 
@@ -38,6 +38,18 @@ pub struct CreateArgs {
     checkpoint_interval: u64,
     #[arg(long, value_enum, default_value_t = DurabilityArg::Group)]
     durability: DurabilityArg,
+}
+
+#[derive(Args)]
+pub struct UpgradeArgs {
+    /// The V9 bundle directory to go on from.
+    #[arg(long)]
+    source: PathBuf,
+    /// A directory that does not exist yet or is empty.
+    #[arg(long)]
+    path: PathBuf,
+    #[arg(long, default_value_t = DEFAULT_CHECKPOINT_INTERVAL)]
+    checkpoint_interval: u64,
 }
 
 #[derive(Subcommand)]
@@ -149,6 +161,34 @@ pub fn create(args: &CreateArgs) -> Result<(), CliError> {
     Ok(())
 }
 
+pub fn upgrade(args: &UpgradeArgs) -> Result<(), CliError> {
+    let proof = upgrade_bundle_to_v10(&args.source, &args.path, args.checkpoint_interval)?;
+    println!(
+        "upgrade_status=upgraded format=v10 path={} {}",
+        args.path.display(),
+        proof_text(&proof),
+    );
+    Ok(())
+}
+
+pub fn upgrade_proof(path: &Path) -> Result<(), CliError> {
+    match UpgradeProof::read(path)? {
+        Some(proof) => println!("upgraded=true {}", proof_text(&proof)),
+        None => println!("upgraded=false"),
+    }
+    Ok(())
+}
+
+fn proof_text(proof: &UpgradeProof) -> String {
+    format!(
+        "fork_tick={} legacy_references={} source_digest={} first_commit={}",
+        proof.fork_tick,
+        proof.legacy_references,
+        hex(&proof.source_digest),
+        hex(&proof.first_commit_root),
+    )
+}
+
 pub fn open(path: &Path) -> Result<(), CliError> {
     let session = DurableSession::open(path)?;
     let read = session.open_report();
@@ -241,6 +281,9 @@ pub fn query(query: &HistoryQuery) -> Result<(), CliError> {
                     }
                 }
                 EventLookup::Genesis => println!("status=genesis"),
+                EventLookup::Legacy { trace, tick } => {
+                    println!("status=legacy trace={trace} tick={tick}");
+                }
                 EventLookup::Absent => println!("status=absent"),
                 EventLookup::Cancelled => return Err(CliError::QueryCancelled),
             }
@@ -257,14 +300,18 @@ pub fn query(query: &HistoryQuery) -> Result<(), CliError> {
             for cause in &parents.genesis {
                 println!("genesis_cause={}", address_text(*cause));
             }
+            for cause in &parents.legacy {
+                println!("legacy_cause={}", address_text(*cause));
+            }
             for cause in &parents.unresolved {
                 println!("unresolved_cause={}", address_text(*cause));
             }
             println!(
-                "causes={} resolved={} genesis={} unresolved={}",
+                "causes={} resolved={} genesis={} legacy={} unresolved={}",
                 parents.event.causes.len(),
                 parents.resolved.len(),
                 parents.genesis.len(),
+                parents.legacy.len(),
                 parents.unresolved.len(),
             );
         }

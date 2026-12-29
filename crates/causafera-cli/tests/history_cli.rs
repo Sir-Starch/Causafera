@@ -215,6 +215,61 @@ fn the_evidence_of_a_tick_names_events_the_tick_lists() {
 }
 
 #[test]
+fn a_v9_bundle_is_upgraded_and_goes_on() {
+    let temp = TempDir::new("upgrade");
+    let source = temp.join("v9");
+    let path = temp.join("v10");
+    succeeded(&["run", "--seed", "3", "--ticks", "5", "--history", &source]);
+
+    let upgraded = succeeded(&["upgrade-to-v10", "--source", &source, "--path", &path]);
+    assert_eq!(field(&upgraded, "fork_tick"), "5");
+    let proof = succeeded(&["upgrade-proof", "--path", &path]);
+    for key in [
+        "source_digest",
+        "fork_tick",
+        "legacy_references",
+        "first_commit",
+    ] {
+        assert_eq!(field(&proof, key), field(&upgraded, key), "{key}");
+    }
+    let resumed = succeeded(&["resume", "--path", &path, "--ticks", "3"]);
+    assert_eq!(field(&resumed, "tick"), "8");
+
+    // Something the upgraded history did cites something it inherited.
+    let listed = succeeded(&[
+        "history", "tick", "--path", &path, "--tick", "6", "--limit", "100000",
+    ]);
+    let cited = fields(&listed, "event").into_iter().find_map(|event| {
+        let shown = succeeded(&["history", "event", "--path", &path, "--event", event]);
+        fields(&shown, "cause")
+            .into_iter()
+            .find(|cause| cause.split('.').nth(1) == Some("4294967294"))
+            .map(|cause| (event.to_owned(), cause.to_owned()))
+    });
+    let (event, cause) = cited.expect("an inherited cause");
+    let inherited = succeeded(&["history", "event", "--path", &path, "--event", &cause]);
+    assert_eq!(field(&inherited, "status"), "legacy");
+    assert_eq!(field(&inherited, "trace"), cause.split('.').nth(3).unwrap());
+    let parents = succeeded(&["history", "parents", "--path", &path, "--event", &event]);
+    assert!(fields(&parents, "legacy_cause").contains(&cause.as_str()));
+
+    let verified = succeeded(&["archive", "verify", "--full", "--path", &path]);
+    assert_eq!(field(&verified, "archive_status"), "verified");
+    // The first commit, at tick five, and three ticks.
+    assert_eq!(field(&verified, "commits"), "4");
+
+    // The bundle still opens, and a history that was not upgraded has no proof.
+    succeeded(&["resume", "--path", &source, "--ticks", "0"]);
+    failed(&["upgrade-to-v10", "--source", &source, "--path", &path]);
+    let fresh = temp.join("fresh");
+    create(&fresh, "1", "group");
+    assert_eq!(
+        field(&succeeded(&["upgrade-proof", "--path", &fresh]), "upgraded"),
+        "false"
+    );
+}
+
+#[test]
 fn what_cannot_be_answered_is_refused() {
     let temp = TempDir::new("refusals");
     let path = temp.join("history");

@@ -84,6 +84,14 @@ pub enum Commands {
         #[arg(long)]
         migrate_to: Option<String>,
     },
+    /// Carry a V9 bundle on as a new experimental V10 history. The bundle is
+    /// only read.
+    UpgradeToV10(history::UpgradeArgs),
+    /// Say what an upgraded V10 history was made from.
+    UpgradeProof {
+        #[arg(long)]
+        path: std::path::PathBuf,
+    },
     /// Create an experimental V10 history, run it and save it.
     Create(history::CreateArgs),
     /// Open a V10 history, verify it and report what that read.
@@ -238,6 +246,8 @@ fn run() -> Result<(), CliError> {
             }
         }
         Commands::Create(args) => history::create(&args)?,
+        Commands::UpgradeToV10(args) => history::upgrade(&args)?,
+        Commands::UpgradeProof { path } => history::upgrade_proof(&path)?,
         Commands::Open { path } => history::open(&path)?,
         Commands::History { query } => history::query(&query)?,
         Commands::Archive { command } => history::archive(&command)?,

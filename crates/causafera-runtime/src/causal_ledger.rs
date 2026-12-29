@@ -24,7 +24,8 @@ use causafera_geography::{HydrologyCarrierKey, HydrologyCellKey};
 use causafera_types::{EventKindId, SimulationTime, TraceId};
 
 use crate::event_order::{
-    DERIVED_EVENT_KINDS, GENESIS_PRODUCER_ID, HYDROLOGY_PRODUCER_ID, v10_producer_of,
+    DERIVED_EVENT_KINDS, GENESIS_PRODUCER_ID, HYDROLOGY_PRODUCER_ID, LEGACY_PRODUCER_ID,
+    v10_producer_of,
 };
 use crate::pattern_history::trace_descends_from;
 use crate::{RuntimeError, RuntimeState};
@@ -282,6 +283,74 @@ impl CausalLedger {
         }
         self.continuation = Some(Box::new(state));
         Ok(())
+    }
+
+    /// The table a V9 state's references resolve in once it goes on as V10.
+    /// Each keeps its number, so the state is carried over unchanged, and is
+    /// addressed by what the V9 history records of it.
+    pub(crate) fn legacy_table(
+        &self,
+        mut named: Vec<TraceId>,
+        anchor: Option<TraceId>,
+    ) -> Result<CausalHandleTable, RuntimeError> {
+        named.extend(anchor);
+        named.sort_unstable();
+        named.dedup();
+        let record = |trace| {
+            self.store
+                .event(trace)?
+                .ok_or(RuntimeError::InvalidSnapshot(
+                    "the legacy history lacks an event the state names",
+                ))
+        };
+        // Whether each visited event descends from the anchor. Shared by every
+        // name, so no part of the history is walked twice.
+        let mut descends = BTreeMap::<TraceId, bool>::new();
+        let mut entries = Vec::with_capacity(named.len());
+        for trace in named {
+            let mut pending = vec![trace];
+            while let Some(&candidate) = pending.last() {
+                let answer = match anchor {
+                    _ if descends.contains_key(&candidate) => None,
+                    Some(anchor) if candidate > anchor => {
+                        let causes = record(candidate)?.causes().to_vec();
+                        let unknown = causes
+                            .iter()
+                            .copied()
+                            .filter(|cause| !descends.contains_key(cause))
+                            .collect::<Vec<_>>();
+                        if !unknown.is_empty() {
+                            pending.extend(unknown);
+                            continue;
+                        }
+                        Some(causes.iter().any(|cause| descends[cause]))
+                    }
+                    // Nothing committed before an event can descend from it.
+                    anchor => Some(anchor == Some(candidate)),
+                };
+                if let Some(answer) = answer {
+                    descends.insert(candidate, answer);
+                }
+                pending.pop();
+            }
+            let event = record(trace)?;
+            let kind = event.kind().raw();
+            let address = EventAddressV1 {
+                completed_tick: event.time().raw(),
+                stable_producer_id: LEGACY_PRODUCER_ID,
+                operation_schema_id: u32::try_from(kind)
+                    .map_err(|_| RuntimeError::UnaddressedEvent { kind })?,
+                stable_subject_id: trace.raw(),
+                operation_ordinal: 0,
+                substage: 0,
+            };
+            entries.push((trace, address, descends[&trace]));
+        }
+        Ok(CausalHandleTable::restore_sparse(
+            entries,
+            self.store.next_trace_id(),
+            anchor,
+        )?)
     }
 
     /// Whether ticks may skip building witnesses.

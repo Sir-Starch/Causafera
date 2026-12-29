@@ -1384,6 +1384,180 @@ fn a_scoped_raster_is_the_legacy_raster_with_addresses() {
     assert!(drawn.values().all(|&events| events > 0), "{drawn:?}");
 }
 
+/// Every file below `root`, by relative path.
+fn files(root: &std::path::Path) -> BTreeMap<std::path::PathBuf, [u8; 32]> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(directory).expect("a directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let bytes = std::fs::read(&path).expect("a file");
+                let name = path.strip_prefix(root).expect("below").to_path_buf();
+                found.insert(name, *blake3::hash(&bytes).as_bytes());
+            }
+        }
+    }
+    found
+}
+
+/// A V9 bundle carried on as V10 computes what the V9 run goes on to compute,
+/// and names what it inherited by its V9 number.
+#[test]
+fn an_upgraded_bundle_goes_on_as_the_v9_run_does() {
+    // Events other than the anchor itself that descend from it, so that the
+    // comparison of descent does not pass on the anchor alone.
+    let mut descendants = 0;
+    for (name, config, before, after) in [
+        ("loop", sourced(production_loop_config(7)), 4_u64, 4_u64),
+        (
+            "wet",
+            sourced(support_hydrology::wet_runtime_config()),
+            3,
+            3,
+        ),
+    ] {
+        let root =
+            std::env::temp_dir().join(format!("causafera-upgrade-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let source = root.join("v9");
+        let destination = root.join("v10");
+        {
+            let mut bundle =
+                Runtime::create_bundle(config.clone(), &source, crate::BundleOptions::default())
+                    .expect("a bundle");
+            bundle.run_ticks(before).expect("V9 ticks");
+            bundle.save_bundle().expect("saved");
+        }
+        let untouched = files(&source);
+
+        let proof = crate::upgrade_bundle_to_v10(&source, &destination, 3).expect("upgraded");
+        assert_eq!(files(&source), untouched, "{name}: the source changed");
+        assert_eq!(proof.fork_tick, before);
+        assert!(proof.legacy_references > 0);
+        assert_eq!(
+            crate::UpgradeProof::read(&destination).expect("read"),
+            Some(proof)
+        );
+        assert!(!destination.join("upgrade-staging").exists());
+
+        let mut legacy = Runtime::new(config.clone()).expect("V9");
+        let mut full = Runtime::new_continuation(config.clone(), AuditTap::Full).expect("full");
+        for _ in 0..before {
+            legacy.tick().expect("V9 tick");
+            full.advance_tick().expect("audited tick");
+        }
+        let fork = legacy.state.lock().expect("state").traces.next_trace_id();
+        {
+            let state = legacy.state.lock().expect("state");
+            let anchor = state.latest_mana_trace;
+            let named = state.named_references();
+            let table = state
+                .traces
+                .legacy_table(named.clone(), anchor)
+                .expect("a table");
+            for handle in named {
+                let expected =
+                    anchor.is_some_and(|anchor| trace_descends_from(&state.traces, handle, anchor));
+                assert_eq!(table.descends_from_anchor(handle), expected, "{handle:?}");
+                descendants += usize::from(expected && anchor != Some(handle));
+            }
+        }
+        let mut upgraded = crate::DurableSession::open(&destination).expect("opened");
+        for tick in 0..=after {
+            if tick > 0 {
+                legacy.tick().expect("V9 tick");
+                full.advance_tick().expect("audited tick");
+                upgraded.advance_tick().expect("V10 tick");
+            }
+            let legacy = legacy.state.lock().expect("state");
+            let full = full.state.lock().expect("state");
+            let found = upgraded.runtime().state.lock().expect("state");
+            let expected_name = |trace: TraceId| {
+                if trace.raw() < fork {
+                    let record = legacy.traces.event(trace).expect("read").expect("recorded");
+                    format!(
+                        "{:?}",
+                        causafera_core::EventAddressV1 {
+                            completed_tick: record.time().raw(),
+                            stable_producer_id: crate::event_order::LEGACY_PRODUCER_ID,
+                            operation_schema_id: record.kind().raw() as u32,
+                            stable_subject_id: trace.raw(),
+                            operation_ordinal: 0,
+                            substage: 0,
+                        }
+                    )
+                } else {
+                    format!("{:?}", full.traces.address(trace).expect("a held handle"))
+                }
+            };
+            let expected = without_forcing_input(&projection(&legacy, &expected_name));
+            let actual = without_forcing_input(&projection(&found, &|trace| {
+                format!("{:?}", found.traces.address(trace).expect("a held handle"))
+            }));
+            assert_same_sections(tick, name, &expected, &actual);
+        }
+
+        // What the history inherited is named, not replayed.
+        let session = upgraded;
+        let inherited = (before + 1..=before + after)
+            .flat_map(|tick| {
+                session
+                    .witnesses(tick, &mut || false)
+                    .expect("witnessed")
+                    .expect("not cancelled")
+                    .witnesses
+            })
+            .find_map(|witness| {
+                witness
+                    .causes
+                    .iter()
+                    .find(|cause| {
+                        cause.stable_producer_id == crate::event_order::LEGACY_PRODUCER_ID
+                    })
+                    .map(|cause| (witness.address, *cause))
+            });
+        let (child, cause) = inherited.expect("a later event cites an inherited one");
+        assert_eq!(
+            session.event(cause, &mut || false).expect("answered"),
+            crate::EventLookup::Legacy {
+                trace: cause.stable_subject_id,
+                tick: cause.completed_tick,
+            }
+        );
+        let budget = crate::QueryBudget {
+            ticks: std::num::NonZeroU64::new(64).unwrap(),
+            results: std::num::NonZeroUsize::new(1_000_000).unwrap(),
+        };
+        let parents = session
+            .parents(child, budget, &mut || false)
+            .expect("answered")
+            .expect("not cancelled");
+        assert!(parents.legacy.contains(&cause));
+        assert!(parents.unresolved.is_empty(), "{:?}", parents.unresolved);
+        let children = session
+            .children(cause, budget, &mut || false)
+            .expect("answered");
+        assert_eq!(children.stop, crate::ChildStop::Complete);
+        assert!(children.children.iter().any(|held| held.address == child));
+        assert!(matches!(
+            session.witnesses(before, &mut || false),
+            Err(RuntimeError::NoSuchTick { .. })
+        ));
+        drop(session);
+
+        // Nothing is overwritten.
+        assert!(matches!(
+            crate::upgrade_bundle_to_v10(&source, &destination, 3),
+            Err(RuntimeError::Upgrade(_))
+        ));
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+    assert!(descendants > 0, "no state named a descendant of the anchor");
+}
+
 /// Every tick issues handles, and a saved session keeps only those its state
 /// names. A running one must not keep the rest for ever.
 #[test]

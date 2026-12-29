@@ -70,30 +70,49 @@ impl CausalHandleTable {
         entries: impl IntoIterator<Item = (EventAddressV1, bool)>,
         anchor: Option<usize>,
     ) -> Result<Self, CausalAddressError> {
+        let entries = entries
+            .into_iter()
+            .enumerate()
+            .map(|(position, (address, descends))| {
+                (TraceId::new(position as u64), address, descends)
+            })
+            .collect::<Vec<_>>();
+        let next = entries.len() as u64;
+        let anchor = anchor.map(|position| TraceId::new(position as u64));
+        Self::restore_sparse(entries, next, anchor)
+    }
+
+    /// A table over handles issued elsewhere, which keep their numbers: entries
+    /// strictly ascending by handle, and `next` past every one of them.
+    pub fn restore_sparse(
+        entries: impl IntoIterator<Item = (TraceId, EventAddressV1, bool)>,
+        next: u64,
+        anchor: Option<TraceId>,
+    ) -> Result<Self, CausalAddressError> {
         let mut table = Self::new();
         let mut seen = BTreeSet::new();
-        for (address, descends) in entries {
+        for (handle, address, descends) in entries {
             if !seen.insert(address) {
                 return Err(CausalAddressError::DuplicateEntry);
             }
             if descends && anchor.is_none() {
                 return Err(CausalAddressError::InvalidAnchor);
             }
+            if handle.raw() < table.issued || handle.raw() >= next {
+                return Err(CausalAddressError::HandleOutOfOrder(handle.raw()));
+            }
             table.entries.push((
-                TraceId::new(table.issued),
+                handle,
                 HandleEntry {
                     address,
                     anchor_epoch: u64::from(descends),
                     cited: false,
                 },
             ));
-            table.issued = table
-                .issued
-                .checked_add(1)
-                .ok_or(CausalAddressError::HandlesExhausted)?;
+            table.issued = handle.raw() + 1;
         }
-        if let Some(position) = anchor {
-            let handle = TraceId::new(position as u64);
+        table.issued = next;
+        if let Some(handle) = anchor {
             // The anchor is its own descendant.
             if table
                 .entry(handle)

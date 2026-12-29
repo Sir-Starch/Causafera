@@ -27,6 +27,11 @@ pub const DERIVED_EVENT_KINDS: [u64; 3] = [
     crate::HYDROLOGY_COARSE_INPUT_AGGREGATE_EVENT_KIND,
 ];
 
+/// Events of the V9 history an upgraded session inherited. No V10 tick commits
+/// one, so it is in no ordering registry: its address is its V9 tick and kind,
+/// with the V9 trace number as the subject.
+pub const LEGACY_PRODUCER_ID: u32 = u32::MAX - 1;
+
 /// Hydrology's producer identifier.
 pub(crate) const HYDROLOGY_PRODUCER_ID: u32 = 11;
 
