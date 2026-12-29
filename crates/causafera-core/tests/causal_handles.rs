@@ -256,3 +256,57 @@ fn a_table_is_not_rebuilt_from_entries_that_contradict_each_other() {
         Err(CausalAddressError::InvalidAnchor)
     );
 }
+
+#[test]
+fn resolving_in_one_pass_answers_as_resolving_one_at_a_time() {
+    let mut table = CausalHandleTable::new();
+    let mut handles = vec![table.commit(address(0), &[]).unwrap()];
+    for ordinal in 1..600 {
+        // Two interleaved chains, so only one can descend from the anchor.
+        let parents = match handles.len() {
+            1 => Vec::new(),
+            held => vec![handles[held - 2]],
+        };
+        handles.push(table.commit(address(ordinal), &parents).unwrap());
+        if ordinal == 300 {
+            table.move_anchor(handles[handles.len() - 1]).unwrap();
+        }
+    }
+    // Gaps both shorter and longer than a walk steps over.
+    let held: Vec<TraceId> = handles
+        .iter()
+        .copied()
+        .filter(|handle| handle.raw() % 5 != 0 && !(200..260).contains(&handle.raw()))
+        .collect();
+    table.retain(held.iter().copied().rev()).unwrap();
+
+    let sparse: Vec<TraceId> = held.iter().copied().step_by(37).collect();
+    let ends = vec![held[0], held[held.len() - 2]];
+    for asked in [held.clone(), sparse, ends, Vec::new()] {
+        let mut answered = Vec::new();
+        table
+            .resolve_ascending(&asked, |handle, address, descends| {
+                answered.push((handle, Some(address), descends));
+            })
+            .unwrap();
+        let one_at_a_time: Vec<_> = asked
+            .iter()
+            .map(|&handle| {
+                (
+                    handle,
+                    table.address(handle),
+                    table.descends_from_anchor(handle),
+                )
+            })
+            .collect();
+        assert_eq!(answered, one_at_a_time);
+        assert!(asked.len() < 2 || answered.iter().any(|(_, _, descends)| *descends));
+    }
+
+    for unknown in [0, 220, 5000] {
+        assert_eq!(
+            table.resolve_ascending(&[held[0], TraceId::new(unknown)], |_, _, _| {}),
+            Err(CausalAddressError::UnknownHandle(unknown))
+        );
+    }
+}

@@ -100,12 +100,7 @@ impl Writer<'_> {
         Ok(payload(&entries, &body))
     }
 
-    fn whole(
-        &mut self,
-        kind: u16,
-        write: impl Fn(&mut LittleEndianEncoder<'_>, &mut Reference<'_>),
-    ) -> Result<(), RuntimeError> {
-        let payload = self.body(write)?;
+    fn whole(&mut self, kind: u16, payload: Vec<u8>) -> Result<(), RuntimeError> {
         push_slices(&mut self.pages, key(kind), LAYOUT_VERSION, &payload)
     }
 
@@ -113,9 +108,8 @@ impl Writer<'_> {
         &mut self,
         kind: u16,
         chunk: ChartChunkCoord,
-        write: impl Fn(&mut LittleEndianEncoder<'_>, &mut Reference<'_>),
+        payload: Vec<u8>,
     ) -> Result<(), RuntimeError> {
-        let payload = self.body(write)?;
         if payload.len() > MAX_PAGE_PAYLOAD {
             return Err(RuntimeError::InvalidSnapshot("a chunk page is too large"));
         }
@@ -126,6 +120,13 @@ impl Writer<'_> {
         });
         Ok(())
     }
+}
+
+/// The content of a page that refers to no event, which one pass writes.
+fn unreferenced(write: impl FnOnce(&mut LittleEndianEncoder<'_>)) -> Vec<u8> {
+    let mut body = Vec::new();
+    write(&mut LittleEndianEncoder::new(&mut body));
+    payload(&[], &body)
 }
 
 /// Visits every handle [`encode`] writes, without encoding anything.
@@ -199,7 +200,7 @@ pub(super) fn encode(
         anchored,
         pages: Vec::new(),
     };
-    writer.whole(HEAD, |enc, reference| {
+    let head = writer.body(|enc, reference| {
         encode_bool(enc, *enabled);
         if !enabled {
             // A disabled state still holds the placeholder a continuation
@@ -210,23 +211,29 @@ pub(super) fn encode(
             encode_hydrology_forcing(enc, forcing, reference);
         }
     })?;
+    writer.whole(HEAD, head)?;
     if !enabled {
         return Ok(writer.pages);
     }
-    writer.whole(BOUNDARIES, |enc, _| {
-        encode_hydrology_boundaries(enc, boundaries);
-    })?;
-    writer.whole(REGISTRY, |enc, _| encode_hydrology_registry(enc, registry))?;
+    writer.whole(
+        BOUNDARIES,
+        unreferenced(|enc| encode_hydrology_boundaries(enc, boundaries)),
+    )?;
+    writer.whole(
+        REGISTRY,
+        unreferenced(|enc| encode_hydrology_registry(enc, registry)),
+    )?;
 
     for (&chunk, field) in fields.fields() {
-        writer.chunk(CELL_VALUES, chunk, |enc, _| {
+        let values = unreferenced(|enc| {
             for cell in field.cells() {
                 write_storage(enc, cell.storage());
                 enc.write_fixed(&cell.forcing_input_fingerprint().bytes());
                 write_storage(enc, cell.last_change_before());
             }
-        })?;
-        writer.chunk(CELL_ORIGINS, chunk, |enc, reference| {
+        });
+        writer.chunk(CELL_VALUES, chunk, values)?;
+        let origins = writer.body(|enc, reference| {
             for cell in field.cells() {
                 for origin in [
                     cell.surface_last_change(),
@@ -238,11 +245,13 @@ pub(super) fn encode(
                 }
             }
         })?;
-        writer.chunk(SUBSTRATE, chunk, |enc, _| {
+        writer.chunk(CELL_ORIGINS, chunk, origins)?;
+        let substrate = unreferenced(|enc| {
             for ground in field.substrate() {
                 encode_hydrology_substrate(enc, ground);
             }
-        })?;
+        });
+        writer.chunk(SUBSTRATE, chunk, substrate)?;
     }
 
     let mut edges = BTreeMap::<ChartChunkCoord, Vec<&HydrologyConveyanceEdge>>::new();
@@ -250,7 +259,7 @@ pub(super) fn encode(
         edges.entry(key.low().chunk()).or_default().push(edge);
     }
     for (chunk, edges) in edges {
-        writer.chunk(EDGE_VALUES, chunk, |enc, _| {
+        let values = unreferenced(|enc| {
             enc.write_u64(edges.len() as u64);
             for edge in &edges {
                 encode_hydrology_cell(enc, edge.key().low());
@@ -262,12 +271,14 @@ pub(super) fn encode(
                 enc.write_u64(edge.inlet_capacity_per_tick().get());
                 enc.write_u64(edge.last_change_before().get());
             }
-        })?;
-        writer.chunk(EDGE_ORIGINS, chunk, |enc, reference| {
+        });
+        writer.chunk(EDGE_VALUES, chunk, values)?;
+        let origins = writer.body(|enc, reference| {
             for edge in &edges {
                 enc.write_u64(reference(edge.last_change()));
             }
         })?;
+        writer.chunk(EDGE_ORIGINS, chunk, origins)?;
     }
     Ok(writer.pages)
 }

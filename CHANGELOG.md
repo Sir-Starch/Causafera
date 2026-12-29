@@ -20,6 +20,7 @@ This project follows a structured changelog format. Each entry includes:
 - PERSISTENCE, RUNTIME (experimental): `DurableSession` can commit ticks in batches on a writer
   thread (`Durability::Group`), with at most 32 ticks unforced. Forcing every tick stays the default.
 - RUNTIME (experimental): `DurableSession::last_write` reports the rows, pages and bytes written.
+- CORE, RUNTIME: a V10 commit resolves its event references in one pass over the handle table.
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 

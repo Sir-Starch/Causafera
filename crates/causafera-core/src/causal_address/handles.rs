@@ -26,6 +26,9 @@ struct HandleEntry {
     cited: bool,
 }
 
+/// How many entries a walk steps over before it searches for the next handle.
+const SEEK_AFTER: u32 = 8;
+
 /// What a tick in flight has to undo if it is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Journal {
@@ -229,6 +232,35 @@ impl CausalHandleTable {
                 .is_some_and(|entry| entry.anchor_epoch == self.anchor_epoch)
     }
 
+    /// Answers [`Self::address`] and [`Self::descends_from_anchor`] for each of
+    /// `ascending`, which must strictly increase, in one pass over the table.
+    /// A handle that is not held, or is out of order, is reported as unknown.
+    pub fn resolve_ascending(
+        &self,
+        ascending: &[TraceId],
+        mut visit: impl FnMut(TraceId, EventAddressV1, bool),
+    ) -> Result<(), CausalAddressError> {
+        let Some(&first) = ascending.first() else {
+            return Ok(());
+        };
+        let mut walk = self.entries.range(first..).peekable();
+        for &handle in ascending {
+            let mut steps = 0;
+            while walk.next_if(|(held, _)| **held < handle).is_some() {
+                steps += 1;
+                if steps == SEEK_AFTER {
+                    walk = self.entries.range(handle..).peekable();
+                }
+            }
+            let Some((_, entry)) = walk.next_if(|(held, _)| **held == handle) else {
+                return Err(CausalAddressError::UnknownHandle(handle.raw()));
+            };
+            let descends = self.anchor.is_some() && entry.anchor_epoch == self.anchor_epoch;
+            visit(handle, entry.address, descends);
+        }
+        Ok(())
+    }
+
     /// Drops every entry that is neither listed nor the anchor. Handles are never
     /// reissued. A listed handle that is not held is refused and nothing is
     /// dropped: it means a reference outlived its entry.
@@ -239,12 +271,19 @@ impl CausalHandleTable {
         if self.journal.is_some() {
             return Err(CausalAddressError::Transaction);
         }
-        let mut keep = live.into_iter().collect::<BTreeSet<_>>();
-        for &handle in &keep {
-            self.entry(handle)?;
+        let mut keep = live.into_iter().collect::<Vec<_>>();
+        keep.sort_unstable();
+        keep.dedup();
+        self.resolve_ascending(&keep, |_, _, _| {})?;
+        if let Some(anchor) = self.anchor
+            && let Err(position) = keep.binary_search(&anchor)
+        {
+            keep.insert(position, anchor);
         }
-        keep.extend(self.anchor);
-        self.entries.retain(|handle, _| keep.contains(handle));
+        // `BTreeMap::retain` visits in ascending order.
+        let mut keep = keep.into_iter().peekable();
+        self.entries
+            .retain(|handle, _| keep.next_if_eq(handle).is_some());
         Ok(())
     }
 

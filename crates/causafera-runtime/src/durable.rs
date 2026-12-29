@@ -325,6 +325,7 @@ impl DurableSession {
     fn commit(&mut self, tick: u64) -> Result<(), RuntimeError> {
         failpoint::reach("tick.computed").map_err(PageStoreError::from)?;
         let pages: Vec<Page> = self.runtime.continuation_pages()?;
+        let cost = causafera_core::cost_profile::span("durable.root");
         let checkpoint = tick.is_multiple_of(self.checkpoint_interval);
         let (root, written) = if checkpoint {
             let written = self.pages.write(&pages)?;
@@ -337,6 +338,8 @@ impl DurableSession {
             };
             (page_tree_root(&digests), row_only)
         };
+        drop(cost);
+        let _cost = causafera_core::cost_profile::span("durable.journal");
         match self.commits.as_mut() {
             Some(Commits::Direct(journal)) => {
                 journal.append(record(tick, root), checkpoint)?;

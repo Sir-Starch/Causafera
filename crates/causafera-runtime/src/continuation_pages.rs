@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use causafera_core::{CausalAddressError, CausalHandleTable, CausalTraceSnapshot, EventAddressV1};
+use causafera_core::{CausalHandleTable, CausalTraceSnapshot, EventAddressV1};
 use causafera_persistence::{
     MAX_PAGE_PAYLOAD, Page, PageKey, PageStore, PageWrite, PersistenceError, page_tree_root,
 };
@@ -125,8 +125,10 @@ impl RuntimeState {
                 "only a V10 session has continuation pages",
             ));
         };
+        let exported = causafera_core::cost_profile::span("continuation.export");
         let mut data = self.export_without_hydrology();
         strip(&mut data);
+        drop(exported);
         // Descent is relative to the anchor the state names.
         let anchored = data.physical_counters.latest_mana_trace.is_some()
             && table.anchor() == data.physical_counters.latest_mana_trace;
@@ -137,9 +139,11 @@ impl RuntimeState {
                 continue;
             }
             if section == HYDROLOGY_SECTION_ID {
+                let _cost = causafera_core::cost_profile::span("continuation.hydrology");
                 pages.extend(hydrology::encode(&self.hydrology, table, anchored)?);
                 continue;
             }
+            let _cost = causafera_core::cost_profile::span("continuation.sections");
             let dictionary = localise(&mut data, section, table, anchored)?;
             let payload = payload(&dictionary, &encode_section(&data, section)?);
             push_slices(&mut pages, page_key(section), version, &payload)?;
@@ -209,29 +213,26 @@ fn dictionary(
     table: &CausalHandleTable,
     anchored: bool,
 ) -> Result<(Vec<(EventAddressV1, bool)>, HashMap<TraceId, u64>), RuntimeError> {
+    let _cost = causafera_core::cost_profile::span("continuation.dictionary");
     // Many carriers name the same event, so look each handle up once.
     let mut held = handles.to_vec();
     held.sort_unstable_by_key(|handle| handle.raw());
     held.dedup();
-    let mut addressed = held
-        .into_iter()
-        .map(|handle| {
-            let address = table
-                .address(handle)
-                .ok_or(CausalAddressError::UnknownHandle(handle.raw()))?;
-            Ok((address, handle))
-        })
-        .collect::<Result<Vec<_>, RuntimeError>>()?;
-    // A table holds one handle for an address.
-    addressed.sort_unstable_by_key(|(address, _)| *address);
+    let mut addressed = Vec::with_capacity(held.len());
+    table.resolve_ascending(&held, |handle, address, descends| {
+        addressed.push((address, anchored && descends, handle));
+    })?;
+    // A table holds one handle for an address. Handles follow commit order, so
+    // this is close to sorted already.
+    addressed.sort_unstable_by_key(|(address, _, _)| *address);
     let index = addressed
         .iter()
         .zip(0_u64..)
-        .map(|((_, handle), position)| (*handle, position))
+        .map(|((_, _, handle), position)| (*handle, position))
         .collect();
     let entries = addressed
         .into_iter()
-        .map(|(address, handle)| (address, anchored && table.descends_from_anchor(handle)))
+        .map(|(address, descends, _)| (address, descends))
         .collect();
     Ok((entries, index))
 }

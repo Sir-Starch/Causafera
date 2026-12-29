@@ -1668,7 +1668,7 @@ sequence.
   execution" and "P3c execution").
 - [ ] P4: in progress; P4a (`aec2da6`, commit journal) and P4b (`bb01dd1`, durable V10 session)
   complete, P4c (`55ba0c3`, crash matrix) and P4d (save, open report, scrub) complete;
-  P4e (`2a5936f`) added `GroupCommit`. P4f added per-tick write
+  P4e (`2a5936f`) added `GroupCommit`. P4f (`a71dbeb`) added per-tick write
   counters. Input admission remains, deferred until something produces external input.
 - [ ] P5: in progress; P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
@@ -2516,3 +2516,23 @@ and no page. SQLite's own WAL bytes are not reported.
 Input admission is deferred, not done: no session accepts external input, every commit records the
 empty batch, and `require_applicable` refuses any other. Admission, ordering and deduplication are
 written together with the first producer of such input.
+
+### P3h execution (2026-12-29)
+
+The commit path has spans (`continuation.export`, `.sections`, `.hydrology`, `.dictionary`,
+`durable.root`, `durable.journal`). On the wet 9-chunk world they showed two tree lookups per handle
+while building the address dictionaries, one for the address and one for anchor descent.
+`CausalHandleTable::resolve_ascending` answers both in one pass over the table, `retain` uses the
+same pass in place of a second set, and a page that refers to no event is now encoded once, not
+twice. Page bytes and roots are unchanged (`v10_reference`).
+
+Milliseconds per tick of a durable `EveryTick` session on tmpfs, 60 ticks after 20, release:
+
+| World | Total | Dictionaries | Hydrology pages | Handle collection |
+| --- | --- | --- | --- | --- |
+| wet 1-chunk | 2.34 to 2.14 | | | |
+| wet 9-chunk | 26.2 to 24.0 | 3.28 to 1.16 | 2.04 to 1.51 | 0.85 to 0.51 |
+
+The totals before are from the 200-tick run in P4e and the spans before from a 60-tick run, so the
+columns compare as sizes, not to the last digit. Root hashing is 0.97 ms and unchanged. What is left
+is proportional to the whole continuation each tick; removing it needs change tracking.
