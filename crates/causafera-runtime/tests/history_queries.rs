@@ -14,11 +14,12 @@ use causafera_explanation::{
 use causafera_runtime::{
     ActiveChunkShape, AddressedExplanation, AncestryPage, AncestryStop, AuditTap, ChildStop,
     DurableSession, EXPERIMENT_RECIPE_MANA_SOURCE_POLICY_SCHEMA_V1, EventLookup,
-    ExperimentRecipeManaSource, ExperimentRecipeManaSourceRecipe, MAX_MATERIAL_SURFACE_TRANSITIONS,
+    ExperimentRecipeManaSource, ExperimentRecipeManaSourceRecipe,
+    HYDROLOGY_CONSERVATION_EVENT_KIND, MAX_MATERIAL_SURFACE_TRANSITIONS, MaterialSurfaceId,
     QueryBudget, ReplayJob, ReplayStop, ReplayedTick, Runtime, RuntimeConfig, RuntimeError,
-    TerrainParticipation, Witness, hydrology_benchmark_config,
+    THERMAL_CONSERVATION_EVENT_KIND, TerrainParticipation, Witness, hydrology_benchmark_config,
 };
-use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId};
+use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId, WaterVolume};
 
 const INTERVAL: u64 = 3;
 const TICKS: u64 = 10;
@@ -865,6 +866,19 @@ fn a_v10_session_explains_its_surfaces_as_v9_does() {
             assert_explains(&session, &found, &expected);
         } else {
             assert_explains(&session, &found, &expected);
+            // Asked for by name, the same surface.
+            let surface = legacy.export_snapshot().unwrap().material_surfaces.records[0].id;
+            let named = session
+                .material_surface_loop_explanation(Some(surface), &mut || false)
+                .unwrap()
+                .unwrap();
+            assert_explains(
+                &session,
+                &named,
+                &legacy
+                    .observer_material_surface_loop_explanation_for_surface(surface)
+                    .unwrap(),
+            );
         }
         assert_eq!(
             session
@@ -874,4 +888,169 @@ fn a_v10_session_explains_its_surfaces_as_v9_does() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn a_v10_session_explains_a_surface_s_heat_as_v9_does() {
+    let directory = Directory::new("surface-heat");
+    let session = session(&directory);
+    let mut legacy = Runtime::new(config()).unwrap();
+    legacy.run_ticks(TICKS).unwrap();
+    let surfaces = legacy.export_snapshot().unwrap().material_surfaces;
+    let surface = surfaces.records[0].id;
+
+    let found = session
+        .material_surface_thermal_explanation(surface, &mut || false)
+        .unwrap()
+        .unwrap();
+    assert_explains(
+        &session,
+        &found,
+        &legacy
+            .observer_material_surface_thermal_explanation_for_surface(surface)
+            .unwrap(),
+    );
+
+    // An exchange of an earlier tick, named by its own event.
+    let then = surfaces
+        .thermal_transitions
+        .iter()
+        .find(|transition| transition.id == surface && transition.occurred_at.raw() == 3)
+        .unwrap();
+    let address = session
+        .evidence(3, &mut || false)
+        .unwrap()
+        .unwrap()
+        .evidence
+        .material_exchanges
+        .iter()
+        .find(|exchange| exchange.id == surface)
+        .unwrap()
+        .transition;
+    let found = session
+        .material_surface_thermal_explanation_for_event(surface, address, &mut || false)
+        .unwrap()
+        .unwrap();
+    assert_explains(
+        &session,
+        &found,
+        &legacy
+            .observer_material_surface_thermal_explanation_for_trace(surface, then.transition_trace)
+            .unwrap(),
+    );
+
+    let elsewhere = MaterialSurfaceId {
+        cell_index: surface.cell_index + 1,
+        ..surface
+    };
+    assert!(
+        session
+            .material_surface_thermal_explanation(elsewhere, &mut || false)
+            .is_err()
+    );
+}
+
+/// The event of `kind` among the witnesses of `tick`.
+fn event_of(session: &DurableSession, tick: u64, kind: u64) -> EventAddressV1 {
+    session
+        .witnesses(tick, &mut || false)
+        .unwrap()
+        .unwrap()
+        .witnesses
+        .iter()
+        .find(|witness| witness.kind.raw() == kind)
+        .unwrap()
+        .address
+}
+
+/// Water that only the forcing moves, over one cell: a batch of few transfers.
+fn sparse_config() -> RuntimeConfig {
+    let mut config = config();
+    let parameters = config.hydrology.bootstrap_parameters.as_mut().unwrap();
+    parameters.initial_surface = WaterVolume::ZERO;
+    parameters.initial_soil = WaterVolume::ZERO;
+    parameters.initial_groundwater = WaterVolume::ZERO;
+    parameters.infiltration_rate_mm_per_second = 0;
+    parameters.baseflow_threshold = WaterVolume::ZERO;
+    parameters.baseflow_fraction_num = 0;
+    parameters.base_surface_transmissivity_mm3_per_second = 0;
+    parameters.base_groundwater_transmissivity_mm3_per_second = 0;
+    parameters.conveyance_initial_storage = WaterVolume::ZERO;
+    parameters.conveyance_inlet_capacity_per_tick = WaterVolume::ZERO;
+    config.hydrology.forcing_schedule[0].targets.truncate(1);
+    config
+}
+
+#[test]
+fn a_v10_session_explains_an_earlier_batch_as_v9_does() {
+    // Few enough transfers that V9 reads a whole batch of them.
+    let small = sparse_config();
+    let directory = Directory::new("batches");
+    let mut session = DurableSession::create(&directory.0, small.clone(), INTERVAL).unwrap();
+    for _ in 0..TICKS {
+        session.advance_tick().unwrap();
+    }
+    let mut legacy = Runtime::new(small).unwrap();
+    legacy.run_ticks(TICKS).unwrap();
+    let traces = |kind: u64| {
+        legacy
+            .export_snapshot_with_full_history()
+            .unwrap()
+            .traces
+            .events
+            .iter()
+            .filter(|event| event.kind.raw() == kind && event.time.raw() == 3)
+            .map(|event| event.trace_id)
+            .collect::<Vec<_>>()
+    };
+
+    let heat = session
+        .thermal_conservation_explanation_for_batch(
+            event_of(&session, 3, THERMAL_CONSERVATION_EVENT_KIND),
+            &mut || false,
+        )
+        .unwrap()
+        .unwrap();
+    assert_explains(
+        &session,
+        &heat,
+        &legacy
+            .observer_thermal_conservation_explanation_for_trace(
+                traces(THERMAL_CONSERVATION_EVENT_KIND)[0],
+            )
+            .unwrap(),
+    );
+
+    let water = session
+        .hydrology_explanation_for_batch(
+            event_of(&session, 3, HYDROLOGY_CONSERVATION_EVENT_KIND),
+            None,
+            &mut || false,
+        )
+        .unwrap()
+        .unwrap();
+    assert_explains(
+        &session,
+        &water,
+        &legacy
+            .observer_hydrology_explanation_for_batch(
+                traces(HYDROLOGY_CONSERVATION_EVENT_KIND)[0],
+                None,
+            )
+            .unwrap(),
+    );
+}
+
+#[test]
+fn a_v10_session_refuses_a_batch_it_could_only_explain_in_part() {
+    let directory = Directory::new("partial-batch");
+    let session = session(&directory);
+    assert!(matches!(
+        session.hydrology_explanation_for_batch(
+            event_of(&session, 3, HYDROLOGY_CONSERVATION_EVENT_KIND),
+            None,
+            &mut || false,
+        ),
+        Err(RuntimeError::HistoryQueryPartial { .. })
+    ));
 }

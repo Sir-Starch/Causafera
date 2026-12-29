@@ -1,5 +1,5 @@
-//! What a V10 session shows about its last tick, in the claims V9 makes, built
-//! from that tick's state and replayed evidence.
+//! What a V10 session shows about its ticks, in the claims V9 makes, built from
+//! the head state and replayed evidence.
 //!
 //! The claims cite events by position in a listed table of addresses, counted
 //! from one; a position is not a trace number and means nothing outside its
@@ -7,9 +7,11 @@
 
 mod bootstrap;
 mod material;
+mod surface_heat;
 mod thermal;
 mod water;
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use causafera_core::EventAddressV1;
@@ -18,8 +20,8 @@ use causafera_explanation::{
 };
 use causafera_types::{ExperimentId, SimulationTime, TraceId};
 
-use super::{Observed, ask};
-use crate::{DurableSession, RuntimeError};
+use super::{Observed, ask, walk};
+use crate::{DurableSession, MAX_MATERIAL_SURFACE_TRANSITIONS, RuntimeError, TickEvidence};
 
 /// A report whose evidence traces are positions in `events`, counted from one.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,5 +103,73 @@ impl DurableSession {
             return Err(RuntimeError::NoSuchTick { tick });
         };
         Ok(Some(observed))
+    }
+
+    fn world_seed(&self) -> Result<u64, RuntimeError> {
+        let state = self.runtime().lock_state()?;
+        Ok(state.config.deterministic.world_seed)
+    }
+
+    /// The tick holding `address`, replayed; holding nothing if no replayable
+    /// tick of this history can. `None` if `cancel` answered `true` first.
+    fn tick_of(
+        &self,
+        address: EventAddressV1,
+        cancel: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<Option<Arc<Observed>>>, RuntimeError> {
+        let tick = address.completed_tick;
+        let first = self.read_history(|journal, _| Ok(journal.first_tick()?))?;
+        if tick <= first || tick > self.current_time().raw() {
+            return Ok(Some(None));
+        }
+        Ok(self.replayed_tick(tick, cancel)?.map(Some))
+    }
+
+    /// Replays back from the head in spans of as many ticks as a material
+    /// window holds, until what was collected is `enough` or the history ends.
+    /// `take` collects a tick's evidence and `follow` puts a newer span behind
+    /// an older one. Also answers whether the first tick of a history that
+    /// began at its founding was reached. `None` if `cancel` answered `true`.
+    fn walk_back<S: Default>(
+        &self,
+        cancel: &mut dyn FnMut() -> bool,
+        take: impl Fn(&mut S, TickEvidence),
+        follow: impl Fn(&mut S, S),
+        enough: impl Fn(&S) -> bool,
+    ) -> Result<Option<(S, bool)>, RuntimeError> {
+        let head = self.current_time().raw();
+        self.read_history(|journal, pages| {
+            // The oldest commit is a state, not a tick that can be replayed.
+            let first = journal.first_tick()?;
+            let oldest = first + 1;
+            let mut collected = S::default();
+            let mut through = head;
+            while through >= oldest {
+                let from = through
+                    .saturating_sub(MAX_MATERIAL_SURFACE_TRANSITIONS as u64 - 1)
+                    .max(oldest);
+                let mut older = S::default();
+                let cancelled = walk(
+                    journal,
+                    pages,
+                    (from, through),
+                    cancel,
+                    &mut |_, observed| {
+                        take(&mut older, observed.evidence);
+                        ControlFlow::Continue(())
+                    },
+                )?;
+                if cancelled {
+                    return Ok(None);
+                }
+                follow(&mut older, collected);
+                collected = older;
+                if from > oldest && enough(&collected) {
+                    return Ok(Some((collected, false)));
+                }
+                through = from - 1;
+            }
+            Ok(Some((collected, first == 0)))
+        })
     }
 }

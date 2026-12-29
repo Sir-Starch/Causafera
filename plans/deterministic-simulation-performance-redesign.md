@@ -1777,7 +1777,7 @@ changed without a version saying so.
   (`2e83288`, kept conveyance graph and handle order), P7f (`7d725a7`, no allocation per resident
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
-- [ ] P6: in progress; P6j (`31a61f9`; release suite 1388 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the heat, founding and surface-loop explanations (see "P6j execution"). P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
+- [ ] P6: in progress; P6k adds the surface-heat and earlier-batch explanations (see "P6k execution"), which gives every V9 explanation a V10 counterpart. P6j (`31a61f9`; release suite 1388 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the heat, founding and surface-loop explanations (see "P6j execution"). P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
   adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8: the million-cell gate is met on 8 workers since P8d (`0825dc5`, see "P8d execution"), and
   large worlds start with them (D44); the per-cell clause of the memory row is not met (D45); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
@@ -3232,3 +3232,20 @@ Cost: at least 128 replayed ticks (fewer in a shorter history), all of history w
 never felt mana. Not measured on a large world. Still unwritten: the two material-surface thermal
 views, the views of an earlier batch (`..._for_batch`, `..._for_trace`), and commands for any of
 them.
+
+### P6k execution: surface heat and earlier batches (2026-12-29)
+
+The remaining V9 explanation entry points have V10 counterparts:
+`material_surface_thermal_explanation` and `..._for_event`,
+`thermal_conservation_explanation_for_batch` and `hydrology_explanation_for_batch`, each compared
+with V9. An earlier tick is named by an event address where V9 takes a `TraceId`; an address no
+replayable tick holds is answered `unknown`.
+
+A V10 question is refused where V9 would refuse to answer in part, and answered where V10's answer
+is whole. A water batch of more than 64 transfers is refused as `HistoryQueryPartial`, as V9 does.
+A heat batch is not refused past V9's page of 256 transfer records: V10 reads all of the tick's
+transfers. The surface-heat window is a plain 128-entry queue, so V10 reproduces it exactly from
+replayed spans, unlike the loop window of P6j.
+
+Not tested: `for_batch` and `for_event` on addresses of another kind or of an upgraded history's
+legacy ticks. No command prints any explanation; V9 has none either.

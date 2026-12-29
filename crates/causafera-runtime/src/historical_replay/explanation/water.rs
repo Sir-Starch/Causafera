@@ -15,7 +15,9 @@ use super::{AddressedExplanation, Cited, INVALID, Observed, conserved, invalid};
 use crate::hydrology_events::HYDROLOGY_CONSERVATION_EVENT_KIND;
 use crate::hydrology_history_explanation::is_evapotranspiration;
 use crate::hydrology_projection::MAX_EXPLANATION_EVIDENCE_TRACES;
-use crate::{DurableSession, HydrologyTransferEvidence, RuntimeError};
+use crate::{
+    DurableSession, HYDROLOGY_TRANSFER_EVIDENCE_SCHEMA, HydrologyTransferEvidence, RuntimeError,
+};
 
 /// What one applied forcing record was granted by the batch that applied it.
 struct Forced {
@@ -41,8 +43,62 @@ impl DurableSession {
         let Some(observed) = self.replayed_tick(time, cancel)? else {
             return Ok(None);
         };
-        let conservation = conserved(&observed, HYDROLOGY_CONSERVATION_EVENT_KIND)
-            .zip(observed.evidence.hydrology_conservation.as_ref());
+        self.water(scope, Some((time, &observed)), None, cancel)
+    }
+
+    /// The claims V9 makes over `scope` for the batch whose conservation check
+    /// is `batch`: unknown if the history holds no such event. A batch of more
+    /// transfers than one evidence page is refused, as V9 refuses it.
+    pub fn hydrology_explanation_for_batch(
+        &self,
+        batch: EventAddressV1,
+        scope: Option<ChartChunkCoord>,
+        cancel: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<AddressedExplanation>, RuntimeError> {
+        let Some(tick) = self.tick_of(batch, cancel)? else {
+            return Ok(None);
+        };
+        let found = match &tick {
+            Some(observed)
+                if conserved(observed, HYDROLOGY_CONSERVATION_EVENT_KIND) == Some(batch) =>
+            {
+                Some((batch.completed_tick, &**observed))
+            }
+            Some(observed)
+                if observed
+                    .witnesses
+                    .iter()
+                    .any(|witness| witness.address == batch) =>
+            {
+                return Err(RuntimeError::InvalidSnapshot(
+                    "selected event is not a hydrology conservation event",
+                ));
+            }
+            _ => None,
+        };
+        if found.is_some_and(|(_, observed)| {
+            observed.evidence.hydrology_transfers.len() > MAX_HYDROLOGY_TRANSFER_SUMMARIES
+        }) {
+            return Err(RuntimeError::HistoryQueryPartial {
+                schema_id: HYDROLOGY_TRANSFER_EVIDENCE_SCHEMA.raw(),
+            });
+        }
+        self.water(scope, found, Some(batch.completed_tick), cancel)
+    }
+
+    /// The claims over `scope` from the head state and `batch`, explaining the
+    /// forcing records applied at `only` or all of them.
+    fn water(
+        &self,
+        scope: Option<ChartChunkCoord>,
+        batch: Option<(u64, &Observed)>,
+        only: Option<u64>,
+        cancel: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<AddressedExplanation>, RuntimeError> {
+        let conservation = batch.and_then(|(_, observed)| {
+            conserved(observed, HYDROLOGY_CONSERVATION_EVENT_KIND)
+                .zip(observed.evidence.hydrology_conservation.as_ref())
+        });
 
         let (world_seed, storage, mut stored, applied) = {
             let state = self.runtime().lock_state()?;
@@ -57,6 +113,7 @@ impl DurableSession {
                 .forcing
                 .iter()
                 .filter_map(|record| Some((record, record.applied_at()?)))
+                .filter(|&(_, applied_at)| only.is_none_or(|tick| tick == applied_at))
                 .map(|(record, applied_at)| {
                     let origin = state.traces.address(record.origin_trace()).ok_or(INVALID)?;
                     Ok((
@@ -78,15 +135,15 @@ impl DurableSession {
         stored.dedup();
         stored.truncate(MAX_EXPLANATION_EVIDENCE_TRACES);
 
-        let transfers = first_page(&observed);
+        let transfers = batch.map_or_else(Vec::new, |(_, observed)| first_page(observed));
 
         // V9 explains no forcing before the first conserved batch.
         let mut forced = Vec::new();
-        if conservation.is_some() {
+        if let (Some(_), Some((time, observed))) = (conservation, batch) {
             for (scheduled_tick, forcing_id, applied_at, origin) in applied {
                 let earlier;
-                let batch = if applied_at == time {
-                    &observed
+                let applying = if applied_at == time {
+                    observed
                 } else {
                     let Some(replayed) = self.replayed_tick(applied_at, cancel)? else {
                         return Ok(None);
@@ -98,7 +155,7 @@ impl DurableSession {
                     scheduled_tick,
                     forcing_id,
                 };
-                forced.push(granted(batch, carrier, origin)?);
+                forced.push(granted(applying, carrier, origin)?);
             }
         }
         let mut settled = Vec::new();
@@ -183,7 +240,7 @@ impl DurableSession {
         } else {
             claims.extend(HydrologyConservationClaim::unknown().map_err(invalid)?);
         }
-        if scoped == 0 && scope.is_none() {
+        if conservation.is_some() && scoped == 0 && scope.is_none() {
             for schema in [
                 HYDROLOGY_TRANSFER_ACCEPTED_SCHEMA,
                 HYDROLOGY_TRANSFER_LIMITED_SCHEMA,

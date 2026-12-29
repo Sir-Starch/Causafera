@@ -21,6 +21,8 @@ This project follows a structured changelog format. Each entry includes:
   storage, forcing, conservation and transfer claims after the last tick, citing events by address.
 - It also explains heat conservation, the founding and the material-surface loop. The loop's
   observation window is the replayed one and can start later than V9's.
+- A surface's heat exchange and an earlier water or heat batch, named by event address, are
+  explained too.
 
 ### Detailed Development: Performance redesign, P5h paged ancestry
 

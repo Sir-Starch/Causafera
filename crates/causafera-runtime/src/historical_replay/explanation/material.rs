@@ -9,15 +9,12 @@
 //! only while the history is no longer than one span: past that, V9 may still
 //! hold older mana-affected transitions than this window reaches.
 
-use std::ops::ControlFlow;
-
 use causafera_core::EventAddressV1;
 use causafera_explanation::{
     ComparisonContext, ExplanationClaim, MATERIAL_SURFACE_LOOP_CLAIM_SCHEMA,
     MaterialSurfaceLocalManaTransitionClaim, MaterialSurfaceLoopClaim, NumericClaimValue,
 };
 
-use super::super::walk;
 use super::{AddressedExplanation, Cited, INVALID, invalid};
 use crate::{
     AuditTap, DurableSession, EXPERIMENT_RECIPE_MANA_SOURCE_EVENT_KIND, EventLookup,
@@ -188,46 +185,20 @@ impl DurableSession {
         surface: Option<MaterialSurfaceId>,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<Span>, RuntimeError> {
-        let head = self.current_time().raw();
-        let (span, founded) = match self.read_history(|journal, pages| {
-            // The oldest commit is a state, not a tick that can be replayed.
-            let first = journal.first_tick()?;
-            let oldest = first + 1;
-            if head < oldest {
-                return Err(RuntimeError::NoSuchTick { tick: head });
-            }
-            let mut span = Span::default();
-            let mut through = head;
-            loop {
-                let from = through
-                    .saturating_sub(MAX_MATERIAL_SURFACE_TRANSITIONS as u64 - 1)
-                    .max(oldest);
-                let mut older = Span::default();
-                let cancelled = walk(
-                    journal,
-                    pages,
-                    (from, through),
-                    cancel,
-                    &mut |_, observed| {
-                        older.contacts.extend(observed.evidence.material_contacts);
-                        older.gates.extend(observed.evidence.material_gates);
-                        ControlFlow::Continue(())
-                    },
-                )?;
-                if cancelled {
-                    return Ok(None);
-                }
-                older.contacts.append(&mut span.contacts);
-                older.gates.append(&mut span.gates);
-                span = older;
-                if span.shows_mana_effect(surface) || from == oldest {
-                    return Ok(Some((span, first == 0 && from == oldest)));
-                }
-                through = from - 1;
-            }
-        })? {
-            Some(replayed) => replayed,
-            None => return Ok(None),
+        let walked = self.walk_back(
+            cancel,
+            |span: &mut Span, evidence| {
+                span.contacts.extend(evidence.material_contacts);
+                span.gates.extend(evidence.material_gates);
+            },
+            |older, mut newer| {
+                older.contacts.append(&mut newer.contacts);
+                older.gates.append(&mut newer.gates);
+            },
+            |span| span.shows_mana_effect(surface),
+        )?;
+        let Some((span, founded)) = walked else {
+            return Ok(None);
         };
         if !founded {
             return Ok(Some(span));
