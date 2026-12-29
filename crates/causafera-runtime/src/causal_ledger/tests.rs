@@ -958,7 +958,8 @@ fn a_witnessed_tick_commits_what_an_unwitnessed_one_does() {
 }
 
 /// The eagerly recorded history, with aggregation events replaced by what they
-/// aggregate, names the same events for the same reasons as the witnesses.
+/// aggregate, is the witnesses: the same events with the same causes and the
+/// same effects, fingerprints included.
 #[test]
 fn witnesses_are_the_events_the_full_audit_records() {
     fn behind(state: &RuntimeState, trace: TraceId, out: &mut BTreeSet<TraceId>) {
@@ -976,18 +977,25 @@ fn witnesses_are_the_events_the_full_audit_records() {
         }
     }
 
-    for (name, config) in [
-        ("production loop", sourced(production_loop_config(7))),
-        ("wet", sourced(support_hydrology::wet_runtime_config())),
-        ("rain", support_hydrology::enabled_runtime_config()),
+    for (name, config, ticks) in [
+        ("production loop", sourced(production_loop_config(7)), 6_u64),
+        ("wet", sourced(support_hydrology::wet_runtime_config()), 6),
+        ("rain", support_hydrology::enabled_runtime_config(), 6),
+        (
+            "nine wet chunks",
+            crate::hydrology_benchmark_config(1, crate::ActiveChunkShape::Area, true, true),
+            // A full audit of this many cells is slow.
+            2,
+        ),
     ] {
         let mut full = Runtime::new_continuation(config.clone(), AuditTap::Full).expect("full");
         let mut watched = Runtime::new_continuation(config, AuditTap::None).expect("V10");
-        for tick in 1..=6_u64 {
+        for tick in 1..=ticks {
             let first = full.state.lock().expect("state").traces.next_trace_id();
             full.advance_tick().expect("full");
             let witnesses = watched.advance_tick_witnessed().expect("witnessed");
             let state = full.state.lock().expect("state");
+            let address = |trace| state.traces.address(trace).expect("an address");
             let mut expected = Vec::new();
             for raw in first..state.traces.next_trace_id() {
                 let record = state
@@ -1002,35 +1010,21 @@ fn witnesses_are_the_events_the_full_audit_records() {
                 for &cause in record.causes() {
                     behind(&state, cause, &mut causes);
                 }
-                let mut targets = record
-                    .effects()
-                    .iter()
-                    .map(|effect| {
-                        let target = effect.target();
-                        format!("{:?} {:?}", target.object_kind(), target.property())
-                    })
-                    .collect::<Vec<_>>();
-                targets.sort();
-                expected.push((record.kind().raw(), causes.len(), targets));
+                let mut causes = causes.into_iter().map(address).collect::<Vec<_>>();
+                causes.sort_unstable();
+                expected.push(crate::Witness {
+                    address: address(TraceId::new(raw)),
+                    phase: record.phase(),
+                    kind: record.kind(),
+                    causes,
+                    effects: record.effects().to_vec(),
+                });
             }
-            let mut found = witnesses
-                .iter()
-                .map(|witness| {
-                    let mut targets = witness
-                        .effects
-                        .iter()
-                        .map(|effect| {
-                            let target = effect.target();
-                            format!("{:?} {:?}", target.object_kind(), target.property())
-                        })
-                        .collect::<Vec<_>>();
-                    targets.sort();
-                    (witness.kind.raw(), witness.causes.len(), targets)
-                })
-                .collect::<Vec<_>>();
-            expected.sort();
-            found.sort();
-            assert_eq!(found, expected, "{name} tick {tick}");
+            expected.sort_by_key(|witness| witness.address);
+            assert_eq!(witnesses.len(), expected.len(), "{name} tick {tick}");
+            for (found, expected) in witnesses.iter().zip(&expected) {
+                assert_eq!(found, expected, "{name} tick {tick}");
+            }
         }
     }
 }

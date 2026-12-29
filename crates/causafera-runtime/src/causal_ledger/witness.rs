@@ -4,7 +4,7 @@
 //! built it. Nothing here is committed to any store, and no later tick reads it.
 
 use std::collections::BTreeMap;
-use std::mem::{replace, take};
+use std::mem::take;
 
 use causafera_core::{CausalEffect, CausalHandleTable, EventAddressV1, Phase};
 use causafera_domains::{
@@ -29,9 +29,6 @@ pub struct Witness {
     pub causes: Vec<EventAddressV1>,
     pub effects: Vec<CausalEffect>,
 }
-
-/// The aggregation node number of a state that has built none.
-const FIRST_NODE_ID: u64 = 1;
 
 /// What one event of a batch says about itself.
 pub(super) struct Recorded {
@@ -115,7 +112,7 @@ impl RuntimeState {
             hydrology_conservation: take(&mut self.hydrology.conservation_receipts),
             hydrology_batches: take(&mut self.hydrology.retained_batches),
             // Numbers aggregation nodes, which only evidence names.
-            hydrology_next_node_id: replace(&mut self.hydrology.next_node_id, FIRST_NODE_ID),
+            hydrology_next_node_id: self.hydrology.next_node_id,
             thermal_boundary_records: take(&mut self.thermal_boundary_records),
             thermal_receipts: take(&mut self.thermal_receipts),
             thermal_conservation: take(&mut self.thermal_conservation_receipts),

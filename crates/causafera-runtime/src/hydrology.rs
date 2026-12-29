@@ -83,6 +83,9 @@ pub fn hydrology_bootstrap_evidence(
     .map(Some)
 }
 
+/// The first synthetic node number a state that has built none hands out.
+const FIRST_NODE_ID: u64 = 1;
+
 /// Everything the runtime holds for hydrology.
 ///
 /// Grouped rather than spread across `RuntimeState`: the plan is explicit that
@@ -130,7 +133,7 @@ impl HydrologyRuntimeState {
             registry: HydrologyObjectRegistry::default(),
             // One, not zero: object ID zero belongs to the batch-sequence object
             // the conservation event settles.
-            next_node_id: 1,
+            next_node_id: FIRST_NODE_ID,
             receipts: BTreeMap::new(),
             conservation_receipts: BTreeMap::new(),
             retained_batches: Vec::new(),
@@ -311,7 +314,15 @@ impl HydrologyRuntimeSystem {
             batch_sequence: proposal.batch_sequence(),
             previous_conservation: state.hydrology.fields.conservation_last_change(),
             forcing_origins: origins,
-            next_node_id: state.hydrology.next_node_id,
+            // A V9 history numbers synthetic nodes once across all its ticks.
+            // A V10 event is named by its own tick, and so are its nodes: what
+            // an event targets must not depend on how many ticks before it
+            // were recorded.
+            next_node_id: if state.traces.table().is_some() {
+                FIRST_NODE_ID
+            } else {
+                state.hydrology.next_node_id
+            },
         })?;
         #[cfg(test)]
         crate::event_order::capture_hydrology_batch(&batch.proposals);

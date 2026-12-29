@@ -40,6 +40,8 @@ This project follows a structured changelog format. Each entry includes:
   members (wet 9-chunk V10 tick: about 12.6 to 10.3 ms).
 - PERSISTENCE (experimental): continuation pages are stored compressed (about 6.7x on a wet
   9-chunk world). No digest or root changes.
+- RUNTIME (experimental): a V10 full audit numbers synthetic aggregation nodes within each tick,
+  so its records equal the witnesses replayed for the same events.
 
 ### Detailed Development: Performance redesign, P2f bounded handle table
 

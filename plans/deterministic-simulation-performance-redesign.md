@@ -1667,6 +1667,14 @@ legacy history persists. A V10 session persists none, so its bound is sixteen tr
 of the largest admitted world. The other P9 items (region recipes, the raised chunk and cell limits,
 wake-up certificates) stay in P9.
 
+### D40 — V10 numbers synthetic nodes within a tick (2026-12-29)
+
+A coarse process event targets a synthetic node, and V9 numbers nodes once across a history. A
+witnessed tick starts at one (D37), so its targets and the fingerprints over them differed from
+what a full audit of the same run recorded. A V10 batch now starts at one whether or not it is
+witnessed, as its addresses do; V9 keeps its running number. Node numbers are evidence only: no
+page, root or later tick reads them.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -2733,3 +2741,11 @@ bound. It is a test of the page store alone; a world that large waits for P9.
 Open in P3: value and origin pages for domains other than hydrology, and therefore the physical
 root; change tracking, so every page is still encoded to learn which changed; and the scratch bound,
 because `continuation_pages` still builds the whole page set in memory before the store takes it.
+
+### P5c execution (2026-12-29)
+
+`witnesses_are_the_events_the_full_audit_records` compared kinds, cause counts and target names. It
+now requires each witness to equal the fully recorded event: address, phase, kind, causes as
+addresses and effects with their fingerprints, over the production loop, a wet and a rained-on
+world for six ticks and nine wet chunks for two. RED on the wet world at tick 2: the witness of a
+coarse process targeted node 3 and the record node 797 (D40).
