@@ -66,6 +66,19 @@ impl PageKey {
 
 type Leaf = ([u8; PageKey::ENCODED_LEN], [u8; 32]);
 
+pub(crate) fn empty_digest() -> [u8; 32] {
+    framed(&[EMPTY_DOMAIN])
+}
+
+pub(crate) fn leaf_digest(key: &[u8; PageKey::ENCODED_LEN], page: &[u8; 32]) -> [u8; 32] {
+    framed(&[LEAF_DOMAIN, key, page])
+}
+
+/// A branch at nibble `depth`; an absent child has the empty digest.
+pub(crate) fn node_digest(depth: usize, children: &[[u8; 32]; 16]) -> [u8; 32] {
+    framed(&[NODE_DOMAIN, &[depth as u8], children.as_flattened()])
+}
+
 fn nibble(key: &[u8; PageKey::ENCODED_LEN], depth: usize) -> u8 {
     let byte = key[depth / 2];
     if depth.is_multiple_of(2) {
@@ -78,17 +91,17 @@ fn nibble(key: &[u8; PageKey::ENCODED_LEN], depth: usize) -> u8 {
 /// `leaves` is non-empty, sorted and has unique keys.
 fn subtree(leaves: &[Leaf]) -> [u8; 32] {
     let [(first, digest), rest @ ..] = leaves else {
-        return framed(&[EMPTY_DOMAIN]);
+        return empty_digest();
     };
     let Some((last, _)) = rest.last() else {
-        return framed(&[LEAF_DOMAIN, first, digest]);
+        return leaf_digest(first, digest);
     };
     // In a sorted run the first and last keys diverge no later than any pair.
     let mut depth = 0;
     while nibble(first, depth) == nibble(last, depth) {
         depth += 1;
     }
-    let mut children = [framed(&[EMPTY_DOMAIN]); 16];
+    let mut children = [empty_digest(); 16];
     let mut remaining = leaves;
     while let Some((key, _)) = remaining.first() {
         let slot = nibble(key, depth);
@@ -97,7 +110,7 @@ fn subtree(leaves: &[Leaf]) -> [u8; 32] {
         children[usize::from(slot)] = subtree(group);
         remaining = tail;
     }
-    framed(&[NODE_DOMAIN, &[depth as u8], children.as_flattened()])
+    node_digest(depth, &children)
 }
 
 /// Root of the radix tree over `(page key, decoded page digest)` pairs.

@@ -249,8 +249,9 @@ prefix.
 | Field classes and history reads | Executable inventory |
 | Typed replacements for the three history reads | Specified, not implemented (P2) |
 | Per-field resume-influence tests for Continuation fields | Executable; every field has one |
-| Unsupported-major controls, page and journal codecs | Not written; no V10 decoder exists (P3, P4) |
-| Incremental roots and cache-policy tests | Not written; only the from-scratch definition exists (P3) |
+| Page codec with its unsupported-major controls | Implemented in `causafera-persistence`; no writer uses it |
+| Page layouts and journal codec | Not written (P3, P4) |
+| Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |
 
 ## Non-goals
 

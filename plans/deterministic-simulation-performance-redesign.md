@@ -1622,9 +1622,10 @@ audit it builds no evidence. These parts of its text are not done and move with 
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
-  P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e complete; P2 is closed with the
-  carry-overs of D34.
-- [ ] P3–P11: not started; mandatory dependency gates retained.
+  P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e (`0abf5ff`) complete; P2 is closed
+  with the carry-overs of D34.
+- [ ] P3: in progress; page tree and page codec complete (see "P3a and P3b execution").
+- [ ] P4–P11: not started; mandatory dependency gates retained.
 
 ### Execution record (2026-11-15)
 
@@ -2163,3 +2164,20 @@ Checks, in release: the whole workspace with all features and targets, 1250 pass
 6 ignored, `a_thousand_tick` skipped, every V9 golden unchanged; workspace clippy with
 `-D warnings`; `cargo fmt --check`; `git diff --check`. Not run: the thousand-tick case, the full
 debug-profile suite, `cargo run -p xtask -- ci`, the source-test audit and pnpm checks.
+
+### P3a and P3b execution (2026-12-29)
+
+`PageMap` (`persistence/src/page_map.rs`) holds the radix tree of `page_tree_root` and rehashes only
+changed paths, each node once per root request. Over 40 random histories of 600 insertions,
+replacements and removals its root equals the from-scratch definition; not invalidating a parent
+node fails that comparison at the sixteenth step of the first history.
+
+`Page` (`persistence/src/page_codec.rs`) is format major 1: magic, format, page key, schema version,
+codec, length, digest and at most 1 MiB of payload. The digest covers the schema version and the
+decoded payload, so storage cannot move a root. Every truncation, every single flipped byte,
+trailing bytes, an unknown format or codec, an oversized declared length, a wrong key and a wrong
+digest are refused with typed errors before allocation. Only the raw codec exists; compression is
+P3e.
+
+Checks, in release: `causafera-persistence`, all features and targets, passed; clippy on that crate
+with `-D warnings`. Not run: other crates, which these files do not change.

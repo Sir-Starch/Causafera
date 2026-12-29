@@ -9,6 +9,8 @@ pub mod history_format;
 pub mod history_store;
 mod history_store_reader;
 mod history_tail;
+pub mod page_codec;
+pub mod page_map;
 pub mod page_tree;
 pub mod snapshot;
 
@@ -36,5 +38,7 @@ pub use history_format::*;
 pub use history_store::*;
 pub use history_store_reader::HistoryStoreReader;
 pub use history_tail::UnpublishedTail;
+pub use page_codec::*;
+pub use page_map::*;
 pub use page_tree::*;
 pub use snapshot::{Snapshot, SnapshotSection};
