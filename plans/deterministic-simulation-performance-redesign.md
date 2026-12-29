@@ -1672,7 +1672,9 @@ sequence.
 - [ ] P5: in progress; P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
 - [ ] P7: in progress; P7a (`8ea970c`, dense lateral routing) and P7b (`7c58ed4`, anchor commit without maps)
-  and P7c (kept resolution plan and terrain) complete (see "P7a execution" to "P7c execution"). Taken before P6:
+  P7c (`8c9a8e0`, kept resolution plan and
+  terrain) and P7d (conveyance without per-edge maps) complete (see "P7a execution" to "P7d
+  execution"). Taken before P6:
   it depends on P2–P3 contracts and not on the API work.
 - [ ] P6, P8–P11: not started; mandatory dependency gates retained.
 
@@ -2442,3 +2444,15 @@ Evidence: `domains/tests/hydrology_plan_cache.rs` (a rebuild for each changed in
 every kept-plan tick equal to a fresh one); V10 reference unchanged. Same method as P7a, two
 alternating runs: wet 9-chunk 28.1 and 27.4 to 19.9 and 19.8 ms per tick, wet 1-chunk 2.37 and 2.36
 to 1.71 ms.
+
+### P7d execution (2026-12-29)
+
+Conveyance release moved to `hydrology/evolution/conveyance.rs`. It addresses edges by their position
+in key order, groups receivers in a sorted vector and drops the copy of pre-release storage, which the
+room computation never needed because it runs before anything moves. The reference solver gained the
+release substage first (`9df315c`, passing on the previous code); proposal digests and the V10
+reference are unchanged.
+
+Evidence, same method as P7a, two alternating runs on a machine with other load: wet 9-chunk 19.9 and
+20.0 to 17.2 and 17.4 ms per tick, wet 1-chunk 1.71 to 1.44 and 1.45 ms. The edge working set and the
+rebuilt conveyance graph are still ordered maps.

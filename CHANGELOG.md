@@ -21,7 +21,8 @@ This project follows a structured changelog format. Each entry includes:
   of ordered maps. Outputs are unchanged; a numeric routing pass no longer allocates per cell. On
   the wet 9-chunk benchmark a tick went from 42.2 to 29.2 ms (one machine, release build).
 - RUNTIME: a numeric tick keeps the resolution plan and the terrain instead of rebuilding them, and
-  anchors its values without ordered maps. The same benchmark is at 19.8 ms per tick.
+  anchors its values without ordered maps; conveyance release groups without per-edge maps. The same
+  benchmark is at 17.2 ms per tick.
 
 ### Detailed Development: Performance redesign, P4a and P4b durable V10 sessions
 
