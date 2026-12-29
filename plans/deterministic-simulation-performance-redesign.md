@@ -2969,3 +2969,23 @@ against about 1 KiB asked. Not reduced: the handle table.
 Full release workspace suite (skipping the thousand-tick case): 1368 passed, 0 failed, 6 ignored;
 hydrology boundary audit 6 pass; workspace clippy with `-D warnings` clean.
 
+### P8 reading after the warm-up, 1,048,576 cells (2026-12-29)
+
+The readings above took ticks three to six of the million-cell world. Resolution levels climb for
+about the first five ticks and each change rebuilds the whole plan (about 800 ms), so those ticks
+were warm-up; once levels hold the plan costs 9 ms. Ticks nine to sixteen, release, one run each:
+
+| Workers | Tick, ms |
+| --- | --- |
+| 1 | 2408 to 2841, mostly 2.4 s |
+| 8 | 1886 to 2234, mostly 1.9 s |
+| 16 | 1854 to 2197, mostly 1.86 s |
+
+The single-worker budget of 4 s holds; the 1 s budget on 16 cores and the 2x parallel gain do not.
+One steady tick at 16 workers: lateral routing 612 ms (parallel demands, serial reduction and
+application), handle anchoring 303, conveyance 269, coarse vertical passes 254, mana 87, installing
+traces 85, everything else under 75 each. The gate stays unresolved and workers off by default.
+Reaching it needs the vertical and conveyance passes and the handle commit made parallel, which no
+single change delivers. The cost profile now names `hydrology.plan`, `hydrology.anchor` and
+`hydrology.install`.
+

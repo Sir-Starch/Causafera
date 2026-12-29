@@ -95,7 +95,10 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
         HydrologyCarrierKey::BatchNode(HYDROLOGY_BATCH_SEQUENCE_OBJECT_ID),
         &mut carrier_bytes,
     )?);
+    let t_anchor = causafera_core::cost_profile::span("hydrology.anchor");
     let traces = anchor(state, inputs.time, &keys)?;
+    drop(t_anchor);
+    let t_install = causafera_core::cost_profile::span("hydrology.install");
     let conservation_trace = traces[keys.len() - 1];
 
     let mut after_fields = tick.after_state;
@@ -124,6 +127,7 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
         .collect();
     let resolution = advanced_resolution(&state.hydrology, inputs.representations, &level_traces)?;
     let next_node_id = state.hydrology.next_node_id;
+    drop(t_install);
     state.apply_hydrology_tick(crate::hydrology_undo::HydrologyTickUpdate {
         fields: after_fields,
         conveyance: after_conveyance,

@@ -581,6 +581,7 @@ fn run<W: Witnessing>(
     }
 
     let built;
+    let t_plan = causafera_core::cost_profile::span("hydrology.plan");
     let plan = match cache {
         Some(cache) => cache.plan(state, &request)?,
         None => {
@@ -595,6 +596,7 @@ fn run<W: Witnessing>(
         }
     };
 
+    drop(t_plan);
     let mut work = build_work(state);
     causafera_core::cost_profile::count(
         "hydrology.cells",
