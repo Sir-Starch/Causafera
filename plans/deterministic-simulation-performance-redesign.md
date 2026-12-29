@@ -1699,7 +1699,8 @@ page, root or later tick reads them.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
   crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
   per-tick write counters). Input admission moves to the first input producer (D38).
-- [ ] P5: in progress; P5d (`f5d26f0`) returns the typed evidence of a committed tick (see "P5d execution").
+- [ ] P5: in progress; P5e streams a range of committed ticks (see "P5e execution"). P5d
+  (`f5d26f0`) returns the typed evidence of a committed tick (see "P5d execution").
   P5b (`1c2ebd0`) added event, parent and child queries (see "P5b execution"). P5a (`cc47d7f`, witnesses of one committed tick) complete (see "P5a
   execution").
 - [x] P7: P7a (`8ea970c`, dense lateral routing), P7b (`7c58ed4`, anchor commit without maps), P7c
@@ -2776,3 +2777,17 @@ P6b: `history evidence --tick N --limit K` prints the claims of a tick, at most 
 their totals, both balances and the commit root (`causafera-cli/src/history/evidence.rs`). The test
 drives the binary: the events its heat claims name are events `history tick` lists, under the same
 commit.
+
+P6b is `66d6d56`; the full release suite passed with it (1346, 0 failed, 6 ignored).
+
+### P5e execution (2026-12-29)
+
+`DurableSession::replay(from, through, cancel, visit)` hands the witnesses and evidence of every tick
+of a range to `visit` in order, restoring one checkpoint for all of them instead of one per tick
+asked. `ReplayOutcome` states the last tick handed out and whether the range was completed, stopped
+by the visitor or cancelled. The journal is read before the replay starts and is not held while it
+runs.
+
+Evidence (`history_queries`): over a ten-tick session with a three-tick checkpoint interval, three
+ranges, within and across intervals, give what the per-tick queries give; early stops and
+cancellation report the last tick visited; ranges outside the journal are refused.

@@ -26,6 +26,8 @@ This project follows a structured changelog format. Each entry includes:
 - RUNTIME (experimental): `DurableSession::evidence` rebuilds what a committed tick moved and refused
   (water, heat and material surfaces, with conservation) and names every cause by event address.
 - CLI (experimental): `history evidence` prints the claims and balances of one committed tick.
+- RUNTIME (experimental): `DurableSession::replay` streams a range of committed ticks from one
+  checkpoint and states the last tick it handed out.
 - CLI (experimental): `create --history-format v10`, `open`, `resume`, `history` and
   `archive verify --full` for V10 histories.
 - GEOGRAPHY, CORE: a wet 9-chunk V10 tick went from about 17.2 to 13.6 ms by keeping the conveyance

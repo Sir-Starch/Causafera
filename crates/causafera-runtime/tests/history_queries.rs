@@ -4,12 +4,13 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::num::{NonZeroU64, NonZeroUsize};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 use causafera_core::EventAddressV1;
 use causafera_runtime::{
-    ActiveChunkShape, AuditTap, ChildStop, DurableSession, EventLookup, QueryBudget, Runtime,
-    RuntimeConfig, RuntimeError, Witness, hydrology_benchmark_config,
+    ActiveChunkShape, AuditTap, ChildStop, DurableSession, EventLookup, QueryBudget, ReplayStop,
+    ReplayedTick, Runtime, RuntimeConfig, RuntimeError, Witness, hydrology_benchmark_config,
 };
 
 const INTERVAL: u64 = 3;
@@ -343,4 +344,116 @@ fn history_that_cannot_be_read_is_an_error_and_not_an_empty_answer() {
             .is_err()
     );
     assert!(session.event(parent, &mut || false).is_err());
+}
+
+/// Every tick `replay` handed out, and why it stopped.
+fn replayed(
+    session: &DurableSession,
+    from: u64,
+    through: u64,
+    stop_after: u64,
+) -> (Vec<ReplayedTick>, ReplayStop, Option<u64>) {
+    let mut ticks = Vec::new();
+    let outcome = session
+        .replay(from, through, &mut || false, &mut |tick| {
+            let last = tick.tick;
+            ticks.push(tick);
+            if last == stop_after {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+    (ticks, outcome.stop, outcome.searched_through)
+}
+
+/// A range is replayed once from one checkpoint and says, for every tick, what
+/// asking for that tick alone says.
+#[test]
+fn a_range_of_ticks_is_what_its_ticks_are_one_by_one() {
+    let directory = Directory::new("range");
+    let session = session(&directory);
+    // Across every checkpoint interval, and from inside one to inside another.
+    for (from, through) in [(1, TICKS), (2, 8), (TICKS, TICKS)] {
+        let (ticks, stop, searched) = replayed(&session, from, through, u64::MAX);
+        assert_eq!(stop, ReplayStop::Complete);
+        assert_eq!(searched, Some(through));
+        assert_eq!(
+            ticks.iter().map(|tick| tick.tick).collect::<Vec<_>>(),
+            (from..=through).collect::<Vec<_>>()
+        );
+        for tick in ticks {
+            let witnesses = session
+                .witnesses(tick.tick, &mut || false)
+                .unwrap()
+                .unwrap();
+            let evidence = session.evidence(tick.tick, &mut || false).unwrap().unwrap();
+            assert_eq!(tick.commit_root, witnesses.commit_root);
+            assert_eq!(tick.witnesses, witnesses.witnesses, "tick {}", tick.tick);
+            assert_eq!(tick.evidence, evidence.evidence, "tick {}", tick.tick);
+        }
+    }
+}
+
+#[test]
+fn a_range_that_stops_early_says_how_far_it_went() {
+    let directory = Directory::new("range-stops");
+    let session = session(&directory);
+
+    let (ticks, stop, searched) = replayed(&session, 2, 9, 5);
+    assert_eq!(
+        (ticks.len(), stop, searched),
+        (4, ReplayStop::Stopped, Some(5))
+    );
+    // A visitor that stops at the last tick left nothing out.
+    let (_, stop, _) = replayed(&session, 2, 9, 9);
+    assert_eq!(stop, ReplayStop::Complete);
+
+    let mut remaining = 5;
+    let mut seen = Vec::new();
+    let outcome = session
+        .replay(
+            4,
+            TICKS,
+            &mut || {
+                if remaining == 0 {
+                    return true;
+                }
+                remaining -= 1;
+                false
+            },
+            &mut |tick| {
+                seen.push(tick.tick);
+                ControlFlow::Continue(())
+            },
+        )
+        .unwrap();
+    assert_eq!(outcome.stop, ReplayStop::Cancelled);
+    assert_eq!(outcome.searched_through, seen.last().copied());
+    assert!(!seen.is_empty() && seen.len() < 7, "{seen:?}");
+
+    let outcome = session
+        .replay(4, TICKS, &mut || true, &mut |_| ControlFlow::Continue(()))
+        .unwrap();
+    assert_eq!(
+        (
+            outcome.stop,
+            outcome.searched_through,
+            outcome.replayed_ticks
+        ),
+        (ReplayStop::Cancelled, None, 0)
+    );
+
+    for (from, through) in [(0, 3), (5, 4), (3, TICKS + 1)] {
+        assert!(
+            matches!(
+                session.replay(from, through, &mut || false, &mut |_| {
+                    ControlFlow::Continue(())
+                }),
+                Err(RuntimeError::NoSuchTick { .. })
+            ),
+            "{from}..={through}"
+        );
+    }
 }

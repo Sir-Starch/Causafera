@@ -36,6 +36,37 @@ pub struct HistoricalEvidence {
     pub evidence: TickEvidence,
 }
 
+/// One tick of a replayed range.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplayedTick {
+    pub tick: u64,
+    /// The commit this tick reproduces.
+    pub commit_root: [u8; 32],
+    /// In address order.
+    pub witnesses: Vec<Witness>,
+    pub evidence: TickEvidence,
+}
+
+/// Why a range replay ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayStop {
+    /// Every tick of the range was handed out.
+    Complete,
+    /// The visitor asked to stop before the end of the range.
+    Stopped,
+    Cancelled,
+}
+
+/// How far a range replay got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplayOutcome {
+    /// The last tick handed out. Nothing is claimed about later ones.
+    pub searched_through: Option<u64>,
+    pub stop: ReplayStop,
+    /// Ticks recomputed, those before the range included.
+    pub replayed_ticks: u64,
+}
+
 /// What a replayed tick showed.
 struct Observed {
     witnesses: Vec<Witness>,
@@ -53,10 +84,21 @@ fn walk(
     visit: &mut dyn FnMut(&JournalEntry, Observed) -> ControlFlow<()>,
 ) -> Result<bool, RuntimeError> {
     let range = journal.replay_range(from, through)?;
+    walk_entries(&range, pages, (from, through), cancel, visit)
+}
+
+/// As [`walk`], over entries already read: the checkpoint first.
+fn walk_entries(
+    range: &[JournalEntry],
+    pages: &PageStore,
+    (from, through): (u64, u64),
+    cancel: &mut dyn FnMut() -> bool,
+    visit: &mut dyn FnMut(&JournalEntry, Observed) -> ControlFlow<()>,
+) -> Result<bool, RuntimeError> {
     let Some((checkpoint, replayed)) = range.split_first() else {
         return Err(RuntimeError::NoSuchTick { tick: through });
     };
-    crate::durable::require_applicable(&range)?;
+    crate::durable::require_applicable(range)?;
     let mut runtime =
         Runtime::from_continuation_pages(&pages.read(checkpoint.record.continuation_root)?)?;
     for entry in replayed {
@@ -122,6 +164,53 @@ impl DurableSession {
                     evidence: observed.evidence,
                 },
             ))
+    }
+
+    /// Hands `visit` the ticks `from..=through` in order, restoring one
+    /// checkpoint for all of them. `cancel` is asked before each replayed
+    /// tick. The journal is not held while `visit` runs, so it may query this
+    /// session.
+    pub fn replay(
+        &self,
+        from: u64,
+        through: u64,
+        cancel: &mut dyn FnMut() -> bool,
+        visit: &mut dyn FnMut(ReplayedTick) -> ControlFlow<()>,
+    ) -> Result<ReplayOutcome, RuntimeError> {
+        let range = self.read_history(|journal, _| Ok(journal.replay_range(from, through)?))?;
+        let mut replayed_ticks = 0;
+        let mut counted = || {
+            let cancelled = cancel();
+            replayed_ticks += u64::from(!cancelled);
+            cancelled
+        };
+        let mut searched_through = None;
+        let cancelled = walk_entries(
+            &range,
+            self.pages(),
+            (from, through),
+            &mut counted,
+            &mut |entry, observed| {
+                searched_through = Some(entry.record.tick);
+                visit(ReplayedTick {
+                    tick: entry.record.tick,
+                    commit_root: entry.commit_root,
+                    witnesses: observed.witnesses,
+                    evidence: observed.evidence,
+                })
+            },
+        )?;
+        Ok(ReplayOutcome {
+            searched_through,
+            stop: if cancelled {
+                ReplayStop::Cancelled
+            } else if searched_through == Some(through) {
+                ReplayStop::Complete
+            } else {
+                ReplayStop::Stopped
+            },
+            replayed_ticks,
+        })
     }
 
     /// One replayed tick with the commit it reproduces and what it cost.
