@@ -11,6 +11,13 @@
 //! (the same squares dry at genesis, wetted only by the two targeted cells of
 //! the recipe's forcing). The directory should be on the disk whose cost is
 //! meant to be counted.
+//!
+//! `v10_campaign <directory> open` only times the opening of a world a sample
+//! left there, for a driver that has dropped it from the page cache.
+//!
+//! The summary also counts, over the ticks, the journal rows and pages written,
+//! the processor time of all threads and, where the system says, the bytes the
+//! process sent to the device.
 //! Every output line is one JSON object: one for each tick, then a summary.
 
 use std::{error::Error, fmt::Write as _, fs, num::NonZeroUsize, path::Path, time::Instant};
@@ -100,12 +107,40 @@ fn hex(bytes: &[u8; 32]) -> Result<String> {
     Ok(text)
 }
 
+/// Processor time of all threads, from `/proc/self/stat` at its usual 100
+/// ticks a second.
+fn processor_seconds() -> Option<f64> {
+    let stat = fs::read_to_string("/proc/self/stat").ok()?;
+    // The command name may hold spaces; the fields follow its parenthesis.
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+    let user: u64 = fields.next()?.parse().ok()?;
+    let system: u64 = fields.next()?.parse().ok()?;
+    Some((user + system) as f64 / 100.0)
+}
+
+/// Bytes this process has caused to be written to storage.
+fn device_bytes() -> Option<u64> {
+    let io = fs::read_to_string("/proc/self/io").ok()?;
+    let line = io.lines().find(|line| line.starts_with("write_bytes:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
 fn milliseconds(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1_000.0
 }
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [directory, mode] = args.as_slice()
+        && mode == "open"
+    {
+        let started = Instant::now();
+        let reopened = DurableSession::open(Path::new(directory))?;
+        let open_ms = milliseconds(started);
+        let continuation = hex(&reopened.continuation_root()?)?;
+        println!("{{\"open_ms\":{open_ms:.1},\"continuation\":\"{continuation}\"}}");
+        return Ok(());
+    }
     let [directory, workload, durability, ticks, workers] = args.as_slice() else {
         return Err(
             "usage: v10_campaign <directory> <workload> <group|every> <ticks> <workers>".into(),
@@ -131,13 +166,23 @@ fn main() -> Result<()> {
     let restarted = fs::write("/proc/self/clear_refs", "5").is_ok();
 
     let run = Instant::now();
+    let processor_before = processor_seconds().unwrap_or(0.0);
+    let device_before = device_bytes().unwrap_or(0);
+    let mut written = [0_u64; 3];
     for tick in 1..=ticks {
         let started = Instant::now();
         session.advance_tick()?;
+        let wrote = session.last_write();
+        written[0] += wrote.journal_rows;
+        written[1] += wrote.pages_written;
+        written[2] += wrote.page_bytes;
         println!("{{\"tick\":{tick},\"ms\":{:.3}}}", milliseconds(started));
     }
     session.flush()?;
     let run_ms = milliseconds(run);
+    let processor_s = processor_seconds().unwrap_or(0.0) - processor_before;
+    let device_written = device_bytes().unwrap_or(0).saturating_sub(device_before);
+    let [journal_rows, pages_written, page_bytes] = written;
     let started = Instant::now();
     session.save()?;
     let save_ms = milliseconds(started);
@@ -163,6 +208,9 @@ fn main() -> Result<()> {
          \"open_ms\":{open_ms:.1},\"replayed_ticks\":{replayed},\
          \"archive_bytes\":{archive_bytes},\"bootstrap_peak_rss_kib\":{bootstrap_peak_kib},\
          \"peak_rss_kib\":{peak_kib},\
+         \"processor_s\":{processor_s:.2},\"device_write_bytes\":{device_written},\
+         \"journal_rows\":{journal_rows},\"pages_written\":{pages_written},\
+         \"page_bytes\":{page_bytes},\
          \"continuation\":\"{continuation}\",\"physical\":\"{physical}\"}}"
     );
     Ok(())
