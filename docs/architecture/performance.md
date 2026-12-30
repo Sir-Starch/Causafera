@@ -83,6 +83,15 @@ Every GPU kernel requires a CPU reference implementation, defined inputs and out
 - meaningful agent activity per megabyte
 - reconstructable emergence per hour of simulation
 
+## Where the cost of history falls
+
+The continuation runtime stores what the next tick needs (state, inputs, commits and periodic
+checkpoints) and not the causal records a tick produces. A record is reconstructed by replaying its
+tick from the checkpoint before it, so an unobserved tick pays nothing for history and a historical
+question pays for the replay it needs. Each replay holds a whole copy of the world, and a session runs
+one at a time. Field work is spread over workers with a result that does not depend on their number.
+Measurements are in [benchmarks](../performance/benchmarks.md).
+
 ## Detailed Development benchmark gate
 
 Foundation completion is not a performance claim. Every capability targeting validated maturity

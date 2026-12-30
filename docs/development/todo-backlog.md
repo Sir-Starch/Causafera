@@ -1509,6 +1509,21 @@ threshold chosen before any series exists measures nothing.
 **Out of Scope:** Full performance suite; a CI gate that blocks merges before the series justifies its
 threshold
 
+## TODO-DEPS-001: Dependency Advisories on the Main Branch
+**Status:** Pending
+**Phase:** Detailed Development — Infrastructure
+**Priority:** High
+**Dependencies:** None
+**Goal:** Clear the vulnerabilities `cargo audit` reports for locked crates
+**Acceptance Criteria:** `cargo audit` reports no vulnerability; the workspace tests pass; a pinned version that changes is changed deliberately
+**Performance Requirements:** A SQLite upgrade is compared on tick, save and open time of the durable history
+**Determinism Requirements:** Roots and history bytes that are pinned by tests stay equal
+**Ontology Implications:** None
+**Observer Implications:** `cookie` and `url` come with the desktop shell
+**Explanation Implications:** None
+**Out of Scope:** Warnings about unmaintained or yanked crates that no version fixes
+**Evidence:** Database of 2026-12-05: `libsqlite3-sys` 0.38.1 (RUSTSEC-2026-0459, fixed in 0.39.0; `rusqlite` is pinned at 0.40.1), `cookie` 0.18.1 (RUSTSEC-2026-0594), `url` 2.5.8 (RUSTSEC-2026-0592)
+
 ## TODO-PERF-004: Wet Hydrology Tick and Bundle Reopen Throughput
 **Status:** Completed (V10 histories; V9 is unchanged under legacy support)
 **Phase:** Detailed Development — Performance / Persistence

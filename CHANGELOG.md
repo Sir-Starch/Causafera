@@ -15,6 +15,18 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, closed
+
+- Measured V9 against V10 on one build: the nine-chunk wet world's 100 ticks take 1.5 s against
+  613 s, open in 43 ms against 725 s and hold 1.7 MB against 8.9 GB. V10 replays a tick to show its
+  causal records, which a V9 bundle stores. `TODO-PERF-004` is closed.
+- Recorded the warmed tails, device writes and historical query costs of the final campaign. A walk
+  over more ticks than the replay cache holds replays all of them, and a checkpoint of a million-cell
+  world stalls it for 7 to 9 s (`TODO-PERF-005`, `007`).
+- Page compression moved to `zstd` 0.14.3, past advisories published for 0.13. Advisories that `main`
+  also carries are `TODO-DEPS-001`.
+- The README says how to keep a run on disk and what the legacy V9 format is still for.
+
 ### Detailed Development: Performance redesign, one replay at a time
 
 - A session and its jobs replay history one at a time, since each replay holds a whole copy of the

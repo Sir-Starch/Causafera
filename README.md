@@ -299,6 +299,18 @@ pnpm build
 The `doctor` command verifies core runtime identities and determinism prerequisites. The test suite
 is substantial; these commands validate the repository but do not install a playable game.
 
+### Keep a run on disk
+
+```bash
+cargo run --release --bin causafera -- save --ticks 100 --path target/example-history
+cargo run --release --bin causafera -- open --path target/example-history
+```
+
+`save` writes a V10 history: inputs, commits and checkpoints, from which causal records are replayed
+when asked for. The legacy V9 runtime and its bundle are still behind `--history-format v9`, to
+compare with older runs and to feed `upgrade-to-v10`; they get no new work and are not the place for
+a new world.
+
 ### Run the desktop observer
 
 After installing the platform prerequisites:

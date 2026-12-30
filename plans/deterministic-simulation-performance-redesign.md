@@ -1,6 +1,6 @@
 # Deterministic Simulation Performance and Reconstructable History
 
-**Status:** Accepted for staged execution on 2026-11-15; P0 complete and P1 accepted on 2026-12-28; P2 not started.
+**Status:** Completed on 2026-12-30 (P0 to P11; see "Close-out" at the end for what was not built and not run). Accepted for staged execution on 2026-11-15.
 **Date:** 2026-10-24.
 **Baseline:** `e0a35b9` on `main`; simulation/storage changes from PR #41 merged as
 `e1a2feb455765a189bb799dc2fc6b6d00efebabd`.
@@ -3764,3 +3764,27 @@ walk longer than the replay cache replays every tick, 67 s for ancestry over 100
 `durable_resume_frontiers.rs` closes the one gap found in the required matrix: a world closed at
 ticks 0, 1, 2, 3, 7, 8, 9, 31, 32, 33, 63, 64, 65, 99, 100 and eight seeded ones goes on to the roots
 of a world never closed, in both durability modes (it passed as written).
+
+### Close-out (2026-12-30)
+
+Every stage in Progress is done and every row of the engineering budgets is met, the million-cell
+tick read after warm-up (D51) on eight workers without set affinity (D44).
+
+Validation of `b46c7a9`: `xtask ci` (fmt, clippy `-D warnings`, debug workspace tests: 1435 passed,
+0 failed, 7 ignored), the same tests in release (1435, 0, 7), the ignored tests (7 passed),
+`cargo metadata`, `pnpm lint`, `typecheck`, `build` and the render smoke (55 checks), the
+entry-point audit, the public link check. `run-source-tests` fails six tests here as before (five
+need `omo` on `PATH`, one refuses the digest of the local `cargo`); the branch does not change those
+files, so they are not reported as passing. `pnpm audit` was not run: no JavaScript dependency
+changed.
+
+The advisory check (`cargo audit` on a local database of 2026-12-05) found the `zstd` this work added
+for page compression under advisories on paths it does not call; it moved to 0.14.3, after which
+clippy and the release tests passed again (1435, 0, 7). Three vulnerabilities remain that `main`
+also has, in `libsqlite3-sys`, `cookie` and `url` (TODO-DEPS-001). `cargo deny` is not installed
+here and did not run.
+
+Not built: scoped replay certificates and history indexes (D58), a separate executor (D60), streamed
+founding, region growth and further certificates (D61), input admission (D38), and the parts of the
+query service in D59. Not run: a homogeneous-substrate workload. Nothing was pushed; CI has not seen
+the branch.

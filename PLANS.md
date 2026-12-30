@@ -86,7 +86,7 @@ Progress
 
 ## Active Plans
 
-- [`plans/deterministic-simulation-performance-redesign.md`](plans/deterministic-simulation-performance-redesign.md) — accepted for staged execution; P0 profiling and semantic oracles complete. P1 contracts accepted; P2–P11 implementation remains gated on prior waves.
+None.
 
 This section lists only accepted or in-progress work with genuinely unfinished implementation stages, acceptance criteria, or close-out work.
 
@@ -108,6 +108,7 @@ This section lists proposals that have not yet been accepted.
 
 These plans have been accepted and implemented. They are preserved as implementation and decision records rather than current guidance.
 
+- [`plans/deterministic-simulation-performance-redesign.md`](plans/deterministic-simulation-performance-redesign.md) — completed and implemented; V10 continuation histories that reconstruct causal records by replay, exact parallel field execution and measured scale up to 1,048,576 hydrology cells (`TODO-PERF-004`). Its close-out lists what was not built.
 - [`plans/causal-history-storage.md`](plans/causal-history-storage.md) — completed structural storage, replay, migration, and bounded-snapshot contract: schema-9 append-only causal/evidence bundles, transactional catalog, checkpoints, exact tested save/resume, historical Explanation, and fail-closed legacy migration. The measured nine-chunk wet run is exact through 100 ticks but slow to tick and reopen; `TODO-PERF-004` tracks throughput and the unrun 1,000-tick validation under the no-long-tests instruction.
 
 - [`plans/hydrology.md`](plans/hydrology.md) — completed and implemented; conserved multi-resolution hydrology. Geography-owned fixed-point surface/soil/groundwater/conveyance storage with derived hydraulic coefficients, explicit persisted forcing, a fixed nine-substage tick with head-driven routing across same-chart seams, an exactly-zero conservation residual per tick, conservative block-level resolution driven by the engine's resolution field, a seventh canonical bootstrap stage, snapshot section `0x000F` v1, a whole-tick staging transaction, additive observer protocol-V1 fields with a lossless unsigned raster band, and ten typed Explanation claim schemas. Moves `CURRENT_DIGEST_SCHEMA_VERSION` 7→8 and `RUNTIME_RECIPE_SECTION_MAJOR` 6→7; closes `TODO-HYDRO-001`. `docs/rfc/RFC-HYDRO-001.md` is Accepted. Historical measured export ceilings are in `docs/performance/benchmarks.md`; the structural ceiling was later closed by the causal-history plan (`TODO-HYDRO-002`), while wet throughput remains `TODO-PERF-004`. Other follow-ups are `TODO-HYDRO-003`, `TODO-HYDRO-004`, and `TODO-OBS-004`/`-005`/`-006`. The observer frontend that reads the slice is `TODO-UI-007`.

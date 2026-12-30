@@ -229,6 +229,14 @@ reference-hardware run, still open until a historical series exists). The storag
 also exposed `TODO-PERF-004`: unacceptable wet-world tick and bundle-reopen latency,
 with a 1,000-tick wet validation deferred under the no-long-tests instruction.
 
+The performance redesign (`plans/deterministic-simulation-performance-redesign.md`) closed
+`TODO-PERF-004`. New worlds run on the continuation runtime: a history holds inputs, commits and
+checkpoints, and causal records are reconstructed by replay when asked for. On the reference machine
+a wet nine-chunk tick takes about 11 ms, and a fully wet 1,048,576-cell tick a median 747 ms (p95
+832 ms) on eight workers once warm. These are measurements of those hydrology workloads and no claim
+about ecosystem or civilization scale. What it left is `TODO-PERF-005` to `007`: a historical query
+service, reading a world while it ticks, and the several-second checkpoint tick of large worlds.
+
 Local world detail below the chunk — parcels, structures, and interior spaces — remains
 architecturally scoped (`docs/world/spatial-hierarchy.md`, RFC-GEO-002, INV-037, INV-043) but not
 scheduled: `TODO-WORLD-003` records a bounded future validation slice. It does not displace the

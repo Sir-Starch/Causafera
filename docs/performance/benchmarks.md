@@ -333,6 +333,23 @@ These observations are in `.omo/evidence/causal-history-storage/task-11.json`,
 The old `ceiling` mode was removed from the current harness because its 100,000-tick
 search depended on the retired export-cap refusal and would no longer have a bounded stop.
 
+## Continuation Runtime (V10) and Reconstructed History
+
+The wet-path defect above is closed for V10 histories, which `run` and `save` make by default; V9
+behaves as described above. Every figure was read on the Ryzen 9 7950X3D, release, local NVMe.
+
+| Evidence (`evidence/performance-redesign/`) | What it holds |
+| --- | --- |
+| [`perf004-compare`](evidence/performance-redesign/perf004-compare/README.md) | V9 against V10, one build, the nine-chunk wet world, 100 ticks: median tick 4.49 s against 14.7 ms, open 725 s against 43 ms, 8.9 GB against 1.7 MB |
+| [`p11-final`](evidence/performance-redesign/p11-final/README.md) | 52 runs over one to 1,024 wet and dry chunks, against the plan's gates |
+| [`p11-tails`](evidence/performance-redesign/p11-tails/README.md) | 20 warmed windows at 81, 256 and 1,024 chunks, device writes, and the historical query mix over 10,000 ticks |
+| [`p11-inspection`](evidence/performance-redesign/p11-inspection/README.md) | opening against history age, witness pages, observer overhead |
+| [`d55-memory`](evidence/performance-redesign/d55-memory/README.md) | live memory per cell |
+
+Limits that remain: over its first 64 ticks, while resolution levels still move, a million-cell
+world has a p95 tick of 1.3 s, above the one-second gate read after warm-up; every 64th tick of it, a checkpoint, takes 7 to 9 s; a historical query that walks many
+ticks replays each of them; and no homogeneous-substrate workload can be built from a recipe.
+
 ## Methodology Gaps Found by the Performance Baseline Investigation
 
 `plans/performance-baseline-and-digest-cost.md` swept the runtime's validated configuration space and
