@@ -7,12 +7,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use causafera_core::{CausalHandleTable, EventAddressV1};
+use causafera_domains::HydrologyWorkers;
 use causafera_geography::{
     HydrologyCellState, HydrologyCellStorage, HydrologyConveyanceEdge, HydrologyConveyanceGraph,
     HydrologyEdgeKey, HydrologyField, HydrologyFieldSet, MAX_HYDROLOGY_EDGES, SURFACE_CELL_COUNT,
 };
 use causafera_persistence::{
     LittleEndianDecoder, LittleEndianEncoder, MAX_PAGE_PAYLOAD, Page, PageKey, PersistenceError,
+    page_digest_uncounted,
 };
 use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId, TraceId, WaterVolume};
 
@@ -39,6 +41,9 @@ const EDGE_ORIGINS: u16 = 8;
 
 /// The value V10 keeps where V9 numbers its aggregation nodes.
 const NO_NODES: u64 = 1;
+
+/// Items whose pages may be held at one time.
+const MOST_AT_ONCE: usize = 16;
 
 type Reference<'a> = dyn FnMut(TraceId) -> u64 + 'a;
 
@@ -74,32 +79,49 @@ fn chunk_of(key: PageKey) -> ChartChunkCoord {
 }
 
 struct Writer<'a, 's> {
-    table: &'a CausalHandleTable,
-    anchored: bool,
     sink: &'a mut PageSink<'s>,
+}
+
+/// A body whose event references are written as indices of the dictionary
+/// put before it.
+fn referring(
+    table: &CausalHandleTable,
+    anchored: bool,
+    write: impl Fn(&mut LittleEndianEncoder<'_>, &mut Reference<'_>),
+) -> Result<Vec<u8>, RuntimeError> {
+    let mut handles = Vec::new();
+    let mut scratch = Vec::new();
+    write(&mut LittleEndianEncoder::new(&mut scratch), &mut |trace| {
+        handles.push(trace);
+        0
+    });
+    let (entries, index) = dictionary(&handles, table, anchored)?;
+    let mut body = Vec::with_capacity(scratch.len());
+    write(&mut LittleEndianEncoder::new(&mut body), &mut |trace| {
+        index[&trace]
+    });
+    Ok(payload(&entries, &body))
+}
+
+/// A page one thread made, with its digest and what hashing it cost.
+type Made = (Page, [u8; 32], u64);
+
+fn chunk_page(kind: u16, chunk: ChartChunkCoord, payload: Vec<u8>) -> Result<Made, RuntimeError> {
+    if payload.len() > MAX_PAGE_PAYLOAD {
+        return Err(RuntimeError::InvalidSnapshot("a chunk page is too large"));
+    }
+    let (digest, hashed) = page_digest_uncounted(LAYOUT_VERSION, &payload);
+    let page = Page {
+        key: chunk_key(kind, chunk),
+        schema_version: LAYOUT_VERSION,
+        payload,
+    };
+    Ok((page, digest, hashed))
 }
 
 impl Writer<'_, '_> {
     /// `write` runs twice: once to learn what it refers to, then to write the
     /// references as indices of that dictionary.
-    fn body(
-        &self,
-        write: impl Fn(&mut LittleEndianEncoder<'_>, &mut Reference<'_>),
-    ) -> Result<Vec<u8>, RuntimeError> {
-        let mut handles = Vec::new();
-        let mut scratch = Vec::new();
-        write(&mut LittleEndianEncoder::new(&mut scratch), &mut |trace| {
-            handles.push(trace);
-            0
-        });
-        let (entries, index) = dictionary(&handles, self.table, self.anchored)?;
-        let mut body = Vec::with_capacity(scratch.len());
-        write(&mut LittleEndianEncoder::new(&mut body), &mut |trace| {
-            index[&trace]
-        });
-        Ok(payload(&entries, &body))
-    }
-
     fn whole(&mut self, kind: u16, payload: Vec<u8>) -> Result<(), RuntimeError> {
         push_slices(self.sink, key(kind), LAYOUT_VERSION, &payload)
     }
@@ -114,20 +136,26 @@ impl Writer<'_, '_> {
         out.finish()
     }
 
-    fn chunk(
+    /// The pages of each item, made by `workers` a few items at a time and
+    /// handed on in item order, so that only those few are ever held.
+    fn per_chunk<I: Sync>(
         &mut self,
-        kind: u16,
-        chunk: ChartChunkCoord,
-        payload: Vec<u8>,
+        workers: &HydrologyWorkers,
+        items: &[I],
+        make: impl Fn(&I) -> Result<Vec<Made>, RuntimeError> + Sync,
     ) -> Result<(), RuntimeError> {
-        if payload.len() > MAX_PAGE_PAYLOAD {
-            return Err(RuntimeError::InvalidSnapshot("a chunk page is too large"));
+        // However many threads there are, so that what is held stays bounded.
+        for batch in items.chunks((workers.threads() * 2).min(MOST_AT_ONCE)) {
+            for (page, digest, hashed) in workers
+                .map(batch, |_, item| make(item))?
+                .into_iter()
+                .flatten()
+            {
+                causafera_core::cost_profile::hashed(hashed);
+                (self.sink)(page, digest)?;
+            }
         }
-        (self.sink)(Page {
-            key: chunk_key(kind, chunk),
-            schema_version: LAYOUT_VERSION,
-            payload,
-        })
+        Ok(())
     }
 }
 
@@ -185,6 +213,7 @@ pub(super) fn encode(
     state: &HydrologyRuntimeState,
     table: &CausalHandleTable,
     anchored: bool,
+    workers: &HydrologyWorkers,
     sink: &mut PageSink<'_>,
 ) -> Result<(), RuntimeError> {
     let HydrologyRuntimeState {
@@ -205,12 +234,8 @@ pub(super) fn encode(
         conservation_receipts: _,
         retained_batches: _,
     } = state;
-    let mut writer = Writer {
-        table,
-        anchored,
-        sink,
-    };
-    let head = writer.body(|enc, reference| {
+    let mut writer = Writer { sink };
+    let head = referring(table, anchored, |enc, reference| {
         encode_bool(enc, *enabled);
         if !enabled {
             // A disabled state still holds the placeholder a continuation
@@ -231,7 +256,12 @@ pub(super) fn encode(
     )?;
     writer.registry(registry)?;
 
-    for (&chunk, field) in fields.fields() {
+    let chunks: Vec<(ChartChunkCoord, &HydrologyField)> = fields
+        .fields()
+        .iter()
+        .map(|(&chunk, field)| (chunk, field))
+        .collect();
+    writer.per_chunk(workers, &chunks, |&(chunk, field)| {
         let values = unreferenced(|enc| {
             for cell in field.cells() {
                 write_storage(enc, cell.storage());
@@ -239,8 +269,7 @@ pub(super) fn encode(
                 write_storage(enc, cell.last_change_before());
             }
         });
-        writer.chunk(CELL_VALUES, chunk, values)?;
-        let origins = writer.body(|enc, reference| {
+        let origins = referring(table, anchored, |enc, reference| {
             for cell in field.cells() {
                 for origin in [
                     cell.surface_last_change(),
@@ -252,24 +281,28 @@ pub(super) fn encode(
                 }
             }
         })?;
-        writer.chunk(CELL_ORIGINS, chunk, origins)?;
         let substrate = unreferenced(|enc| {
             for ground in field.substrate() {
                 encode_hydrology_substrate(enc, ground);
             }
         });
-        writer.chunk(SUBSTRATE, chunk, substrate)?;
-    }
+        Ok(vec![
+            chunk_page(CELL_VALUES, chunk, values)?,
+            chunk_page(CELL_ORIGINS, chunk, origins)?,
+            chunk_page(SUBSTRATE, chunk, substrate)?,
+        ])
+    })?;
 
     let mut edges = BTreeMap::<ChartChunkCoord, Vec<&HydrologyConveyanceEdge>>::new();
     for edge in conveyance.edges() {
         let key = edge.key();
         edges.entry(key.low().chunk()).or_default().push(edge);
     }
-    for (chunk, edges) in edges {
+    let edges: Vec<_> = edges.into_iter().collect();
+    writer.per_chunk(workers, &edges, |(chunk, edges)| {
         let values = unreferenced(|enc| {
             enc.write_u64(edges.len() as u64);
-            for edge in &edges {
+            for edge in edges {
                 encode_hydrology_cell(enc, edge.key().low());
                 encode_hydrology_cell(enc, edge.key().high());
                 encode_hydrology_cell(enc, edge.outlet());
@@ -280,14 +313,16 @@ pub(super) fn encode(
                 enc.write_u64(edge.last_change_before().get());
             }
         });
-        writer.chunk(EDGE_VALUES, chunk, values)?;
-        let origins = writer.body(|enc, reference| {
-            for edge in &edges {
+        let origins = referring(table, anchored, |enc, reference| {
+            for edge in edges {
                 enc.write_u64(reference(edge.last_change()));
             }
         })?;
-        writer.chunk(EDGE_ORIGINS, chunk, origins)?;
-    }
+        Ok(vec![
+            chunk_page(EDGE_VALUES, *chunk, values)?,
+            chunk_page(EDGE_ORIGINS, *chunk, origins)?,
+        ])
+    })?;
     Ok(())
 }
 

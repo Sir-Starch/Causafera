@@ -2,28 +2,25 @@
 //! P3): pages are handed to the store as they are written.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::fs;
+use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 
 use causafera_runtime::{ActiveChunkShape, AuditTap, Runtime, hydrology_benchmark_config};
 
-thread_local! {
-    static HELD: Cell<isize> = const { Cell::new(0) };
-    static PEAK: Cell<isize> = const { Cell::new(0) };
-}
+// Every thread is counted: pages may be made on several. This file holds one
+// test, so nothing else allocates while it measures.
+static HELD: AtomicIsize = AtomicIsize::new(0);
+static PEAK: AtomicIsize = AtomicIsize::new(0);
 
 fn count(change: isize) {
-    let held = HELD.with(|held| {
-        held.set(held.get() + change);
-        held.get()
-    });
-    PEAK.with(|peak| peak.set(peak.get().max(held)));
+    let held = HELD.fetch_add(change, Relaxed) + change;
+    PEAK.fetch_max(held, Relaxed);
 }
 
 struct Counting;
 
 // SAFETY: every call is forwarded to the system allocator unchanged; the
-// counters are thread-locals without destructors and allocate nothing.
+// counters are atomics and allocate nothing.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count(layout.size() as isize);
@@ -41,12 +38,12 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// The most this thread holds during `work` beyond what it held before it.
+/// The most held during `work` beyond what was held before it.
 fn peak_during<T>(work: impl FnOnce() -> T) -> (T, usize) {
-    let before = HELD.with(Cell::get);
-    PEAK.with(|peak| peak.set(before));
+    let before = HELD.load(Relaxed);
+    PEAK.store(before, Relaxed);
     let done = work();
-    let peak = PEAK.with(Cell::get) - before;
+    let peak = PEAK.load(Relaxed) - before;
     (done, peak.max(0) as usize)
 }
 

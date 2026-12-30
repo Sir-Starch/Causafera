@@ -61,7 +61,7 @@ impl Runtime {
     /// The continuation of a V10 session at its last completed tick.
     pub fn continuation_pages(&self) -> Result<Vec<Page>, RuntimeError> {
         let mut pages = Vec::new();
-        self.emit_continuation(&mut |page| {
+        self.emit_continuation(&mut |page, _| {
             pages.push(page);
             Ok(())
         })?;
@@ -88,8 +88,8 @@ impl Runtime {
     /// The identity of [`Self::continuation_pages`].
     pub fn continuation_root(&self) -> Result<[u8; 32], RuntimeError> {
         let mut digests = BTreeMap::new();
-        self.emit_continuation(&mut |page| {
-            digests.insert(page.key, page.digest());
+        self.emit_continuation(&mut |page, digest| {
+            digests.insert(page.key, digest);
             Ok(())
         })?;
         Ok(page_tree_root(&digests))
@@ -104,7 +104,7 @@ impl Runtime {
     /// As [`Self::save_continuation`], into a store already open.
     pub(crate) fn write_continuation(&self, store: &PageStore) -> Result<PageWrite, RuntimeError> {
         let mut writer = store.writer();
-        self.emit_continuation(&mut |page| Ok(writer.put(&page)?))?;
+        self.emit_continuation(&mut |page, _| Ok(writer.put(&page)?))?;
         Ok(writer.finish()?)
     }
 
@@ -152,7 +152,7 @@ impl RuntimeState {
     /// The pages of this state with its references resolved by `table`.
     pub(crate) fn pages_over(&self, table: &CausalHandleTable) -> Result<Vec<Page>, RuntimeError> {
         let mut pages = Vec::new();
-        self.emit_pages(table, &mut |page| {
+        self.emit_pages(table, &mut |page, _| {
             pages.push(page);
             Ok(())
         })?;
@@ -179,7 +179,7 @@ impl RuntimeState {
             }
             if section == HYDROLOGY_SECTION_ID {
                 let _cost = causafera_core::cost_profile::span("continuation.hydrology");
-                hydrology::encode(&self.hydrology, table, anchored, sink)?;
+                hydrology::encode(&self.hydrology, table, anchored, &self.field_workers, sink)?;
                 continue;
             }
             let _cost = causafera_core::cost_profile::span("continuation.sections");
@@ -321,8 +321,14 @@ fn payload(dictionary: &[(EventAddressV1, bool)], body: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// Takes the pages of a state one at a time.
-type PageSink<'a> = dyn FnMut(Page) -> Result<(), RuntimeError> + 'a;
+/// Takes the pages of a state one at a time, each with its digest.
+type PageSink<'a> = dyn FnMut(Page, [u8; 32]) -> Result<(), RuntimeError> + 'a;
+
+/// Hashes `page` here and hands it on.
+fn emit(sink: &mut PageSink<'_>, page: Page) -> Result<(), RuntimeError> {
+    let digest = page.digest();
+    sink(page, digest)
+}
 
 /// A section written piece by piece and handed on as the pages [`push_slices`]
 /// would cut the whole into, without ever being held whole.
@@ -369,7 +375,7 @@ impl<'a, 's> Sliced<'a, 's> {
     fn hand_on(&mut self, payload: Vec<u8>) -> Result<(), RuntimeError> {
         let page = slice_page(self.key, self.schema_version, self.ordinal, payload)?;
         self.ordinal += 1;
-        (self.sink)(page)
+        emit(self.sink, page)
     }
 
     fn finish(mut self) -> Result<(), RuntimeError> {
@@ -390,7 +396,10 @@ fn push_slices(
     payload: &[u8],
 ) -> Result<(), RuntimeError> {
     for (ordinal, slice) in payload.chunks(MAX_PAGE_PAYLOAD).enumerate() {
-        sink(slice_page(key, schema_version, ordinal, slice.to_vec())?)?;
+        emit(
+            sink,
+            slice_page(key, schema_version, ordinal, slice.to_vec())?,
+        )?;
     }
     Ok(())
 }

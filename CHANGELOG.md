@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P3m parallel page encoding
+
+- The per-chunk pages of a V10 continuation are encoded and hashed on the field workers. A durable
+  tick of the million-cell world falls below the one-second p95 gate after warm-up; before this it
+  did not meet it with the journal on disk. Pages and roots are unchanged.
+
 ### Detailed Development: Performance redesign, P3l physical root
 
 - V10 names the physical identity of a state: one root per domain and one of them all, without event

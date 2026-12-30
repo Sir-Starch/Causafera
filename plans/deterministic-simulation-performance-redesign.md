@@ -1793,7 +1793,7 @@ in, so the two are different definitions and only the new one is comparable acro
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
   P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e (`0abf5ff`) complete; P2 is closed
   with the carry-overs of D34. P2f fixed unbounded handle growth (see "P2f execution").
-- [ ] P3: in progress; P3l adds per-domain physical roots (see "P3l execution", D49). P3k brings serialization scratch within 16 MiB (see "P3k execution"). (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
+- [ ] P3: in progress; P3m encodes pages on the field workers and brings the durable million-cell tick under its gate after warm-up (see "P3m execution"). P3l adds per-domain physical roots (see "P3l execution", D49). P3k brings serialization scratch within 16 MiB (see "P3k execution"). (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
   resolution); page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution"); P3i compresses stored pages.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
@@ -3381,3 +3381,29 @@ never or rarely change; the rest changes every wet tick.
 Checkpoint `46819f7`. Full release suite: 1404 passed, 0 failed, 6 ignored; boundary audit 6/6,
 clippy `-D warnings` and `cargo fmt --check` clean. The first run of the suite failed
 `every_production_digest_site_is_counted` on the new module; its two digests are now counted.
+
+### P3m execution: page encoding on the field workers (2026-12-30)
+
+The W1M row asks for p95 <=1.0 s, and the measurement protocol keeps durability on. P8d read the
+gate from a session held in memory. Measured with `DurableSession` on the NVMe disk, wet 32 by 32
+chunks, 8 workers, 64 ticks per row, it did not hold:
+
+| Build | Durability | median | p95 |
+|---|---|---:|---:|
+| before | group (first window) | 1,216 ms | 1,400 ms |
+| before | every tick (second) | 1,087 ms | 1,211 ms |
+| after | every tick (first window) | 948 ms | 1,138 ms |
+| after | group (second) | 792 ms | 914 ms |
+| after | every tick (third) | 793 ms | 917 ms |
+| after | group (fourth) | 794 ms | 907 ms |
+
+The windows follow one world after three warm-up ticks, so the first is its early transient in both
+builds. One sample each, on a desktop with other programs running (load average 3 to 6 of 32): a
+diagnostic, not the repeated campaign of P11. The steady windows are within the gate and the first
+is not. The same build's heaviest tick is about 8 s, the checkpoint every 64 ticks, which writes
+and syncs every changed page; p95 does not see it.
+
+The change: values, origins, substrate and edges of each chunk are encoded and hashed on the field
+workers, at most 16 chunks held at once, and handed to the sink in the same order. Hydrology's part
+of a commit fell from about 518 to 232 ms. One save on that world holds 13.1 MiB beside the state
+(limit 16). Page bytes and roots are unchanged (`v10_reference`, `v10_workers`).

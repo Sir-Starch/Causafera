@@ -56,14 +56,21 @@ pub enum PageError {
 
 /// The identity of a page's content: the value the page tree commits.
 pub fn page_digest(schema_version: u16, payload: &[u8]) -> [u8; 32] {
+    let (digest, hashed) = page_digest_uncounted(schema_version, payload);
+    causafera_core::cost_profile::hashed(hashed);
+    digest
+}
+
+/// [`page_digest`] and the bytes it hashed, for a thread whose cost counters
+/// nobody reads: the caller counts them on its own.
+pub fn page_digest_uncounted(schema_version: u16, payload: &[u8]) -> ([u8; 32], u64) {
     let mut hasher = blake3::Hasher::new();
     for field in [PAGE_DOMAIN, &schema_version.to_le_bytes(), payload] {
         // A page payload is bounded, so its length fits.
         hasher.update(&(field.len() as u32).to_le_bytes());
         hasher.update(field);
     }
-    causafera_core::cost_profile::hashed(hasher.count());
-    *hasher.finalize().as_bytes()
+    (*hasher.finalize().as_bytes(), hasher.count())
 }
 
 impl Page {
