@@ -1896,6 +1896,35 @@ deduplication there is; ranges are not deduplicated. There is no queue object: w
 caller's own threads, each holding its question and a journal reader. A visitor of `replay` must not
 wait for another thread that replays the same world.
 
+### D59 — P5 closes; three items move to the backlog (2026-12-30)
+
+Supersedes the last paragraph of D47. P5's acceptance is met: eager and reconstructed witnesses are
+equal, answers do not depend on query order, budget or cache, corruption and unsupported coverage
+give no claim, and long traversals page with stated coverage. What D47 listed has no producer or
+consumer, and leaving the stage open for it would not build it. Job deduplication now covers waited
+ticks (D58); ranges, branch-prefix coverage and subjective-time queries are TODO-PERF-005.
+
+### D60 — no separate simulation executor (2026-12-30)
+
+`DurableSession` already is the single owner of a world: it holds the runtime, advances it through
+`&mut self` and lends disjoint and immutable domain pages to the field workers (P8a to P8e). A
+separate executor would add one thing, reading published read models while a tick runs. Today a host
+that reads waits for the tick: 16 ms on the nine-chunk world, about 0.8 s on the million-cell one,
+which no interactive host runs. No speed gain is expected from it and none is claimed. The rest of
+P8 is done and its gate is read on 8 workers (D44, "P8d execution"); the per-cell clause D45 gave up
+is met since D55. P8 closes and the executor is TODO-PERF-006.
+
+### D61 — P9 closes on founding in memory and a fixed rectangle (2026-12-30)
+
+Not built: streamed bootstrap, growth of a region during a world's life, and certificates beyond the
+empty donor and empty block. Streaming was for memory, and founding and running the million-cell
+world now peaks at 2.51 GiB against 4 GiB ("P3n execution"). Nothing grows a region; hydrology
+objects are numbered densely over the whole key set, so TODO-WORLD-002 has to number them by
+coordinate before it adds a chunk, and the collision-free argument of "P9b execution" covers a fixed
+rectangle only. P9's text allows later certificates only with a proof, and none is claimed. The
+homogeneous-substrate workload cannot be written as a recipe, since substrate follows terrain;
+homogeneous groups are covered by `hydrology_resolution.rs`. P9 closes.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1922,7 +1951,7 @@ wait for another thread that replays the same world.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
   crash matrix), P4d (save, open report, scrub), P4e (`2a5936f`, `GroupCommit`) and P4f (`a71dbeb`,
   per-tick write counters). Input admission moves to the first input producer (D38).
-- [ ] P5: in progress; P5i (`7067a69`) pages the witnesses of one tick (see "P5i execution"); what is left waits for its producers (D47). P5h follows a whole chain of causes (see "P5h execution"), P5g keeps replayed ticks in a bounded cache (see "P5g execution"). P5f
+- [x] P5: closed (D59). P5i (`7067a69`) pages the witnesses of one tick (see "P5i execution"). P5h follows a whole chain of causes (see "P5h execution"), P5g keeps replayed ticks in a bounded cache (see "P5g execution"). P5f
   (`e1017b5`) made audited ticks cheaper and took the query gate readings (see "P5f execution").
   P5e streams a range of committed ticks (see "P5e execution"). P5d
   (`f5d26f0`) returns the typed evidence of a committed tick (see "P5d execution").
@@ -1935,12 +1964,14 @@ wait for another thread that replays the same world.
   for what is left.
 - [x] P6: P6o makes an explanation a job (D56; see "P6o execution"). P6n adds the locale, executor and contact-to-action acceptance tests (see "P6n execution"). P6m puts the V10 explanation and the TypeScript decoders on the protocol (see "P6m execution"); P6l upgrades a segmented bundle. P6k (`a49ef08`; release suite 1391 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the surface-heat and earlier-batch explanations (see "P6k execution"), which gives every V9 explanation a V10 counterpart. P6j (`31a61f9`; release suite 1388 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the heat, founding and surface-loop explanations (see "P6j execution"). P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
   adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
-- [ ] P8: the million-cell gate is met on 8 workers since P8d (`0825dc5`, see "P8d execution"), and
-  large worlds start with them (D44); the per-cell clause of the memory row is not met (D45); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
-  conveyance and block lookups. Still open: the items "P8d execution" lists.
-- [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39). P9b adds
-  rectangle active regions up to 32 by 32 chunks (D42); P9c the zero-state skips and activity
-  counters (D43).
+- [x] P8: closed without a separate executor (D60). The million-cell gate is met on 8 workers since
+  P8d (`0825dc5`, see "P8d execution"), large worlds start with them (D44), and the memory row is met
+  per cell too (D55). P8a (`37b94e1`) added field workers, P8b (`1210a40`) cut the handle commit,
+  P8c (`069085f`) the conveyance and block lookups; P8h stresses schedules and P8i reports processor
+  time and allocation.
+- [x] P9: closed (D61). P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39), P9b adds
+  rectangle active regions up to 32 by 32 chunks (D42), P9c the zero-state skips and activity
+  counters (D43), P9d the wet, dry-front and sparse workloads.
 - [x] P10: closed on whole-world replay with one replay at a time (D58). `replay_admission.rs`: a second
   replay job, explanation job and witness query wait for the first and give up when cancelled; a
   replay inside a replay does not wait for itself; a tick waited for is not replayed twice (the first
@@ -3714,3 +3745,14 @@ for the job form (D48). A replayed tick with witnesses is about 40 times a live 
 Every W9 gate is met; W1M: p95 0.87 s warmed (D51), 2.03 s on one worker, 0.40 parallel ratio,
 3.71 GiB peak, 1.2x growth per cell from W81. Not met: the 1 KiB per cell workspace (D45). Not run:
 WH with homogeneous substrate, WL's full query mix, device-write and SQL counters.
+
+### P11 execution: tails, writes and the query mix (2026-12-30)
+
+[Evidence](../docs/performance/evidence/performance-redesign/p11-tails/README.md), source `e3a28ad`.
+W81, W256 and W1M over 20 warmed windows each: the W1M gates of the final campaign hold (p95 832 ms
+on 8 workers, 2.02 s on one, parallel median 0.39, 1.2x per cell from W81), peak 2.97 GiB after D57.
+Device writes, journal rows, pages, processor time and uncached opens are recorded. Job
+acknowledgment after D56 is at most 0.45 ms on a 10,000-tick W9 history (gate 50 ms). Read for the
+record, no gate: a checkpoint tick of the million-cell world takes 7 to 9 s (TODO-PERF-007), and a
+walk longer than the replay cache replays every tick, 67 s for ancestry over 100 ticks
+(TODO-PERF-005). Not run: WH with a homogeneous substrate, which no recipe can build.

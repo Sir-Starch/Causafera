@@ -1045,7 +1045,7 @@ The prior decision of extent 6 is void, along with its stated 98.1% convergence 
 **Observer Implications:** The chart extent becomes something that changes during a run, which the map already handles — it culls by viewport and draws unsurveyed ground beyond the received extent
 **Explanation Implications:** None
 **Out of Scope:** Observer-driven activation, cross-chart activation
-**Evidence:** `RuntimeConfig::validate` builds the active set once from `active_chunk_keys`; no activation or deactivation path exists in the runtime
+**Evidence:** `RuntimeConfig::validate` builds the active set once from `active_chunk_keys`; no activation or deactivation path exists in the runtime. Hydrology objects are numbered densely over the whole key set, so they have to be numbered by coordinate before a chunk is added (performance redesign D61)
 
 ## TODO-WORLD-003: Minimal Local Detail Vertical Slice (Parcel/Structure/Interior)
 **Status:** Pending
@@ -1534,6 +1534,51 @@ is claimed. See the [attribution evidence](../performance/evidence/performance-r
 open at the saved head 31 ms, 1.6 MiB on disk; 1,000 ticks in the same campaign, 9.5 MiB. See the
 [campaign](../performance/evidence/performance-redesign/p11-campaign/README.md). The entry stays
 open until a before/after comparison on one build, seed and durability mode is recorded.
+
+## TODO-PERF-005: Historical Query Service
+**Status:** Pending
+**Phase:** Detailed Development — Performance / Explanation
+**Priority:** Low
+**Dependencies:** TODO-PERF-004
+**Goal:** What the performance redesign left out of reconstructing history until something asks for it (plan D59, D58)
+**Acceptance Criteria:** Each part is taken when its trigger exists: range deduplication and a job queue when one world has several clients; branch-prefix coverage when a history takes external input and two copies can diverge (plan D38); subjective-time queries when a query takes a subjective time; a read model cached by root and a consumer for `SelectedAudit` when a host needs them; dependency certificates or reverse indexes when whole-world replay misses an inspection budget
+**Performance Requirements:** A measured miss of an inspection budget, or a measured repeated cost, comes before the index or cache that answers it
+**Determinism Requirements:** A cached or deduplicated answer equals the reconstructed one; nothing certified may under-approximate what a tick depends on
+**Ontology Implications:** None
+**Observer Implications:** None until a second client exists
+**Explanation Implications:** Missing coverage stays a typed insufficiency
+**Out of Scope:** Building any of these ahead of its trigger
+**Evidence:** `plans/deterministic-simulation-performance-redesign.md` D38, D58, D59. A walk over more ticks than the replay cache holds gets nothing from it: ancestry over 100 ticks of a nine-chunk world takes 67 s cold and no less repeated, a descendant page of 64 ticks 20 s ([query mix](../performance/evidence/performance-redesign/p11-tails/README.md))
+
+## TODO-PERF-006: Reading a World While It Ticks
+**Status:** Pending
+**Phase:** Detailed Development — Performance / Observer
+**Priority:** Low
+**Dependencies:** TODO-PERF-004
+**Goal:** Let a host read published read models while a tick runs, by giving the simulation its own executor (plan D60)
+**Acceptance Criteria:** A read during a tick answers from the last published state and never from a partial one; continuation roots and witness bytes are unchanged; taken when a host reads a world whose tick is long enough to be felt
+**Performance Requirements:** Publication costs no more than 5% of a tick
+**Determinism Requirements:** A reader cannot change the order or the result of a tick
+**Ontology Implications:** None
+**Observer Implications:** A read names the tick it was taken at
+**Explanation Implications:** None
+**Out of Scope:** Speculative concurrency between phases
+**Evidence:** `plans/deterministic-simulation-performance-redesign.md` D60
+
+## TODO-PERF-007: Checkpoint Stall on Large Worlds
+**Status:** Pending
+**Phase:** Detailed Development — Performance / Persistence
+**Priority:** Low
+**Dependencies:** TODO-PERF-004
+**Goal:** Keep a checkpoint tick of a large world from stopping it for several seconds
+**Acceptance Criteria:** The slowest tick of the million-cell wet world, checkpoints included, is measured before and after; recovery, roots and the crash matrix are unchanged
+**Performance Requirements:** The stall shortens without moving its cost into save or recovery
+**Determinism Requirements:** A checkpoint holds the same objects and roots however its writing is scheduled
+**Ontology Implications:** None
+**Observer Implications:** None
+**Explanation Implications:** None
+**Out of Scope:** Weakening durability to hide the cost
+**Evidence:** Every 64th tick of the 1,048,576-cell world takes 7 to 9 s because every changed page object is written and synced in turn ([tails](../performance/evidence/performance-redesign/p11-tails/README.md), [campaign](../performance/evidence/performance-redesign/p11-campaign/README.md))
 
 ## TODO-PERSIST-001: Snapshot Format
 **Status:** Completed
