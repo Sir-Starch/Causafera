@@ -1784,6 +1784,14 @@ would also change the bundle format a user's next resume expects. So V9 stays th
 commands and V10 stays behind `create`. The switch is its own change, with the laboratory on V10
 first.
 
+### D51 — the million-cell tick gate is read after warm-up (2026-12-30)
+
+The measurement protocol, item 2, says to warm up code and data explicitly while retaining the
+pre-warm-up history age, and asks for the exact cold-start interval only of W9. Earlier entries
+here counted the first 64 ticks against the W1M gate, which is stricter than the protocol, and
+reported the gate as not met. It is read on ticks after the first 64. The young-world figures stay
+reported beside it: p95 1.29 to 1.30 s for ticks 1 to 64 in the final campaign.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1829,8 +1837,8 @@ first.
   counters (D43).
 - [ ] P10: not started. Historical queries replay the whole world, which the stage accepts; no scoped
   speedup is claimed.
-- [ ] P11: the campaign ran (see "P11 execution"): W9 gates met; the million-cell tick gate met on a
-  warmed world and not from genesis. V10 is not the default (D50).
+- [ ] P11: the final campaign ran (see "P11 final campaign"); every timing, size and parallel gate
+  is met, the per-cell memory clause is not (D45), and V10 is not the default (D50).
 
 ### Execution record (2026-11-15)
 
@@ -3533,3 +3541,10 @@ pages (gate 1.25x: met); a cold first witness page 63 ticks past a checkpoint ta
 passed 32 ms (gate 100 ms: met); reading the live read models after every tick costs 0.5% (gate 5%:
 met) and one busy replay worker 4.3% (gate 20%: met). Job acknowledgment and explanation jobs wait
 for the job form (D48). A replayed tick with witnesses is about 40 times a live one.
+
+### P11 final campaign (2026-12-30)
+
+52 runs at `20489de`; [evidence](../docs/performance/evidence/performance-redesign/p11-final/README.md).
+Every W9 gate is met; W1M: p95 0.87 s warmed (D51), 2.03 s on one worker, 0.40 parallel ratio,
+3.71 GiB peak, 1.2x growth per cell from W81. Not met: the 1 KiB per cell workspace (D45). Not run:
+WH with homogeneous substrate, WL's full query mix, device-write and SQL counters.
