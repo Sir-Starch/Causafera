@@ -3444,3 +3444,16 @@ lint`, `typecheck` and `build`; the entry-point audit; `git diff --check`. The f
 `subject_walk` overflowed a `u16` multiplication that only a debug build reports, since P8b; fixed
 in `97e984d`. `run-source-tests` fails six tests on this machine and was not fixed: five need `omo` on
 `PATH`, one refuses the digest of the local `cargo`. The branch does not change those files.
+
+Where the young world's time goes (profile of the first twelve ticks, one run, same build):
+
+- ticks 2 to 5 rebuild the whole hydrology resolution plan (`hydrology.plan`, about 860 ms a tick
+  against 5 ms otherwise), because the plan is cached for one set of chunk levels and the levels
+  still move; the build is serial over every coarse cell;
+- ticks 1, 5 and 9 also pay `continuation.collect_handles`, about 100 to 120 ms, which recurs
+  through the run and lifts the p95 of ticks 6 to 57 above 1.0 s;
+- lateral routing and anchoring cost more on the first tick (556 and 268 ms against 260 and 120).
+
+Removing the plan rebuild alone would leave ticks 2 to 5 near 1.0 s, so passing from genesis needs
+a plan built per chunk on the workers, a cheaper handle collection and some margin besides. Not
+done.
