@@ -1,0 +1,142 @@
+//! One sample of the P11 campaign: a fresh durable V10 world, every tick timed,
+//! then saved, reopened and measured on disk. One process is one sample, so that
+//! peak memory and the allocator start clean.
+//!
+//! `v10_campaign <empty directory> <workload> <group|every> <ticks> <workers|default>`
+//!
+//! Workloads: `w0` (the default recipe), `w1`, `w9`, `w81` (conductive wet
+//! squares), `w256`, `w1m` (conductive wet rectangles of 16 and 32 chunks a
+//! side). The directory should be on the disk whose cost is meant to be counted.
+//! Every output line is one JSON object: one for each tick, then a summary.
+
+use std::{error::Error, fmt::Write as _, fs, num::NonZeroUsize, path::Path, time::Instant};
+
+use causafera_runtime::{
+    ActiveChunkShape, ChunkRectangle, Durability, DurableSession, RuntimeConfig,
+    hydrology_benchmark_config,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+/// The interval `create` uses.
+const CHECKPOINT_INTERVAL: u64 = 64;
+
+fn config(workload: &str) -> Result<RuntimeConfig> {
+    let square = |radius| hydrology_benchmark_config(radius, ActiveChunkShape::Area, true, true);
+    let side = |side: u16| -> Result<RuntimeConfig> {
+        let origin = -i32::from(side / 2);
+        let rectangle = ChunkRectangle::new(origin, origin, side, side)?;
+        Ok(hydrology_benchmark_config(
+            0,
+            ActiveChunkShape::Rectangle(rectangle),
+            true,
+            true,
+        ))
+    };
+    Ok(match workload {
+        "w0" => RuntimeConfig::new(20_260_731),
+        "w1" => hydrology_benchmark_config(0, ActiveChunkShape::Line, true, true),
+        "w9" => square(1),
+        "w81" => square(4),
+        "w256" => side(16)?,
+        "w1m" => side(32)?,
+        _ => return Err("unknown workload".into()),
+    })
+}
+
+/// A field of `/proc/self/status`, in KiB.
+fn status_kib(field: &str) -> Option<u64> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with(field))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
+fn bytes_under(path: &Path) -> Result<u64> {
+    let mut total = 0;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let held = entry.metadata()?;
+        total += if held.is_dir() {
+            bytes_under(&entry.path())?
+        } else {
+            held.len()
+        };
+    }
+    Ok(total)
+}
+
+fn hex(bytes: &[u8; 32]) -> Result<String> {
+    let mut text = String::new();
+    for byte in bytes {
+        write!(text, "{byte:02x}")?;
+    }
+    Ok(text)
+}
+
+fn milliseconds(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1_000.0
+}
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [directory, workload, durability, ticks, workers] = args.as_slice() else {
+        return Err(
+            "usage: v10_campaign <directory> <workload> <group|every> <ticks> <workers>".into(),
+        );
+    };
+    let directory = Path::new(directory);
+    let durability = match durability.as_str() {
+        "group" => Durability::Group,
+        "every" => Durability::EveryTick,
+        _ => return Err("durability is group or every".into()),
+    };
+    let ticks: u64 = ticks.parse()?;
+
+    let started = Instant::now();
+    let mut session = DurableSession::create(directory, config(workload)?, CHECKPOINT_INTERVAL)?;
+    let bootstrap_ms = milliseconds(started);
+    if workers != "default" {
+        session.set_field_workers(workers.parse::<NonZeroUsize>()?)?;
+    }
+    session.set_durability(durability)?;
+    let bootstrap_peak_kib = status_kib("VmHWM:").unwrap_or(0);
+    // Restart the high-water mark: the peak of the simulation is its own figure.
+    let restarted = fs::write("/proc/self/clear_refs", "5").is_ok();
+
+    let run = Instant::now();
+    for tick in 1..=ticks {
+        let started = Instant::now();
+        session.advance_tick()?;
+        println!("{{\"tick\":{tick},\"ms\":{:.3}}}", milliseconds(started));
+    }
+    session.flush()?;
+    let run_ms = milliseconds(run);
+    let started = Instant::now();
+    session.save()?;
+    let save_ms = milliseconds(started);
+    let used = session.field_workers()?.get();
+    let continuation = hex(&session.continuation_root()?)?;
+    let physical = hex(&session.physical_roots()?.root)?;
+    let peak_kib = status_kib("VmHWM:").filter(|_| restarted).unwrap_or(0);
+    drop(session);
+
+    let archive_bytes = bytes_under(directory)?;
+    let started = Instant::now();
+    let reopened = DurableSession::open(directory)?;
+    let open_ms = milliseconds(started);
+    let replayed = reopened
+        .open_report()
+        .map_or(0, |report| report.replayed_ticks);
+    if hex(&reopened.continuation_root()?)? != continuation {
+        return Err("the reopened session holds another state".into());
+    }
+    println!(
+        "{{\"workload\":\"{workload}\",\"ticks\":{ticks},\"workers\":{used},\
+         \"bootstrap_ms\":{bootstrap_ms:.1},\"run_ms\":{run_ms:.1},\"save_ms\":{save_ms:.1},\
+         \"open_ms\":{open_ms:.1},\"replayed_ticks\":{replayed},\
+         \"archive_bytes\":{archive_bytes},\"bootstrap_peak_rss_kib\":{bootstrap_peak_kib},\
+         \"peak_rss_kib\":{peak_kib},\
+         \"continuation\":\"{continuation}\",\"physical\":\"{physical}\"}}"
+    );
+    Ok(())
+}

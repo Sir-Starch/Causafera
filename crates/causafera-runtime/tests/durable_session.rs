@@ -199,6 +199,21 @@ fn a_journal_of_another_executor_is_refused() {
     }
 }
 
+/// A host chooses how many threads compute; what they compute stays.
+#[test]
+fn a_session_told_its_workers_computes_the_same() {
+    let directory = Directory::new("workers");
+    let mut session = DurableSession::create(&directory.0, config(), INTERVAL).unwrap();
+    session
+        .set_field_workers(std::num::NonZeroUsize::new(3).unwrap())
+        .unwrap();
+    assert_eq!(session.field_workers().unwrap().get(), 3);
+    for _ in 0..5 {
+        session.advance_tick().unwrap();
+    }
+    assert_eq!(session.continuation_root().unwrap(), uninterrupted(5));
+}
+
 #[test]
 fn a_replay_that_disagrees_with_the_journal_is_refused() {
     let directory = Directory::new("diverged");

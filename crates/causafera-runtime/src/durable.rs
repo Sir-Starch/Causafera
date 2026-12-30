@@ -8,6 +8,7 @@
 //! By default a tick is durable before it is reported. [`Durability::Group`]
 //! reports it once it is queued for the journal's writer thread.
 
+use std::num::NonZeroUsize;
 use std::path::Path;
 
 use causafera_persistence::group_commit::GroupJournal;
@@ -348,6 +349,16 @@ impl DurableSession {
     ) -> Result<causafera_observer_api::ScopedWorldSnapshot, RuntimeError> {
         self.check()?;
         self.runtime.observer_scoped_world_snapshot()
+    }
+
+    /// How many threads compute a tick, and encode its pages.
+    pub fn field_workers(&self) -> Result<NonZeroUsize, RuntimeError> {
+        self.runtime.field_workers()
+    }
+
+    /// As [`Runtime::set_field_workers`].
+    pub fn set_field_workers(&mut self, workers: NonZeroUsize) -> Result<(), RuntimeError> {
+        self.runtime.set_field_workers(workers)
     }
 
     /// The physical identity of the state at the last completed tick. Unlike
