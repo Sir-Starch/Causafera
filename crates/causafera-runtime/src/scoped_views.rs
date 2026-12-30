@@ -2,6 +2,7 @@
 //! numbers. Each is the legacy projection with its trace fields renamed to
 //! positions in a table of the events it cites.
 
+use causafera_core::EventAddressV1;
 use causafera_core::StateFingerprint;
 use causafera_observer_api::{EventReference, ScopedRuntimeSummary, ScopedWorldSnapshot};
 use causafera_types::{SimulationTime, TraceId};
@@ -9,6 +10,18 @@ use causafera_types::{SimulationTime, TraceId};
 use crate::{
     DigestSchemaVersion, HistoryDigest, PhysicalStateDigest, Runtime, RuntimeError, RuntimeState,
 };
+
+/// An address as the observer protocol carries it.
+pub(crate) fn event_reference(address: EventAddressV1) -> EventReference {
+    EventReference {
+        completed_tick: address.completed_tick,
+        stable_producer_id: address.stable_producer_id,
+        operation_schema_id: address.operation_schema_id,
+        stable_subject_id: address.stable_subject_id,
+        operation_ordinal: address.operation_ordinal,
+        substage: address.substage,
+    }
+}
 
 impl RuntimeState {
     pub(crate) fn observer_scoped_world_snapshot(
@@ -81,14 +94,7 @@ impl RuntimeState {
             .ok_or(RuntimeError::InvalidSnapshot(
                 "a read model names an event with no address",
             ))?;
-        Ok(EventReference {
-            completed_tick: address.completed_tick,
-            stable_producer_id: address.stable_producer_id,
-            operation_schema_id: address.operation_schema_id,
-            stable_subject_id: address.stable_subject_id,
-            operation_ordinal: address.operation_ordinal,
-            substage: address.substage,
-        })
+        Ok(event_reference(address))
     }
 
     /// The events the fields name, ascending, and each field renamed to its

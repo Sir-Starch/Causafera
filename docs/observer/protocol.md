@@ -160,6 +160,20 @@ it decodes a payload carrying fields 36 to 48 and the world sections 9 to 14 to
 exactly what it decodes without them. Editing the oracle is a test failure, not a
 re-freeze.
 
+## Sessions that name events by address
+
+A V10 session numbers no events, so it offers four other request kinds and none of the legacy ones
+that carry trace numbers: `ScopedFieldRaster` (5), `ScopedWorldChunks` (6),
+`ScopedRuntimeSummary` (7) and `ScopedExplanation` (8). Each wraps the legacy read model and lists
+the events it cites in a table of `EventReference` addresses; every trace field holds a one-based
+position in that table and means nothing outside the answer. A legacy client sees from the
+negotiated capabilities that the kinds it knows are not offered, and is never handed a position as if
+it were a trace number.
+
+[`tools/audit/test-observer-scoped-decoder.mjs`](../../tools/audit/test-observer-scoped-decoder.mjs)
+checks the TypeScript decoders of the four. The desktop application does not use them yet: it runs
+an in-memory V9 session.
+
 ## Protocol Boundaries
 
 Observer protocol is not:

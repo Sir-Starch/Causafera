@@ -18,9 +18,11 @@ use causafera_core::EventAddressV1;
 use causafera_explanation::{
     ExplanationClaim, ExplanationFrame, ExplanationIrError, ExplanationReport,
 };
+use causafera_observer_api::EventReference;
 use causafera_types::{ExperimentId, SimulationTime, TraceId};
 
 use super::{Observed, ask, walk};
+use crate::scoped_views::event_reference;
 use crate::{DurableSession, MAX_MATERIAL_SURFACE_TRANSITIONS, RuntimeError, TickEvidence};
 
 /// A report whose evidence traces are positions in `events`, counted from one.
@@ -29,6 +31,13 @@ pub struct AddressedExplanation {
     pub report: ExplanationReport,
     /// The events cited, ascending and without repeats.
     pub events: Vec<EventAddressV1>,
+}
+
+impl AddressedExplanation {
+    /// The events as the observer protocol names them, in the same order.
+    pub fn event_references(&self) -> Vec<EventReference> {
+        self.events.iter().copied().map(event_reference).collect()
+    }
 }
 
 const INVALID: RuntimeError = RuntimeError::InvalidSnapshot("invalid V10 Explanation");

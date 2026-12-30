@@ -1787,7 +1787,7 @@ reopened with its producer.
   (`2e83288`, kept conveyance graph and handle order), P7f (`7d725a7`, no allocation per resident
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
-- [ ] P6: in progress; P6k (`a49ef08`; release suite 1391 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the surface-heat and earlier-batch explanations (see "P6k execution"), which gives every V9 explanation a V10 counterpart. P6j (`31a61f9`; release suite 1388 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the heat, founding and surface-loop explanations (see "P6j execution"). P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
+- [ ] P6: in progress; P6m puts the V10 explanation and the TypeScript decoders on the protocol (see "P6m execution"); P6l upgrades a segmented bundle. P6k (`a49ef08`; release suite 1391 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the surface-heat and earlier-batch explanations (see "P6k execution"), which gives every V9 explanation a V10 counterpart. P6j (`31a61f9`; release suite 1388 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the heat, founding and surface-loop explanations (see "P6j execution"). P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
   adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8: the million-cell gate is met on 8 workers since P8d (`0825dc5`, see "P8d execution"), and
   large worlds start with them (D44); the per-cell clause of the memory row is not met (D45); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
@@ -3277,3 +3277,18 @@ is refused, the source is left as it was and the destination holds nothing. The 
 held. With the open-time segment identity check removed every case is still refused, so the test
 shows the refusal and not which check makes it. This closes what P6h left untested; a bundle of
 many gigabytes has not been upgraded. Runtime library tests: 222 passed, 0 failed, 2 ignored.
+
+### P6m execution: the V10 observer protocol (2026-12-30)
+
+`QueryKind::ScopedExplanation` (8) answers a V10 explanation: the report as the legacy kind carries
+it, then the events its claims cite. A continuation handler advertises it beside 5, 6 and 7. The
+encoder refuses a citation past the table and a table that is not strictly ascending. The TypeScript
+package decodes all four scoped kinds and checks positions as the Rust decoders do; before this it
+decoded none. The desktop application still runs V9 and uses none of them.
+
+`AddressedExplanation::event_references()` turns the runtime's addresses into the protocol's, so
+every explanation in `history_queries` is also encoded: a table the encoder would refuse as out of
+order fails there.
+
+RED first on both sides. Evidence: the wire crate's tests, `test-observer-scoped-decoder.mjs` (5),
+the proto schema audit and the three older decoder audits, `pnpm typecheck`.

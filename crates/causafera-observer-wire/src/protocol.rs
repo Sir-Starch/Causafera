@@ -6,7 +6,7 @@ use causafera_explanation::{
     NumericClaimValue,
 };
 use causafera_observer_api::{
-    BOOTSTRAP_SUMMARY_SCHEMA_V1, FieldRasterKind, FieldRasterRequest,
+    BOOTSTRAP_SUMMARY_SCHEMA_V1, EventReference, FieldRasterKind, FieldRasterRequest,
     HYDROLOGY_CONVEYANCE_SUMMARY_SCHEMA_V1, HYDROLOGY_DELTA_SCHEMA_V1,
     HYDROLOGY_RASTER_VALUES_SCHEMA_V1, HYDROLOGY_SUMMARY_SCHEMA_ABSENT,
     HYDROLOGY_SUMMARY_SCHEMA_V1, HYDROLOGY_TRANSFER_SUMMARY_SCHEMA_V1, HydrologyCellDelta,
@@ -29,7 +29,8 @@ mod scoped;
 
 pub use scoped::{
     decode_scoped_field_raster, decode_scoped_runtime_summary, decode_scoped_world_snapshot,
-    encode_scoped_field_raster, encode_scoped_runtime_summary, encode_scoped_world_snapshot,
+    encode_scoped_explanation, encode_scoped_field_raster, encode_scoped_runtime_summary,
+    encode_scoped_world_snapshot,
 };
 
 const WIRE_VARINT: u8 = 0;
@@ -91,6 +92,19 @@ impl ProtocolHandler {
         self.set_explanation_payload(encode_explanation_report(report));
     }
 
+    /// An explanation of a V10 session, whose claims cite `events` by position.
+    pub fn set_scoped_explanation(
+        &mut self,
+        report: &ExplanationReport,
+        events: &[EventReference],
+    ) -> Result<(), WireError> {
+        self.payloads.insert(
+            QueryKind::ScopedExplanation,
+            encode_scoped_explanation(report, events)?,
+        );
+        Ok(())
+    }
+
     pub fn set_world_snapshot(&mut self, snapshot: &ObserverWorldSnapshot) {
         self.payloads
             .insert(QueryKind::WorldChunks, encode_world_snapshot(snapshot));
@@ -124,6 +138,7 @@ impl ProtocolHandler {
                     QueryKind::ScopedFieldRaster as u32,
                     QueryKind::ScopedWorldChunks as u32,
                     QueryKind::ScopedRuntimeSummary as u32,
+                    QueryKind::ScopedExplanation as u32,
                 ]
             } else {
                 vec![

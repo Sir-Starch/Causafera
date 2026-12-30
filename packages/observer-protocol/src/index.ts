@@ -42,6 +42,11 @@ export enum QueryKind {
   ExplanationIr = 2,
   WorldChunks = 3,
   FieldRaster = 4,
+  /** 5 to 8 are what a V10 session offers; it names events by address. */
+  ScopedFieldRaster = 5,
+  ScopedWorldChunks = 6,
+  ScopedRuntimeSummary = 7,
+  ScopedExplanation = 8,
 }
 
 export enum FieldRasterKind {
@@ -1389,6 +1394,214 @@ function requireDistinctHydrologyKeys(
     if (edges.has(key)) throw new Error("duplicate hydrology conveyance key");
     edges.add(key);
   }
+}
+
+/**
+ * An event of a V10 history, named by its address. Such a history has no trace
+ * numbers, so in a scoped payload every trace field holds a one-based position
+ * in the payload's `events` and means nothing outside it.
+ */
+export interface EventReference {
+  completedTick: bigint;
+  stableProducerId: number;
+  operationSchemaId: number;
+  stableSubjectId: bigint;
+  operationOrdinal: number;
+  substage: number;
+}
+
+export interface ScopedFieldRaster {
+  /** The lattice alone: no trace band and no generation trace. */
+  raster: FieldRaster;
+  /** The event that last changed each cell, `null` for a cell none did. */
+  cellEvents: (EventReference | null)[];
+  generationEvent: EventReference | null;
+}
+
+export interface ScopedWorldSnapshot {
+  world: WorldChunkSnapshot;
+  events: EventReference[];
+  /** `false`: what the tick moved is absent for want of an audit, not empty. */
+  audited: boolean;
+}
+
+export interface ScopedRuntimeSummary {
+  summary: RuntimeSummary;
+  continuationRoot: Uint8Array;
+  countedFromTick: bigint;
+  events: EventReference[];
+}
+
+export interface ScopedExplanation {
+  report: ExplanationReport;
+  /** Ascending, without repeats. */
+  events: EventReference[];
+}
+
+function decodeEventReference(input: Uint8Array): EventReference {
+  const values = decodeVarintFields(input);
+  const value = (field: number) => values.get(field) ?? 0n;
+  return {
+    completedTick: value(1),
+    stableProducerId: requireU32(value(2), 2),
+    operationSchemaId: requireU32(value(3), 3),
+    stableSubjectId: value(4),
+    operationOrdinal: requireU32(value(5), 5),
+    substage: requireU16(value(6), 6),
+  };
+}
+
+/** Field 2 repeats the events; each other length-delimited field arrives once. */
+function decodeScopedParts(input: Uint8Array): {
+  parts: Map<number, Uint8Array>;
+  scalars: Map<number, bigint>;
+  events: EventReference[];
+} {
+  const cursor = new Cursor(input);
+  const parts = new Map<number, Uint8Array>();
+  const scalars = new Map<number, bigint>();
+  const events: EventReference[] = [];
+  while (!cursor.empty) {
+    const [field, wire] = cursor.key();
+    if (field === 2 && wire === 2) events.push(decodeEventReference(cursor.bytes()));
+    else if (wire === 2 || wire === 0) {
+      if (parts.has(field) || scalars.has(field)) {
+        throw new Error(`duplicate scoped payload field ${field}`);
+      }
+      if (wire === 2) parts.set(field, cursor.bytes());
+      else scalars.set(field, cursor.varint());
+    } else cursor.skip(wire);
+  }
+  return { parts, scalars, events };
+}
+
+function requirePosition(position: bigint, events: EventReference[]): EventReference {
+  const event = position > 0n ? events[Number(position - 1n)] : undefined;
+  if (event === undefined) {
+    throw new Error(`event position ${position} is not in the event table`);
+  }
+  return event;
+}
+
+export function decodeScopedFieldRaster(input: Uint8Array): ScopedFieldRaster {
+  const { parts, scalars, events } = decodeScopedParts(input);
+  const lattice = parts.get(1);
+  if (lattice === undefined) throw new Error("missing scoped raster lattice");
+  const raster = decodeFieldRaster(lattice);
+  if (raster.cellTraces.length !== 0 || raster.generationTraceId !== 0n) {
+    throw new Error("a scoped raster lattice must not carry trace numbers");
+  }
+  const cited = (position: bigint) => (position === 0n ? null : requirePosition(position, events));
+  const cellEvents: (EventReference | null)[] = [];
+  const cells = parts.get(3);
+  if (cells !== undefined) {
+    const packed = new Cursor(cells);
+    while (!packed.empty) cellEvents.push(cited(packed.varint()));
+    const expected = raster.edge * raster.edge * raster.depth;
+    if (cellEvents.length !== expected) {
+      throw new Error(`scoped raster declares ${expected} cells but cites ${cellEvents.length}`);
+    }
+  }
+  return { raster, cellEvents, generationEvent: cited(scalars.get(4) ?? 0n) };
+}
+
+/** Every field of `world` that names an event, absent ones left out. */
+function worldEventPositions(world: WorldChunkSnapshot): (bigint | null | undefined)[] {
+  return [
+    ...world.chunks.map((chunk) => chunk.latestTraceId),
+    ...world.materialSurfaceDeltas.flatMap((delta) => [
+      delta.contactTraceId,
+      delta.manaEffectTraceId,
+      delta.manaTransitionTraceId,
+      delta.localManaTransitionTraceId,
+    ]),
+    ...world.materialSurfaceGateDeltas.flatMap((delta) => [
+      delta.localManaTransitionTraceId,
+      delta.gateTransitionTraceId,
+      delta.contactTraceId,
+    ]),
+    ...world.materialSurfaceThermalDeltas.map((delta) => delta.thermalExchangeTraceId),
+    ...world.hydrologyDeltas.flatMap((delta) => [
+      delta.transitionTraceId,
+      delta.conservationTraceId,
+    ]),
+    ...world.hydrologyTransferSummaries.flatMap((transfer) => [
+      transfer.transferTraceId,
+      transfer.conservationTraceId,
+      transfer.forcingOriginTraceId,
+    ]),
+    ...world.hydrologyConveyanceSummaries.map((edge) => edge.lastChangeTraceId),
+  ];
+}
+
+function summaryEventPositions(summary: RuntimeSummary): bigint[] {
+  const { receipts, stageSeven } = summary.bootstrap;
+  const stages = stageSeven === null ? receipts : [...receipts, stageSeven];
+  const forcing = summary.hydrology.latestForcing;
+  return [
+    ...stages.flatMap((stage) => [stage.completionTrace, ...stage.dependencyTraces]),
+    ...(forcing === null ? [] : [forcing.originTrace]),
+  ];
+}
+
+export function decodeScopedWorldSnapshot(input: Uint8Array): ScopedWorldSnapshot {
+  const { parts, scalars, events } = decodeScopedParts(input);
+  const held = parts.get(1);
+  if (held === undefined) throw new Error("missing scoped world");
+  const world = decodeWorldChunkSnapshot(held);
+  for (const position of worldEventPositions(world)) {
+    if (position !== null && position !== undefined) requirePosition(position, events);
+  }
+  return { world, events, audited: (scalars.get(3) ?? 0n) !== 0n };
+}
+
+export function decodeScopedRuntimeSummary(input: Uint8Array): ScopedRuntimeSummary {
+  const { parts, scalars, events } = decodeScopedParts(input);
+  const held = parts.get(1);
+  if (held === undefined) throw new Error("missing scoped summary");
+  const summary = decodeRuntimeSummary(held);
+  const continuationRoot = parts.get(3);
+  if (continuationRoot === undefined || continuationRoot.length !== 32) {
+    throw new Error("a continuation root must contain 32 bytes");
+  }
+  if (summary.latestTraceId !== 0n) {
+    throw new Error("a scoped summary has no trace head");
+  }
+  for (const position of summaryEventPositions(summary)) requirePosition(position, events);
+  return { summary, continuationRoot, countedFromTick: scalars.get(4) ?? 0n, events };
+}
+
+export function decodeScopedExplanation(input: Uint8Array): ScopedExplanation {
+  const { parts, events } = decodeScopedParts(input);
+  const held = parts.get(1);
+  if (held === undefined) throw new Error("missing scoped explanation report");
+  const report = decodeExplanationReport(held);
+  events.forEach((event, index) => {
+    if (index > 0 && !ascending(events[index - 1], event)) {
+      throw new Error("scoped explanation events are not ascending");
+    }
+  });
+  for (const claim of report.frames.flatMap((frame) => frame.claims)) {
+    for (const position of claim.evidenceTraceIds) requirePosition(position, events);
+  }
+  return { report, events };
+}
+
+/** The order Rust gives event references: field by field. */
+function ascending(left: EventReference, right: EventReference): boolean {
+  const parts = (event: EventReference) => [
+    event.completedTick,
+    BigInt(event.stableProducerId),
+    BigInt(event.operationSchemaId),
+    event.stableSubjectId,
+    BigInt(event.operationOrdinal),
+    BigInt(event.substage),
+  ];
+  const other = parts(right);
+  const differing = parts(left)
+    .map((part, index) => [part, other[index]])
+    .find(([mine, theirs]) => mine !== theirs);
+  return differing !== undefined && differing[0] < differing[1];
 }
 
 export function decodeStreamEnvelope(input: Uint8Array): StreamEnvelope {

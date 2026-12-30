@@ -15,6 +15,11 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P6m V10 observer protocol
+
+- The protocol carries a V10 explanation with the events it cites (query kind 8), and the
+  TypeScript package decodes all four V10 answers.
+
 ### Detailed Development: Performance redesign, P5i witness pages
 
 - The witnesses of one tick are read a page at a time: `witness_page`, and `history tick --after`

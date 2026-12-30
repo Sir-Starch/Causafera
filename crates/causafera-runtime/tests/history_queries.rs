@@ -11,6 +11,7 @@ use causafera_core::EventAddressV1;
 use causafera_explanation::{
     ExplanationReport, MATERIAL_SURFACE_LOOP_WINDOW_SCHEMA, NumericClaimValue,
 };
+use causafera_observer_wire::encode_scoped_explanation;
 use causafera_runtime::{
     ActiveChunkShape, AddressedExplanation, AncestryPage, AncestryStop, AuditTap, ChildStop,
     DurableSession, EXPERIMENT_RECIPE_MANA_SOURCE_POLICY_SCHEMA_V1, EventLookup,
@@ -712,8 +713,10 @@ fn assert_explains(
     assert_cites(session, found);
 }
 
-/// The evidence is exactly the listed events, each of which the history knows.
+/// The evidence is exactly the listed events, each of which the history knows,
+/// and the protocol takes the answer as it is.
 fn assert_cites(session: &DurableSession, found: &AddressedExplanation) {
+    encode_scoped_explanation(&found.report, &found.event_references()).unwrap();
     assert!(found.events.windows(2).all(|pair| pair[0] < pair[1]));
     let cited: BTreeSet<u64> = found
         .report

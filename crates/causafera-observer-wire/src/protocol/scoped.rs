@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use causafera_explanation::ExplanationReport;
 use causafera_observer_api::{
     EventReference, ScopedFieldRaster, ScopedRuntimeSummary, ScopedWorldSnapshot,
 };
@@ -12,8 +13,8 @@ use causafera_types::TraceId;
 
 use super::{
     Cursor, WIRE_LEN, WIRE_VARINT, WireError, decode_field_raster, decode_observer_snapshot,
-    decode_world_snapshot, encode_field_raster, encode_observer_snapshot, encode_world_snapshot,
-    field_bytes, field_varint, to_u32, varint,
+    decode_world_snapshot, encode_explanation_report, encode_field_raster,
+    encode_observer_snapshot, encode_world_snapshot, field_bytes, field_varint, to_u32, varint,
 };
 
 fn encode_event(event: &EventReference) -> Vec<u8> {
@@ -260,4 +261,31 @@ pub fn decode_scoped_runtime_summary(bytes: &[u8]) -> Result<ScopedRuntimeSummar
         counted_from_tick: counted_from.unwrap_or(0),
         events,
     })
+}
+
+/// A report whose evidence traces are one-based positions in `events`. Refused
+/// if a claim cites past the table or the table is not strictly ascending.
+pub fn encode_scoped_explanation(
+    report: &ExplanationReport,
+    events: &[EventReference],
+) -> Result<Vec<u8>, WireError> {
+    if !events.windows(2).all(|pair| pair[0] < pair[1]) {
+        return Err(WireError::NonCanonicalOrder);
+    }
+    let cited = report
+        .frames
+        .iter()
+        .flat_map(|frame| &frame.claims)
+        .flat_map(|claim| &claim.evidence_traces);
+    for position in cited.map(|trace| trace.raw()) {
+        if position == 0 || position > events.len() as u64 {
+            return Err(WireError::UnknownEventIndex(position));
+        }
+    }
+    let mut out = Vec::new();
+    field_bytes(&mut out, 1, &encode_explanation_report(report));
+    for event in events {
+        field_bytes(&mut out, 2, &encode_event(event));
+    }
+    Ok(out)
 }

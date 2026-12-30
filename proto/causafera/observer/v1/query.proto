@@ -1,6 +1,7 @@
 syntax = "proto3";
 package causafera.observer.v1;
 import "causafera/observer/v1/common.proto";
+import "causafera/observer/v1/explanation.proto";
 import "causafera/observer/v1/spatial.proto";
 
 enum QueryKind {
@@ -15,6 +16,8 @@ enum QueryKind {
   QUERY_KIND_SCOPED_WORLD_CHUNKS = 6;
   // The runtime summary of a V10 session; see ScopedRuntimeSummary.
   QUERY_KIND_SCOPED_RUNTIME_SUMMARY = 7;
+  // An explanation of a V10 session; see ScopedExplanation.
+  QUERY_KIND_SCOPED_EXPLANATION = 8;
 }
 message QueryRequest {
   uint64 request_id = 1;
@@ -322,6 +325,14 @@ message ScopedRuntimeSummary {
   bytes continuation_root = 3;
   // The activity counters count what happened after this tick.
   uint64 counted_from_tick = 4;
+}
+
+// The answer to QUERY_KIND_SCOPED_EXPLANATION.
+message ScopedExplanation {
+  // Every evidence_trace_ids entry holds a one-based position in events.
+  ExplanationReport report = 1;
+  // Ascending, without repeats.
+  repeated EventReference events = 2;
 }
 
 // The answer to QUERY_KIND_SCOPED_WORLD_CHUNKS.

@@ -1750,6 +1750,7 @@ mod scoped_field_raster {
                 QueryKind::ScopedFieldRaster as u32,
                 QueryKind::ScopedWorldChunks as u32,
                 QueryKind::ScopedRuntimeSummary as u32,
+                QueryKind::ScopedExplanation as u32,
             ]
         );
         assert_eq!(QueryKind::try_from(5), Ok(QueryKind::ScopedFieldRaster));
@@ -1965,5 +1966,103 @@ mod scoped_runtime_summary {
             decode_scoped_runtime_summary(&encode_observer_snapshot(&expected.summary)).is_err()
         );
         assert_eq!(QueryKind::try_from(7), Ok(QueryKind::ScopedRuntimeSummary));
+    }
+}
+
+mod scoped_explanation {
+    use causafera_explanation::{
+        ClaimConfidence, ClaimEvidenceState, ComparisonContext, ExplanationClaim,
+        ExplanationClaimSchemaId, ExplanationFrame, ExplanationReport, NumericClaimValue,
+    };
+    use causafera_observer_api::{EventReference, ObserverQuery, QueryKind, QueryStatus};
+    use causafera_observer_wire::{
+        ConnectRequest, ProtocolHandler, WireError, decode_response, encode_explanation_report,
+        encode_query, encode_scoped_explanation,
+    };
+    use causafera_types::{ExperimentId, SimulationTime, TraceId};
+
+    fn event(tick: u64) -> EventReference {
+        EventReference {
+            completed_tick: tick,
+            stable_producer_id: 2,
+            operation_schema_id: 3,
+            stable_subject_id: 4,
+            operation_ordinal: 5,
+            substage: 6,
+        }
+    }
+
+    fn report(cited: &[u64]) -> ExplanationReport {
+        let claim = ExplanationClaim::new(
+            ExplanationClaimSchemaId::new(26),
+            NumericClaimValue::scalar(7),
+            ClaimConfidence::new(1.0).unwrap(),
+            cited
+                .iter()
+                .map(|&position| TraceId::new(position))
+                .collect(),
+            ComparisonContext::None,
+            ClaimEvidenceState::Supported,
+        )
+        .unwrap();
+        let frame = ExplanationFrame::new(SimulationTime::new(4), vec![claim]).unwrap();
+        ExplanationReport::new(ExperimentId::new(9), vec![frame]).unwrap()
+    }
+
+    #[test]
+    fn a_continuation_session_offers_explanations_that_list_their_events() {
+        let mut handler = ProtocolHandler::for_continuation(SimulationTime::new(4));
+        let capabilities = handler
+            .negotiate(&ConnectRequest {
+                supported_versions: vec![1],
+                locale: "en".into(),
+            })
+            .expect("negotiated")
+            .capabilities;
+        assert!(capabilities.contains(&(QueryKind::ScopedExplanation as u32)));
+        assert!(!capabilities.contains(&(QueryKind::ExplanationIr as u32)));
+        assert_eq!(QueryKind::try_from(8), Ok(QueryKind::ScopedExplanation));
+
+        let report = report(&[1, 2]);
+        handler
+            .set_scoped_explanation(&report, &[event(3), event(4)])
+            .expect("every citation is listed");
+        let query = ObserverQuery {
+            kind: QueryKind::ScopedExplanation,
+            ..ObserverQuery::world_chunks(17)
+        };
+        let response = decode_response(
+            &handler
+                .handle_query(&encode_query(&query))
+                .expect("answered"),
+        )
+        .expect("a response");
+        assert_eq!(response.status, QueryStatus::Ok);
+        let held = encode_scoped_explanation(&report, &[event(3), event(4)]).unwrap();
+        assert_eq!(response.payload, held);
+        // The report travels as the legacy one does, in the first field.
+        let legacy = encode_explanation_report(&report);
+        assert_eq!(held[0], 0x0A);
+        assert_eq!(usize::from(held[1]), legacy.len());
+        assert_eq!(held[2..2 + legacy.len()], legacy);
+    }
+
+    #[test]
+    fn a_citation_outside_the_table_or_an_unordered_table_is_not_encoded() {
+        let both = [event(3), event(4)];
+        assert_eq!(
+            encode_scoped_explanation(&report(&[3]), &both),
+            Err(WireError::UnknownEventIndex(3))
+        );
+        assert_eq!(
+            encode_scoped_explanation(&report(&[0]), &both),
+            Err(WireError::UnknownEventIndex(0))
+        );
+        for table in [[event(4), event(3)], [event(3), event(3)]] {
+            assert_eq!(
+                encode_scoped_explanation(&report(&[1]), &table),
+                Err(WireError::NonCanonicalOrder)
+            );
+        }
     }
 }

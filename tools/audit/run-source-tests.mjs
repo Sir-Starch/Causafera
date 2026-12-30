@@ -9,6 +9,7 @@ const SELF_CONTAINED_TESTS = [
   'tools/audit/test-observer-hydrology-decoder.mjs',
   'tools/audit/test-observer-hydrology-legacy-decoder.mjs',
   'tools/audit/test-observer-proto-schema.mjs',
+  'tools/audit/test-observer-scoped-decoder.mjs',
   'tools/audit/test-provenance-hardening.mjs',
   'tools/audit/test-source-definition-capture.mjs',
   'tools/audit/test-task4-direct-rust-carrier-location.mjs',

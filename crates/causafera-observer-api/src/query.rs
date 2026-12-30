@@ -64,6 +64,8 @@ pub enum QueryKind {
     ScopedWorldChunks = 6,
     /// The runtime summary of a V10 session.
     ScopedRuntimeSummary = 7,
+    /// An explanation of a V10 session, with the events it cites.
+    ScopedExplanation = 8,
 }
 
 impl TryFrom<u32> for QueryKind {
@@ -78,6 +80,7 @@ impl TryFrom<u32> for QueryKind {
             5 => Ok(Self::ScopedFieldRaster),
             6 => Ok(Self::ScopedWorldChunks),
             7 => Ok(Self::ScopedRuntimeSummary),
+            8 => Ok(Self::ScopedExplanation),
             value => Err(ObserverApiError::UnknownQueryKind(value)),
         }
     }
