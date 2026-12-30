@@ -3318,3 +3318,7 @@ Three tests, no change of behaviour; each passed when first run.
   subjective state included) reaches contact, mana's effect on the touched surface, perception, a
   subjective scene and a committed action. The equality is therefore of that chain and not of two
   idle runs.
+
+Checkpoint `95c2498`. Runtime library tests 223 passed, 0 failed, 2 ignored; `durable_session` 17/17;
+`history_queries` 22/22; clippy `-D warnings` and `cargo fmt --check` clean. Test files only, so the
+full suite was last run at P6m.
