@@ -31,6 +31,20 @@ impl Runtime {
         self.lock_state()?.field_workers = Arc::new(workers);
         Ok(())
     }
+
+    /// For determinism tests: see [`HydrologyWorkers::stressed`].
+    #[doc(hidden)]
+    pub fn stress_field_workers(
+        &mut self,
+        workers: NonZeroUsize,
+        part: NonZeroUsize,
+        reversed: bool,
+    ) -> Result<(), RuntimeError> {
+        let workers = HydrologyWorkers::stressed(workers, part, reversed)
+            .map_err(|error| RuntimeError::FieldWorkers(error.to_string()))?;
+        self.lock_state()?.field_workers = Arc::new(workers);
+        Ok(())
+    }
 }
 
 impl RuntimeState {

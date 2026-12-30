@@ -67,7 +67,7 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
         cell_slots.extend(part.slots.into_iter().map(|slot| base + slot));
     }
     let first_edge = keys.len();
-    let edges: Vec<_> = tick.edge_origins.chunks(KEY_PART).collect();
+    let edges: Vec<_> = tick.edge_origins.chunks(workers.part()).collect();
     let edge_keys = workers.map(&edges, |_, part| {
         let mut carrier_bytes = Vec::new();
         part.iter()
@@ -137,9 +137,6 @@ pub(super) fn execute(state: &mut RuntimeState, inputs: Inputs<'_>) -> Result<()
     })
 }
 
-/// How many values one thread names at a time.
-const KEY_PART: usize = 1 << 14;
-
 type CellOrigin = (HydrologyCellKey, HydrologyBucket, HydrologyOrigin);
 
 /// The keys of a stretch of cell origins, and for every origin the position of
@@ -154,7 +151,7 @@ fn cell_keys(
     workers: &HydrologyWorkers,
     origins: &[CellOrigin],
 ) -> Result<Vec<CellKeys>, RuntimeError> {
-    let parts: Vec<_> = origins.chunks(KEY_PART).collect();
+    let parts: Vec<_> = origins.chunks(workers.part()).collect();
     workers.map(&parts, |_, part| {
         let mut keys = Vec::with_capacity(part.len());
         let mut slots = Vec::with_capacity(part.len());

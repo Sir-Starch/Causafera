@@ -29,10 +29,6 @@ use crate::hydrology::{
     process, substage,
 };
 
-/// How many inflows or transfers one thread takes at a time.
-const RECEIVER_PART: usize = 1 << 14;
-const FLOW_PART: usize = 1 << 14;
-
 /// Where an accepted lateral transfer lands.
 ///
 /// Ordered, because the receiver reduction groups by destination and the plan's
@@ -292,7 +288,7 @@ pub(super) fn route<W: Witnessing>(
     freeze(&lattice, work, request, workers, channel, workspace)?;
     workspace.drains.clear();
     workspace.drains.resize(lattice.cells(), false);
-    let parts: Vec<_> = edges.entries().chunks(FLOW_PART).collect();
+    let parts: Vec<_> = edges.entries().chunks(workers.part()).collect();
     let sources = workers.map(&parts, |_, part| {
         Ok::<_, HydrologyError>(
             part.iter()
@@ -721,7 +717,7 @@ pub(super) fn apportion_runs(
     let mut parts = Vec::new();
     let mut rest = by_target;
     while !rest.is_empty() {
-        let mut end = rest.len().min(RECEIVER_PART);
+        let mut end = rest.len().min(workers.part());
         while end < rest.len() && rest[end].0 == rest[end - 1].0 {
             end += 1;
         }
@@ -960,7 +956,7 @@ fn emit_routing_events<W: Witnessing>(
         },
     )?;
 
-    let parts: Vec<_> = outflows.chunks(FLOW_PART).collect();
+    let parts: Vec<_> = outflows.chunks(workers.part()).collect();
     let counted = workers.map(&parts, |_, part| {
         let mut evaluated = 0_usize;
         let mut exports = Vec::new();

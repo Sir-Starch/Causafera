@@ -19,9 +19,6 @@ use crate::hydrology::{
     HydrologyTransferParts, HydrologyTransferReceipt, HydrologyWorkers, process, substage,
 };
 
-/// How many edges or releases one thread takes at a time.
-const PART: usize = 1 << 14;
-
 /// The process a target's settlement is recorded under.
 const SETTLED: HydrologyOrigin = HydrologyOrigin {
     substage: substage::CONVEYANCE_ROUTING,
@@ -63,10 +60,10 @@ pub(super) fn substage_conveyance<W: Witnessing>(
     // remainders when several edges compete for one downstream capacity.
     // The work holds the graph's edges in the graph's order.
     let held = edges.entries();
-    let parts: Vec<_> = held.chunks(PART).collect();
+    let parts: Vec<_> = held.chunks(workers.part()).collect();
     let releases = workers.map(&parts, |part_at, part| {
         let mut releases = Vec::new();
-        for (source_at, (key, edge)) in (part_at * PART..).zip(part.iter()) {
+        for (source_at, (key, edge)) in (part_at * workers.part()..).zip(part.iter()) {
             let stored = edge.storage;
             let raw = edge.release.apply_to_volume(stored)?.min(stored);
             if raw.is_zero() {
@@ -415,7 +412,7 @@ fn debit_sources(
     let mut parts = Vec::new();
     let mut rest = edges.entries_mut();
     let mut taken = 0;
-    for part in releases.chunks_mut(PART) {
+    for part in releases.chunks_mut(workers.part()) {
         let first = part[0].source_at;
         let end = part[part.len() - 1].source_at + 1;
         let (own, others) = rest.split_at_mut(end - taken);

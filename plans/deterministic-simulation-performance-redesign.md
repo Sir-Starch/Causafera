@@ -3500,3 +3500,17 @@ campaign's, and which change raised it was not isolated.
 What remains of ticks 2 to 5 (tick 3, 8 workers, about 1.27 s, temporary timers): lateral routing
 278 ms, plan 229, hydrology page encoding 119, conveyance 97, handle commit 93, anchor sort 69,
 coarse vertical 70, mana 61, the rest under 45 each. No single cut reaches the gate.
+
+### P8h execution: stress under scheduling (2026-12-30)
+
+P8 item 4. `HydrologyWorkers::stressed` sets how many items a part of a long list takes (the fixed
+1<<14 of five call sites is now `part()`), and can run every list of parts, and give every list to
+be sorted, last first. `runtime/tests/field_worker_stress.rs` runs a 25-chunk wet V10 world for six
+ticks and one witnessed tick under nine schedules (1, 2, 3, 4, 8, 16 and 32 workers; parts of 1 to
+all; both orders): every tick's continuation root and the witness bytes equal one thread's. No
+order dependence was found. A unit test checks that reversed workers do run last first and still
+report the first error in item order.
+
+`cargo test --release -p causafera-domains -p causafera-runtime`: 840 passed, 0 failed, 2 ignored;
+`clippy -D warnings` on both crates. Still open of P8's text: the single simulation executor and
+the CPU, allocation and NUMA report.

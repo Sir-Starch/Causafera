@@ -169,9 +169,6 @@ impl Continuation {
 const SECOND_HYDROLOGY_ISSUER: RuntimeError =
     RuntimeError::InvalidSnapshot("a dense hydrology batch is the only one of its tick");
 
-/// How many dense keys one thread names the carriers of at a time.
-const SUBJECT_PART: usize = 1 << 14;
-
 fn event_scope(time: SimulationTime, kind: EventKindId) -> Result<(u32, u32), RuntimeError> {
     let operation = u32::try_from(kind.raw())
         .map_err(|_| RuntimeError::UnaddressedEvent { kind: kind.raw() })?;
@@ -474,7 +471,7 @@ impl CausalLedger {
         state.dense_hydrology_tick = tick;
         let keys: Vec<&DenseKey> = keys.into_iter().collect();
         // The keys ascend, so their carriers ascend in long runs.
-        let parts: Vec<&[&DenseKey]> = keys.chunks(SUBJECT_PART).collect();
+        let parts: Vec<&[&DenseKey]> = keys.chunks(workers.part()).collect();
         let registry = &state.subjects;
         let subjects = workers.map(&parts, |_, part| {
             let mut walk = registry.walk();

@@ -7,9 +7,6 @@ use causafera_geography::HydrologyEdgeKey;
 use super::EdgeWork;
 use crate::hydrology::{HydrologyError, HydrologyWorkers};
 
-/// How many entries one thread takes at a time in [`EdgeWorks::map_runs`].
-const RUN_PART: usize = 1 << 14;
-
 /// The edges of one tick, in edge-key order. They are the conveyance graph's
 /// edges, so none is added or removed while the tick runs and a vector holds
 /// them.
@@ -69,7 +66,7 @@ impl EdgeWorks {
         let mut rest = entries;
         let mut edges = self.0.as_mut_slice();
         while !rest.is_empty() {
-            let mut end = rest.len().min(RUN_PART);
+            let mut end = rest.len().min(workers.part());
             while end < rest.len() && key(&rest[end]) == key(&rest[end - 1]) {
                 end += 1;
             }
