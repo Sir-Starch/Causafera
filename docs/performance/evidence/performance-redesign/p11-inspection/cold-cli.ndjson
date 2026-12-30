@@ -1,0 +1,9 @@
+{"age": 100, "query": "tick", "ticks": [63], "samples": 10, "median_ms": 1270, "p95_ms": 1312}
+{"age": 100, "query": "evidence", "ticks": [63], "samples": 10, "median_ms": 1273, "p95_ms": 1285}
+{"age": 100, "query": "ancestry", "samples": 10, "median_ms": 6395, "p95_ms": 6416, "last_line": "events=100 genesis=6 legacy=0 unreachable=0 complete=false"}
+{"age": 1000, "query": "tick", "ticks": [63, 575, 959], "samples": 30, "median_ms": 1165, "p95_ms": 1272}
+{"age": 1000, "query": "evidence", "ticks": [63, 575, 959], "samples": 30, "median_ms": 1185, "p95_ms": 1275}
+{"age": 1000, "query": "ancestry", "samples": 10, "median_ms": 4477, "p95_ms": 4533, "last_line": "events=100 genesis=7 legacy=0 unreachable=0 complete=false"}
+{"age": 10000, "query": "tick", "ticks": [63, 9983], "samples": 20, "median_ms": 1264, "p95_ms": 1277}
+{"age": 10000, "query": "evidence", "ticks": [63, 9983], "samples": 20, "median_ms": 1262, "p95_ms": 1273}
+{"age": 10000, "query": "ancestry", "samples": 10, "median_ms": 3939, "p95_ms": 3979, "last_line": "events=100 genesis=7 legacy=0 unreachable=0 complete=false"}
