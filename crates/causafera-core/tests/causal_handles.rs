@@ -354,3 +354,37 @@ fn a_sparse_table_keeps_the_handles_it_is_given() {
         );
     }
 }
+
+#[test]
+fn retention_holds_across_widely_spread_handles() {
+    let mut table = CausalHandleTable::new();
+    let handles = (0..200_000_u32)
+        .map(|ordinal| table.commit(address(ordinal), &[]).unwrap())
+        .collect::<Vec<_>>();
+    let kept = [199_999, 3, 65_536, 65_535, 140_000, 3].map(|at| handles[at]);
+    table.retain(kept).unwrap();
+    assert_eq!(table.len(), 5);
+    for handle in kept {
+        assert!(table.address(handle).is_some());
+    }
+
+    // Dropped, between and beyond: the smallest of them is named and nothing
+    // is dropped. The first kept handle is not the first issued.
+    for (absent, smallest) in [
+        (vec![handles[150_000], handles[70_000]], 70_000),
+        (vec![TraceId::new(900_000), handles[0]], 0),
+        (vec![TraceId::new(900_000)], 900_000),
+        (vec![handles[131_072]], 131_072),
+    ] {
+        let live = absent.into_iter().chain([handles[3]]);
+        assert_eq!(
+            table.retain(live),
+            Err(CausalAddressError::UnknownHandle(smallest))
+        );
+        assert_eq!(table.len(), 5);
+    }
+
+    table.retain([]).unwrap();
+    assert!(table.is_empty());
+    table.retain([]).unwrap();
+}

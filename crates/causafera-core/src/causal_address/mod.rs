@@ -9,6 +9,7 @@ mod address;
 mod codec;
 mod handles;
 mod lineage;
+mod marks;
 mod order;
 mod set;
 mod subjects;

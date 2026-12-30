@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 use causafera_types::TraceId;
 
-use super::{CausalAddressError, EventAddressV1};
+use super::{CausalAddressError, EventAddressV1, marks::HandleMarks};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HandleEntry {
@@ -294,19 +294,34 @@ impl CausalHandleTable {
         if self.journal.is_some() {
             return Err(CausalAddressError::Transaction);
         }
-        let mut keep = live.into_iter().collect::<Vec<_>>();
-        keep.sort_unstable();
-        keep.dedup();
-        self.resolve_ascending(&keep, |_, _, _| {})?;
-        if let Some(anchor) = self.anchor
-            && let Err(position) = keep.binary_search(&anchor)
-        {
-            keep.insert(position, anchor);
+        let (first, last) = match (self.entries.first(), self.entries.last()) {
+            (Some((first, _)), Some((last, _))) => (first.raw(), last.raw()),
+            _ => (0, 0),
+        };
+        let mut marks = HandleMarks::between(first, last);
+        let mut outside = None::<u64>;
+        for handle in live {
+            if !marks.mark(handle.raw()) {
+                outside = Some(outside.map_or(handle.raw(), |held| held.min(handle.raw())));
+            }
         }
-        // Entries are visited in ascending order.
-        let mut keep = keep.into_iter().peekable();
+        let held = self
+            .entries
+            .iter()
+            .filter(|(handle, _)| marks.contains(handle.raw()))
+            .count();
+        if held != marks.count() || outside.is_some() {
+            // Refused: the smallest handle that is named and not held.
+            let within = marks
+                .ascending()
+                .find(|&handle| self.position(TraceId::new(handle)).is_none());
+            if let Some(handle) = within.into_iter().chain(outside).min() {
+                return Err(CausalAddressError::UnknownHandle(handle));
+            }
+        }
+        let anchor = self.anchor;
         self.entries
-            .retain(|(handle, _)| keep.next_if_eq(handle).is_some());
+            .retain(|(handle, _)| marks.contains(handle.raw()) || Some(*handle) == anchor);
         Ok(())
     }
 
