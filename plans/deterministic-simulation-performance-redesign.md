@@ -1792,6 +1792,20 @@ here counted the first 64 ticks against the W1M gate, which is stricter than the
 reported the gate as not met. It is read on ticks after the first 64. The young-world figures stay
 reported beside it: p95 1.29 to 1.30 s for ticks 1 to 64 in the final campaign.
 
+### D52 — the laboratory runs V10 with every record kept (2026-12-30)
+
+The laboratory cites events and compares histories, so it needs records. A V10 session does not feed
+the V9 history coordinator: its digest, head and event count stay at genesis. With
+`AuditTap::Full` the records themselves are kept and numbered as V9 numbers them, so the checkpoint
+takes the head, the count and the history digest from them, folding only the records committed since
+the previous checkpoint. The physical identity is the physical root, which a V9 and a V10 session of
+one world share, and the experiment identity is the continuation root. The records are unbounded in
+memory, as they are for every audited V10 session (P5 owns that).
+
+The recovery analysis still measures distance between digest bytes, which the invariants rule out.
+That predates this plan, stays under its own backlog item and is not changed here; only the bytes it
+is fed differ.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1837,6 +1851,10 @@ reported beside it: p95 1.29 to 1.30 s for ticks 1 to 64 in the final campaign.
   counters (D43).
 - [ ] P10: not started. Historical queries replay the whole world, which the stage accepts; no scoped
   speedup is claimed.
+- [x] P11: the laboratory runs V10 (D52). `continuation_runtime.rs` compares every checkpoint with
+  a V9 run, at the command's default parameters too (1,000 ticks): physical root and activity counts
+  equal. Release workspace tests 1413 passed, 0 failed, 7 ignored; fmt, clippy and `git diff
+  --check` pass. The V9 default switch still waits for the desktop observer and D48.
 - [ ] P11: the final campaign ran (see "P11 final campaign"); every timing, size and parallel gate
   is met, the per-cell memory clause is not (D45), and V10 is not the default (D50).
 

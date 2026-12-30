@@ -15,6 +15,7 @@ mod carrier;
 mod causal_ledger;
 #[cfg(test)]
 mod causal_shadow;
+mod checkpoint_view;
 mod config;
 #[cfg(test)]
 mod continuation_inventory;
@@ -73,6 +74,7 @@ pub use causal_ledger::{
 mod continuation_pages;
 mod upgrade;
 pub use active_region_recipe::{ChunkRectangle, MAX_RECTANGLE_CHUNKS};
+pub use checkpoint_view::{CONTINUATION_DIGEST_SCHEMA_VERSION, RecordCursor};
 pub use config::*;
 pub use digests::*;
 pub use durable::*;

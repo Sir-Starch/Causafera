@@ -215,6 +215,13 @@ impl CausalLedger {
         self.continuation.is_some()
     }
 
+    /// Whether this is a V10 execution that stores every record.
+    pub(crate) fn is_audited_continuation(&self) -> bool {
+        self.continuation
+            .as_ref()
+            .is_some_and(|state| state.tap == AuditTap::Full)
+    }
+
     /// Whether this ledger's trace IDs may enter a forcing fingerprint: a V10
     /// handle is renumbered by every resume.
     pub(crate) fn forcing_origin_identity(&self) -> causafera_domains::ForcingOriginIdentity {

@@ -15,6 +15,15 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, the laboratory runs V10
+
+- `causafera lab` runs the continuation runtime with every record kept. At each checkpoint the
+  physical state and the activity counts equal those of a V9 run of the same experiment, checked
+  over 1,000 ticks with the command's default parameters.
+- The digests it reports are new ones: the physical root, the digest of the V10 records and the
+  continuation root. The manifest is format version 2. Digests from earlier runs are not comparable.
+- `Runtime::audited_checkpoint` gives these to a session that keeps its records.
+
 ### Detailed Development: Performance redesign, P8e parallel water plan
 
 - The hydrology resolution plan is built on the field workers. Its contents are unchanged.

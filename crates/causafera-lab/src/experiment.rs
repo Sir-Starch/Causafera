@@ -12,8 +12,8 @@ use causafera_metaphysics::{
     AttractorEvidence, AttractorProbe, AttractorResearchError, FieldTrajectoryObservation,
 };
 use causafera_runtime::{
-    ExperimentDigest, HistoryDigest, MAX_RUNTIME_TICKS, PhysicalPatternSchedule,
-    PhysicalStateDigest, Runtime, RuntimeConfig, RuntimeError, RuntimeSnapshot,
+    AuditTap, ExperimentDigest, HistoryDigest, MAX_RUNTIME_TICKS, PhysicalPatternSchedule,
+    PhysicalStateDigest, RecordCursor, Runtime, RuntimeConfig, RuntimeError, RuntimeSnapshot,
 };
 use causafera_types::{
     AttractorExperimentId, AttractorProbeSchemaId, ExperimentId, SimulationTime, TraceId,
@@ -313,14 +313,17 @@ impl ExperimentRunner {
             runtime_config.actor_count = 1;
             runtime_config.sensor_count = 1;
         }
-        let mut runtime = Runtime::new(runtime_config)?;
+        // Every record is kept, so the history has an identity and the
+        // analyses have events to cite.
+        let mut runtime = Runtime::new_continuation(runtime_config, AuditTap::Full)?;
         let mut checkpoints =
             Vec::with_capacity(config.ticks.div_ceil(config.checkpoint_interval) as usize + 1);
-        checkpoints.push(runtime.snapshot()?);
+        let mut records = RecordCursor::default();
+        checkpoints.push(runtime.audited_checkpoint(&mut records)?);
         for tick in 1..=config.ticks {
-            let snapshot = runtime.tick()?;
+            runtime.advance_tick()?;
             if tick % config.checkpoint_interval == 0 || tick == config.ticks {
-                checkpoints.push(snapshot);
+                checkpoints.push(runtime.audited_checkpoint(&mut records)?);
             }
         }
         let Some(final_snapshot) = checkpoints.last().cloned() else {
@@ -443,7 +446,7 @@ fn build_experiment_manifest(
         && final_snapshot.material_activity_events > 0
         && control.experiment_digest != intervention.experiment_digest;
     Ok(ExperimentManifest {
-        format_version: 1,
+        format_version: 2,
         seed_set: vec![world_seed],
         parameters: ExperimentParametersRecord {
             checkpoint_interval,
@@ -455,7 +458,7 @@ fn build_experiment_manifest(
             identifier: "workspace-tree",
         },
         schema_revision: RevisionRecord {
-            identifier: "digest-schema-v1",
+            identifier: "digest-schema-v10",
         },
         warm_up_ticks: 0,
         duration_ticks: ticks,
@@ -757,7 +760,7 @@ mod tests {
         let control = report.control.result.final_snapshot;
         let intervention = report.intervention.result.final_snapshot;
 
-        assert_eq!(report.manifest.format_version, 1);
+        assert_eq!(report.manifest.format_version, 2);
         assert_eq!(report.manifest.parameters.bootstrap_population, 8);
         assert_eq!(report.manifest.hardware.persistence, "none");
         assert!(report.manifest.evidence_sufficient);
