@@ -891,11 +891,32 @@ fn a_v10_session_explains_its_surfaces_as_v9_does() {
         let mut legacy = Runtime::new(config).unwrap();
         legacy.run_ticks(ticks).unwrap();
 
+        // The session that founded its world still holds the window V9 holds,
+        // and answers as V9 does, without replaying.
         let found = session
             .material_surface_loop_explanation(None, &mut || false)
             .unwrap()
             .unwrap();
         let mut expected = legacy.observer_material_surface_loop_explanation().unwrap();
+        assert_explains(&session, &found, &expected);
+        // Asked for by name, the same surface.
+        let surface = legacy.export_snapshot().unwrap().material_surfaces.records[0].id;
+        let named_expected = legacy
+            .observer_material_surface_loop_explanation_for_surface(surface)
+            .unwrap();
+        let named = session
+            .material_surface_loop_explanation(Some(surface), &mut || false)
+            .unwrap()
+            .unwrap();
+        assert_explains(&session, &named, &named_expected);
+
+        // A resumed session holds no window and replays one.
+        drop(session);
+        let session = DurableSession::open(&directory.0).unwrap();
+        let found = session
+            .material_surface_loop_explanation(None, &mut || false)
+            .unwrap()
+            .unwrap();
         if name == "crowded" {
             // V9 still holds mana transitions older than the replayed window,
             // so only where the observation began differs.
@@ -909,19 +930,11 @@ fn a_v10_session_explains_its_surfaces_as_v9_does() {
             assert_explains(&session, &found, &expected);
         } else {
             assert_explains(&session, &found, &expected);
-            // Asked for by name, the same surface.
-            let surface = legacy.export_snapshot().unwrap().material_surfaces.records[0].id;
             let named = session
                 .material_surface_loop_explanation(Some(surface), &mut || false)
                 .unwrap()
                 .unwrap();
-            assert_explains(
-                &session,
-                &named,
-                &legacy
-                    .observer_material_surface_loop_explanation_for_surface(surface)
-                    .unwrap(),
-            );
+            assert_explains(&session, &named, &named_expected);
         }
         assert_eq!(
             session

@@ -13,12 +13,12 @@ import {
   QueryStatus,
   StreamKind,
   decodeConnectResponse,
-  decodeExplanationReport,
-  decodeFieldRaster,
   decodeQueryResponse,
-  decodeRuntimeSummary,
+  decodeScopedExplanation,
+  decodeScopedFieldRaster,
+  decodeScopedRuntimeSummary,
+  decodeScopedWorldSnapshot,
   decodeStreamEnvelope,
-  decodeWorldChunkSnapshot,
   digestHex,
   encodeConnectRequest,
   encodeFieldRasterQuery,
@@ -27,9 +27,16 @@ import {
   type ExplanationReport,
   type FieldRaster,
   type FieldRasterRequest,
-  type RuntimeSummary,
   type WorldChunkSnapshot,
 } from "@causafera/observer-protocol";
+
+import {
+  observedExplanation,
+  observedRaster,
+  observedSummary,
+  observedWorld,
+  type ObservedSummary,
+} from "./events";
 
 declare global {
   interface Window {
@@ -57,7 +64,7 @@ export interface ByteChannel {
 }
 
 export interface RuntimeUpdate {
-  summary: RuntimeSummary;
+  summary: ObservedSummary;
   sequenceNumber: bigint;
   isSnapshot: boolean;
 }
@@ -150,11 +157,13 @@ export class ObserverClient {
   }
 
   async world(): Promise<WorldChunkSnapshot> {
-    return decodeWorldChunkSnapshot(await this.query("observer_query", QueryKind.WorldChunks));
+    const payload = await this.query("observer_query", QueryKind.ScopedWorldChunks);
+    return observedWorld(decodeScopedWorldSnapshot(payload));
   }
 
   async analyze(): Promise<ExplanationReport> {
-    return decodeExplanationReport(await this.query("observer_analyze", QueryKind.ExplanationIr));
+    const payload = await this.query("observer_analyze", QueryKind.ScopedExplanation);
+    return observedExplanation(decodeScopedExplanation(payload));
   }
 
   /**
@@ -165,7 +174,11 @@ export class ObserverClient {
    * unsurveyed, and the map draws it as such instead of retrying.
    */
   async fieldRaster(request: FieldRasterRequest): Promise<FieldRaster | undefined> {
-    const encoded = encodeFieldRasterQuery(this.nextRequestId(), request);
+    const encoded = encodeFieldRasterQuery(
+      this.nextRequestId(),
+      request,
+      QueryKind.ScopedFieldRaster,
+    );
     const bytes = await this.exchange(
       "observer_field_raster",
       { request: encoded },
@@ -180,7 +193,7 @@ export class ObserverClient {
     if (response.status !== QueryStatus.Ok) {
       throw new Error(`observer raster query failed with status ${QueryStatus[response.status]}`);
     }
-    return decodeFieldRaster(response.payload);
+    return observedRaster(decodeScopedFieldRaster(response.payload));
   }
 
   private async query(command: ObserverCommand, kind: QueryKind): Promise<Uint8Array> {
@@ -253,7 +266,7 @@ function decodeRuntimeUpdate(bytes: Uint8Array): RuntimeUpdate {
   if (envelope.kind !== StreamKind.RuntimeSummary) {
     throw new Error(`unexpected stream kind ${envelope.kind}`);
   }
-  const summary = decodeRuntimeSummary(envelope.payload);
+  const summary = observedSummary(decodeScopedRuntimeSummary(envelope.payload));
   if (
     digestHex(summary.physicalDigest) !== digestHex(envelope.header.physicalDigest) ||
     digestHex(summary.historyDigest) !== digestHex(envelope.header.historyDigest)

@@ -19,12 +19,12 @@ import { renderToString } from "react-dom/server";
 
 import {
   decodeConnectResponse,
-  decodeExplanationReport,
-  decodeFieldRaster,
+  decodeScopedExplanation,
+  decodeScopedFieldRaster,
   decodeQueryResponse,
-  decodeRuntimeSummary,
+  decodeScopedRuntimeSummary,
   decodeStreamEnvelope,
-  decodeWorldChunkSnapshot,
+  decodeScopedWorldSnapshot,
   type FieldRaster,
 } from "@causafera/observer-protocol";
 
@@ -34,6 +34,12 @@ import { InstrumentArea, InstrumentDock } from "../src/areas/InstrumentArea";
 import { StationArea, StationDock } from "../src/areas/StationArea";
 import { ChartArea, ChartDock } from "../src/areas/ChartArea";
 import { Unattached } from "../src/components/Unattached";
+import {
+  observedExplanation,
+  observedRaster,
+  observedSummary,
+  observedWorld,
+} from "../src/observer/events";
 import { session } from "../src/observer/instance";
 import { AREA_IDS, type AreaId, type AreaProps } from "../src/workspace";
 
@@ -61,12 +67,14 @@ const capture = JSON.parse(readFileSync(capturePath, "utf8")) as Capture;
 const bytes = (values: number[]) => Uint8Array.from(values);
 
 const summaries = capture.frames.map((frame) =>
-  decodeRuntimeSummary(decodeStreamEnvelope(bytes(frame.runtime)).payload),
+  observedSummary(decodeScopedRuntimeSummary(decodeStreamEnvelope(bytes(frame.runtime)).payload)),
 );
 const latest = capture.frames[capture.frames.length - 1]!;
-const world = decodeWorldChunkSnapshot(decodeQueryResponse(bytes(latest.world)).payload);
-const explanation = decodeExplanationReport(
-  decodeQueryResponse(bytes(capture.explanation)).payload,
+const world = observedWorld(
+  decodeScopedWorldSnapshot(decodeQueryResponse(bytes(latest.world)).payload),
+);
+const explanation = observedExplanation(
+  decodeScopedExplanation(decodeQueryResponse(bytes(capture.explanation)).payload),
 );
 const connect = decodeConnectResponse(bytes(capture.connect));
 const current = summaries[summaries.length - 1]!;
@@ -77,7 +85,9 @@ const rasters = new Map<string, FieldRaster>();
 for (const frame of [capture.frames[0], latest]) {
   for (const [key, encoded] of Object.entries(frame?.rasters ?? {})) {
     const response = decodeQueryResponse(bytes(encoded));
-    if (response.payload.length > 0) rasters.set(key, decodeFieldRaster(response.payload));
+    if (response.payload.length > 0) {
+      rasters.set(key, observedRaster(decodeScopedFieldRaster(response.payload)));
+    }
   }
 }
 

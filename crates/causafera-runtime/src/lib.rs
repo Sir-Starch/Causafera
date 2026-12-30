@@ -42,6 +42,7 @@ mod hydrology_validation;
 mod legacy_migration;
 mod mana;
 mod material_surface;
+mod observed_tick;
 mod pattern_history;
 mod physical_roots;
 mod population;

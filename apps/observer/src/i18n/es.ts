@@ -53,8 +53,7 @@ export const es: Copy = {
   },
 
   meridian: {
-    physicalDigest: "Estado físico",
-    historyDigest: "Historia",
+    continuationRoot: "Continuación",
     digestNote: "Una huella es la identidad del estado, nunca una medida de distancia.",
     locale: "Idioma",
     inspector: "Inspector",
@@ -86,9 +85,9 @@ export const es: Copy = {
     field: "Campo de maná",
     fieldLede:
       "Intensidad total e intensidad máxima de una celda. Estas dos son las únicas magnitudes del campo que se proyectan al observador.",
-    accretion: "Acumulación de trazas",
+    accretion: "Acumulación de sucesos",
     accretionLede:
-      "Trazas confirmadas y sucesos físicos. El observador calcula la tasa entre los cuadros recibidos.",
+      "Sucesos físicos confirmados. El observador calcula la tasa entre los cuadros recibidos.",
     admission: "Admisión de acciones de los actores",
     admissionLede:
       "Proporción de acciones intentadas que quedaron confirmadas. El rechazo es un resultado normal de la validación, no un error.",
@@ -111,7 +110,6 @@ export const es: Copy = {
     resolutionRelevance: "Relevancia",
     physicalEvents: "Sucesos físicos",
     bytesPerChunk: "Bytes por bloque",
-    latestTrace: "Última traza",
     committed: "Confirmadas",
     rejected: "Rechazadas",
     births: "Nacimientos",

@@ -1,7 +1,8 @@
 //! The loop through a material surface: contact, mana, and the gate it moves.
 //!
-//! V9 reads a window of the last transitions that no V10 state keeps, so the
-//! window is replayed: the last [`MAX_MATERIAL_SURFACE_TRANSITIONS`] ticks, and
+//! V9 reads a window of the last transitions. A session that founded its world
+//! still holds that window and answers from it. No saved state keeps it, so a
+//! resumed session replays one: the last [`crate::MAX_MATERIAL_SURFACE_TRANSITIONS`] ticks, and
 //! further back in spans of that length until a mana effect on the surface is
 //! found. A history followed back to its first tick takes the founding's own
 //! transitions from the founding, rebuilt from the recipe; an upgraded history
@@ -16,10 +17,11 @@ use causafera_explanation::{
 };
 
 use super::{AddressedExplanation, Cited, INVALID, invalid};
+use crate::material_surface::push_into_window;
 use crate::{
     AuditTap, DurableSession, EXPERIMENT_RECIPE_MANA_SOURCE_EVENT_KIND, EventLookup,
-    MANA_EVENT_KIND, MAX_MATERIAL_SURFACE_TRANSITIONS, MaterialContactEvidence,
-    MaterialGateEvidence, MaterialSurfaceId, Runtime, RuntimeError,
+    MANA_EVENT_KIND, MaterialContactEvidence, MaterialGateEvidence, MaterialSurfaceId, Runtime,
+    RuntimeError,
 };
 
 /// The transitions replayed so far, oldest first.
@@ -48,11 +50,7 @@ impl Span {
 fn window<T>(all: Vec<T>, expendable: impl Fn(&T) -> bool) -> Vec<T> {
     let mut held = Vec::new();
     for item in all {
-        if held.len() == MAX_MATERIAL_SURFACE_TRANSITIONS {
-            let dropped = held.iter().position(&expendable).unwrap_or(0);
-            held.remove(dropped);
-        }
-        held.push(item);
+        push_into_window(&mut held, item, &expendable);
     }
     held
 }
@@ -85,7 +83,12 @@ impl DurableSession {
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<AddressedExplanation>, RuntimeError> {
         let time = self.current_time();
-        let Some(span) = self.replayed_span(surface, cancel)? else {
+        let held = if self.holds_whole_windows() {
+            self.held_span(cancel)?
+        } else {
+            self.replayed_span(surface, cancel)?
+        };
+        let Some(span) = held else {
             return Ok(None);
         };
         let contacts = window(span.contacts, |contact| contact.mana_effect.is_none());
@@ -210,6 +213,17 @@ impl DurableSession {
         founding.contacts.extend(span.contacts);
         founding.gates.extend(span.gates);
         Ok(Some(founding))
+    }
+
+    /// The transitions the live state holds.
+    fn held_span(&self, cancel: &mut dyn FnMut() -> bool) -> Result<Option<Span>, RuntimeError> {
+        if cancel() {
+            return Ok(None);
+        }
+        let state = self.runtime().lock_state()?;
+        let (contacts, gates) =
+            state.material_window(|trace| state.traces.address(trace).ok_or(INVALID))?;
+        Ok(Some(Span { contacts, gates }))
     }
 
     /// The transitions of the founding, which no tick replays.

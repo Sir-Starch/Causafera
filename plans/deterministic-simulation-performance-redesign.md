@@ -1806,6 +1806,25 @@ The recovery analysis still measures distance between digest bytes, which the in
 That predates this plan, stays under its own backlog item and is not changed here; only the bytes it
 is fed differ.
 
+### D53 — the desktop observer runs V10 (2026-12-30)
+
+The desktop session is a `DurableSession` whose journal lives in a temporary directory removed with
+the session. Choices made:
+
+- An unaudited session keeps no evidence, so the last tick of each advance runs witnessed
+  (`advance_tick_observed`) and the views show what it moved. The other ticks pay nothing.
+- The interface names events by address, packed into one integer for comparison. It has no event
+  count and no V9 digests, because V10 has neither; the continuation root is shown.
+- The surface-loop explanation first replayed its window, which took 49 s at tick 64 (release, seed
+  7). A session that founded its world still holds that window, so it answers from it, and it is then
+  V9's window exactly, past one span too, unless one observed tick records more than a window by
+  itself. Only a resumed session replays. For this, a collection of
+  handles keeps all the windows name, and joining an observed tick to them drops entries by the rule
+  the recording does.
+- Desktop commands share one mutex, so this host never ticks and explains at once. D48 stands: the
+  job form is still owed to the first host that does. Explanations take up to 2 s here, which the
+  interface waits for.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1855,6 +1874,12 @@ is fed differ.
   a V9 run, at the command's default parameters too (1,000 ticks): physical root and activity counts
   equal. Release workspace tests 1413 passed, 0 failed, 7 ignored; fmt, clippy and `git diff
   --check` pass. The V9 default switch still waits for the desktop observer and D48.
+- [x] P11: the desktop observer runs V10 (D53). Probes of the real session, release, seed 7: 512
+  ticks without a refusal, about 1.8 s per 64 ticks; the surface-loop explanation at most 2.1 s at
+  the ticks asked, against 49 s at tick 64 while it replayed. Release workspace tests 1418 passed,
+  0 failed, 7 ignored; clippy, `fmt --check`, `git diff --check`, `pnpm lint`, `typecheck`, `build`
+  and `smoke` (55 checks) pass; the six source-audit failures of this environment are unchanged.
+  The V9 default of `run` and `save` is the next change.
 - [ ] P11: the final campaign ran (see "P11 final campaign"); every timing, size and parallel gate
   is met, the per-cell memory clause is not (D45), and V10 is not the default (D50).
 

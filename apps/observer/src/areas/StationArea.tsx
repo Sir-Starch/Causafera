@@ -68,7 +68,6 @@ export function StationArea({ update, goTo }: AreaProps) {
     () => buildLedger(world?.materialSurfaceDeltas ?? []).slice(0, 6),
     [world],
   );
-  const rates = useMemo(() => activityRates(history), [history]);
   const admission = admissionRatio(summary);
   const coverage = useMemo(() => capabilityCounts(), []);
 
@@ -80,7 +79,7 @@ export function StationArea({ update, goTo }: AreaProps) {
     [history],
   );
   const accretionSeries = useMemo(
-    () => [levelSeries(history, "traces", "trace", (item) => item.causalTraceCount)],
+    () => [levelSeries(history, "events", "physical", (item) => item.physicalEvents)],
     [history],
   );
   const admissionSeries = useMemo(
@@ -109,23 +108,13 @@ export function StationArea({ update, goTo }: AreaProps) {
   const water = summary?.hydrology;
   const presence = waterPresence(summary);
 
-  const sparkFor = (signal: SignalId, read: (item: (typeof history)[number]) => bigint) =>
+  const sparkFor = (signal: SignalId, read: Parameters<typeof levelSeries>[3]) =>
     levelSeries(history, "spark", signal, read).points;
 
   return (
     <>
       <Panel variant="flush" flushBody>
         <div className="cluster">
-          <Readout
-            label={copy.station.traces}
-            value={summary === undefined ? "—" : formatCompact(summary.causalTraceCount, locale)}
-            note={
-              rates.get("traces")?.available === true
-                ? `${rates.get("traces")!.perTick.toFixed(1)} ${copy.flux.perTick}`
-                : undefined
-            }
-            signal="trace"
-          />
           <Readout
             label={copy.station.manaTotal}
             value={summary === undefined ? "—" : formatCompact(summary.manaTotal, locale)}
@@ -231,7 +220,7 @@ export function StationArea({ update, goTo }: AreaProps) {
             series={accretionSeries}
             label={copy.station.accretion}
             tickLabel={copy.transport.ticks}
-            legendLabels={{ traces: copy.station.traces }}
+            legendLabels={{ events: copy.station.physicalEvents }}
             emptyLabel={copy.chart.noWorld}
             fillFirst
           />
@@ -505,21 +494,13 @@ export function StationArea({ update, goTo }: AreaProps) {
             <Field label={copy.station.bytesPerChunk}>
               {summary === undefined ? "—" : summary.bytesPerChunk.toString()}
             </Field>
-            <Field label={copy.station.latestTrace}>
-              {summary === undefined ? "—" : formatTraceId(summary.latestTraceId)}
-            </Field>
           </Fields>
           <div style={{ display: "flex", flexDirection: "column", gap: "var(--s3)" }}>
             {summary !== undefined && (
               <>
                 <DigestPlate
-                  label={copy.meridian.physicalDigest}
-                  bytes={summary.physicalDigest}
-                  count={10}
-                />
-                <DigestPlate
-                  label={copy.meridian.historyDigest}
-                  bytes={summary.historyDigest}
+                  label={copy.meridian.continuationRoot}
+                  bytes={summary.continuationRoot}
                   count={10}
                 />
               </>
@@ -556,7 +537,6 @@ export function StationDock() {
   }
 
   const rows: { id: string; label: string; signal: SignalId }[] = [
-    { id: "traces", label: copy.station.traces, signal: "trace" },
     { id: "physicalEvents", label: copy.station.physicalEvents, signal: "physical" },
     { id: "manaCellChanges", label: copy.station.manaCellChanges, signal: "mana" },
     { id: "manaPhysicalEffects", label: copy.station.manaEffects, signal: "mana" },

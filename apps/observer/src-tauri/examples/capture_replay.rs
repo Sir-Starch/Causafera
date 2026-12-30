@@ -12,6 +12,9 @@
 
 // The capture drives the desktop shell's own session module; `reset` is unused here.
 #[allow(dead_code)]
+#[path = "../src/history_directory.rs"]
+mod history_directory;
+#[allow(dead_code)]
 #[path = "../src/session.rs"]
 mod session;
 
@@ -21,7 +24,7 @@ use causafera_observer_api::{
     FieldRasterKind, FieldRasterRequest, OBSERVER_PROTOCOL_V1, ObserverQuery, QueryKind,
 };
 use causafera_observer_wire::{
-    ConnectRequest, decode_response, decode_world_snapshot, encode_connect_request,
+    ConnectRequest, decode_response, decode_scoped_world_snapshot, encode_connect_request,
     encode_field_raster_request, encode_query,
 };
 
@@ -34,13 +37,8 @@ fn main() {
         std::process::exit(2);
     });
     let seed = parse(arguments.next(), 7);
-    // Pinned by the export cap, not chosen for its own sake. The session runs
-    // hydrology, and a hydrology-enabled chart of nine chunks reaches the
-    // 256 MiB cap around ten ticks at seed 7 — a default that ran past it would
-    // make `pnpm capture` fail rather than produce a shorter capture. Eight
-    // leaves margin and still spans the opening drainage and two rainfalls.
-    //
-    // Raise this when the cap does: nothing else here wants a short capture.
+    // Eight span the opening drainage and two rainfalls. Each frame carries
+    // whole lattices, so the file grows quickly with more.
     let frames = parse(arguments.next(), 8);
     let ticks_per_frame = parse(arguments.next(), 1);
 
@@ -82,7 +80,7 @@ fn main() {
         .analyze(&encode_query(&ObserverQuery {
             request_id: 9_000,
             protocol_version: OBSERVER_PROTOCOL_V1,
-            kind: QueryKind::ExplanationIr,
+            kind: QueryKind::ScopedExplanation,
             scope: None,
             payload: Vec::new(),
         }))
@@ -138,17 +136,21 @@ struct CapturedFrame {
 
 fn world_query(session: &mut ObserverSession, request_id: u64) -> Vec<u8> {
     session
-        .query(&encode_query(&ObserverQuery::world_chunks(request_id)))
+        .query(&encode_query(&ObserverQuery {
+            kind: QueryKind::ScopedWorldChunks,
+            ..ObserverQuery::world_chunks(request_id)
+        }))
         .expect("world query must succeed")
 }
 
 fn chunk_scopes(world: &[u8]) -> Vec<(u64, i32, i32, i32)> {
-    decode_world_snapshot(
+    decode_scoped_world_snapshot(
         &decode_response(world)
             .expect("world response must decode")
             .payload,
     )
     .expect("world snapshot must decode")
+    .world
     .chunks
     .iter()
     .map(|chunk| (chunk.chart_id, chunk.chunk_x, chunk.chunk_y, chunk.chunk_z))
@@ -190,18 +192,19 @@ fn rasters(
     for (chart_id, chunk_x, chunk_y, chunk_z) in chunks.iter().copied() {
         for field in fields.iter().copied() {
             request_id += 1;
+            let request = FieldRasterRequest {
+                chart_id,
+                chunk_x,
+                chunk_y,
+                chunk_z,
+                field,
+                detail_level: 0,
+            };
             let response = session
-                .query(&encode_query(&ObserverQuery::field_raster(
-                    request_id,
-                    encode_field_raster_request(&FieldRasterRequest {
-                        chart_id,
-                        chunk_x,
-                        chunk_y,
-                        chunk_z,
-                        field,
-                        detail_level: 0,
-                    }),
-                )))
+                .query(&encode_query(&ObserverQuery {
+                    kind: QueryKind::ScopedFieldRaster,
+                    ..ObserverQuery::field_raster(request_id, encode_field_raster_request(&request))
+                }))
                 .expect("raster query must succeed");
             captured.push((
                 format!("{}|{chart_id}:{chunk_x}:{chunk_y}:{chunk_z}", field as u32),

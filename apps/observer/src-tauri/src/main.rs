@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod history_directory;
 mod session;
 
 use std::sync::{Arc, Mutex};

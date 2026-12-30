@@ -54,8 +54,7 @@ export const en = {
   },
 
   meridian: {
-    physicalDigest: "Physical state",
-    historyDigest: "History",
+    continuationRoot: "Continuation",
     digestNote: "A digest is state identity, never a distance measure.",
     locale: "Language",
     inspector: "Inspector",
@@ -87,9 +86,9 @@ export const en = {
     field: "Mana field",
     fieldLede:
       "Total intensity and peak cell intensity. These two are the only field quantities projected to the observer.",
-    accretion: "Trace accretion",
+    accretion: "Event accretion",
     accretionLede:
-      "Committed traces and physical events. The rate is computed by the observer between received frames.",
+      "Committed physical events. The rate is computed by the observer between received frames.",
     admission: "Actor action admission",
     admissionLede:
       "Share of attempted actions that were committed. Rejection is a normal validation outcome, not an error.",
@@ -110,7 +109,6 @@ export const en = {
     resolutionRelevance: "Relevance",
     physicalEvents: "Physical events",
     bytesPerChunk: "Bytes per chunk",
-    latestTrace: "Latest trace",
     committed: "Committed",
     rejected: "Rejected",
     births: "Births",

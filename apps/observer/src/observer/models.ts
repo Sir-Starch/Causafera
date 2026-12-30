@@ -606,7 +606,6 @@ export function activityRates(history: readonly RuntimeSummary[]): Map<string, A
   const current = history[history.length - 1];
   const earlier = history[history.length - 2];
   const measures: { id: string; signal: SignalId; read: (s: RuntimeSummary) => bigint }[] = [
-    { id: "traces", signal: "trace", read: (s) => s.causalTraceCount },
     { id: "physicalEvents", signal: "physical", read: (s) => s.physicalEvents },
     { id: "manaCellChanges", signal: "mana", read: (s) => s.manaCellChanges },
     { id: "manaPhysicalEffects", signal: "mana", read: (s) => s.manaPhysicalEffects },

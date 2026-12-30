@@ -19,9 +19,9 @@ import type {
   SpatialChunkSummary,
   WorldChunkSnapshot,
 } from "@causafera/observer-protocol";
-import type { RuntimeSummary } from "@causafera/observer-protocol";
 
 import { initialLocale, rememberLocale } from "../i18n";
+import type { ObservedSummary } from "./events";
 import { DemandRegistry, Store } from "./store";
 import {
   ObserverClient,
@@ -87,15 +87,15 @@ export interface SessionState {
   /** True when the byte channel replays a recorded capture rather than a live runtime. */
   replaying: boolean;
   negotiation?: Negotiation;
-  summary?: RuntimeSummary;
-  previous?: RuntimeSummary;
+  summary?: ObservedSummary;
+  previous?: ObservedSummary;
   world?: WorldChunkSnapshot;
   worldTicks?: bigint;
   /** Decoded per-cell lattices, keyed by `rasterKey`. Empty until one arrives. */
   rasters: ReadonlyMap<string, FieldRaster>;
   explanation?: ExplanationReport;
   explanationTicks?: bigint;
-  history: RuntimeSummary[];
+  history: ObservedSummary[];
   exchanges: Exchange[];
   error?: string;
   /** Set when the failure is the export cap, which is a limit rather than a fault. */

@@ -36,10 +36,8 @@ export function Meridian({ onOpenPalette }: { onOpenPalette(): void }) {
     seed: current.seed,
     locale: current.locale,
     ticks: current.summary?.simulationTicks,
-    physicalDigest: current.summary?.physicalDigest,
-    historyDigest: current.summary?.historyDigest,
-    previousPhysical: current.previous?.physicalDigest,
-    previousHistory: current.previous?.historyDigest,
+    continuationRoot: current.summary?.continuationRoot,
+    previousRoot: current.previous?.continuationRoot,
   }));
   const copy = copyFor(state.locale);
   const actions = useActions();
@@ -137,22 +135,16 @@ export function Meridian({ onOpenPalette }: { onOpenPalette(): void }) {
         </div>
       )}
 
-      {state.physicalDigest !== undefined && state.historyDigest !== undefined && (
+      {state.continuationRoot !== undefined && (
         <div
           className="meridian__cell meridian__cell--optional"
           title={copy.meridian.digestNote}
         >
           <DigestRun
-            label="P"
-            bytes={state.physicalDigest}
-            compare={state.previousPhysical}
-            full={digestPairs(state.physicalDigest, 32).join("")}
-          />
-          <DigestRun
-            label="H"
-            bytes={state.historyDigest}
-            compare={state.previousHistory}
-            full={digestPairs(state.historyDigest, 32).join("")}
+            label="C"
+            bytes={state.continuationRoot}
+            compare={state.previousRoot}
+            full={digestPairs(state.continuationRoot, 32).join("")}
           />
         </div>
       )}

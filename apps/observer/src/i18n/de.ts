@@ -52,8 +52,7 @@ export const de: Copy = {
   },
 
   meridian: {
-    physicalDigest: "Physischer Zustand",
-    historyDigest: "Historie",
+    continuationRoot: "Fortsetzung",
     digestNote: "Ein Digest ist Zustandsidentität, niemals ein Abstandsmaß.",
     locale: "Sprache",
     inspector: "Inspektor",
@@ -85,9 +84,9 @@ export const de: Copy = {
     field: "Mana-Feld",
     fieldLede:
       "Gesamtintensität und Spitzenintensität einer Zelle. Nur diese beiden Feldgrößen werden dem Beobachter projiziert.",
-    accretion: "Spurenzuwachs",
+    accretion: "Ereigniszuwachs",
     accretionLede:
-      "Festgeschriebene Spuren und physische Ereignisse. Die Rate berechnet der Beobachter zwischen empfangenen Bildern.",
+      "Festgeschriebene physische Ereignisse. Die Rate berechnet der Beobachter zwischen empfangenen Bildern.",
     admission: "Zulassung von Akteurshandlungen",
     admissionLede:
       "Anteil der versuchten Handlungen, die festgeschrieben wurden. Eine Ablehnung ist ein normales Prüfergebnis, kein Fehler.",
@@ -109,7 +108,6 @@ export const de: Copy = {
     resolutionRelevance: "Relevanz",
     physicalEvents: "Physische Ereignisse",
     bytesPerChunk: "Bytes pro Chunk",
-    latestTrace: "Neueste Spur",
     committed: "Festgeschrieben",
     rejected: "Abgelehnt",
     births: "Geburten",

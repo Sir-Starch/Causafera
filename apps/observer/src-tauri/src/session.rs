@@ -1,28 +1,34 @@
 use causafera_domains::HydrologyResolutionPolicy;
 use causafera_geography::{HydrologyBoundaryCondition, HydrologyCellKey, HydrologyGridMetric};
 use causafera_observer_api::{
-    DeliveryPolicy, ObserverStreamHub, QueryKind, QueryStatus, StreamError, StreamKind, StreamScope,
+    DeliveryPolicy, ObserverStreamHub, QueryKind, QueryStatus, ScopedWorldSnapshot, StreamError,
+    StreamKind, StreamScope,
 };
 use causafera_observer_wire::{
     ProtocolHandler, WireError, decode_connect_request, decode_field_raster_request, decode_query,
-    encode_connect_response, encode_field_raster, encode_observer_snapshot, encode_query_response,
-    encode_stream_envelope,
+    encode_connect_response, encode_query_response, encode_scoped_field_raster,
+    encode_scoped_runtime_summary, encode_stream_envelope,
 };
 use causafera_runtime::{
-    ActiveChunkShape, HYDROLOGY_BOOTSTRAP_PARAMETERS_SCHEMA_V1, HYDROLOGY_LIMITS_SCHEMA_V1,
-    HydrologyBootstrapParameters, HydrologyConfig, HydrologyForcingSpec, Runtime, RuntimeConfig,
-    RuntimeError,
+    ActiveChunkShape, Durability, DurableSession, HYDROLOGY_BOOTSTRAP_PARAMETERS_SCHEMA_V1,
+    HYDROLOGY_LIMITS_SCHEMA_V1, HydrologyBootstrapParameters, HydrologyConfig,
+    HydrologyForcingSpec, RuntimeConfig, RuntimeError,
 };
-use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId, WaterVolume};
+use causafera_types::{ChartChunkCoord, ChunkCoord, SimulationTime, SpatialChartId, WaterVolume};
 use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64};
 use thiserror::Error;
+
+use crate::history_directory::HistoryDirectory;
 
 const RUNTIME_STREAM_ID: u64 = 1;
 const MAX_ADVANCE_TICKS: u64 = 64;
 const DEFAULT_ACTORS: u8 = 8;
 const DEFAULT_SENSORS: u8 = 2;
 const DEFAULT_POPULATION: u64 = 512;
+/// How many ticks lie between the checkpoints an explanation replays from. A
+/// replayed tick costs far more than a live one, so this bounds the wait.
+const CHECKPOINT_INTERVAL: u64 = 16;
 
 /// The chart the session's one chunk block belongs to.
 const SESSION_CHART: u64 = 1;
@@ -37,18 +43,31 @@ const RAIN_INTERVAL_TICKS: u64 = 5;
 const RAIN_EVENTS: u64 = 64;
 
 pub struct ObserverSession {
-    runtime: Runtime,
+    // Declared before its directory, so that it is closed before the directory
+    // is removed.
+    runtime: DurableSession,
     protocol: ProtocolHandler,
     streams: ObserverStreamHub,
+    /// The world as the last advance saw it. An unaudited session shows what a
+    /// tick moved only while the tick runs.
+    world: ScopedWorldSnapshot,
+    _history: HistoryDirectory,
 }
 
 impl ObserverSession {
     pub fn new(seed: u64) -> Result<Self, SessionError> {
-        let runtime = Runtime::new(session_config(seed))?;
+        let history = HistoryDirectory::create()?;
+        let mut runtime =
+            DurableSession::create(history.path(), session_config(seed), CHECKPOINT_INTERVAL)?;
+        // The history goes with the session, so no tick waits for the disk.
+        runtime.set_durability(Durability::Group)?;
+        let world = runtime.observer_scoped_world_snapshot()?;
         let mut session = Self {
+            world,
             runtime,
-            protocol: ProtocolHandler::default(),
+            protocol: ProtocolHandler::for_continuation(SimulationTime::new(0)),
             streams: ObserverStreamHub::default(),
+            _history: history,
         };
         session.refresh_protocol()?;
         Ok(session)
@@ -66,7 +85,7 @@ impl ObserverSession {
         // A raster answer depends on what was asked rather than on when, so it
         // cannot come from the payload cache the other kinds share.
         let query = decode_query(request)?;
-        if query.kind == QueryKind::FieldRaster {
+        if query.kind == QueryKind::ScopedFieldRaster {
             return self.field_raster(query.request_id, &query.payload);
         }
         Ok(self.protocol.handle_query(request)?)
@@ -91,10 +110,12 @@ impl ObserverSession {
         // A raster that outgrew the response cap is refused here rather than
         // sent: the encoder now checks its own budget, and a lattice that cannot
         // fit is a producer error the client must not have to discover.
-        Ok(match self.runtime.observer_field_raster(&request)? {
-            Some(raster) => {
-                encode_query_response(request_id, QueryStatus::Ok, encode_field_raster(&raster))?
-            }
+        Ok(match self.runtime.observer_scoped_field_raster(&request)? {
+            Some(raster) => encode_query_response(
+                request_id,
+                QueryStatus::Ok,
+                encode_scoped_field_raster(&raster),
+            )?,
             None => encode_query_response(request_id, QueryStatus::NotAvailable, Vec::new())?,
         })
     }
@@ -117,14 +138,22 @@ impl ObserverSession {
         if ticks == 0 || ticks > MAX_ADVANCE_TICKS {
             return Err(SessionError::InvalidAdvance(ticks));
         }
-        self.runtime.run_ticks(ticks)?;
+        // Only the last tick is shown, so only it pays for being looked at.
+        for _ in 1..ticks {
+            self.runtime.advance_tick()?;
+        }
+        self.world = self.runtime.advance_tick_observed()?;
         self.refresh_protocol()?;
         self.publish_runtime(false)
     }
 
     pub fn analyze(&mut self, request: &[u8]) -> Result<Vec<u8>, SessionError> {
-        let report = self.runtime.observer_material_surface_loop_explanation()?;
-        self.protocol.set_explanation_report(&report);
+        let explanation = self
+            .runtime
+            .material_surface_loop_explanation(None, &mut || false)?
+            .ok_or(SessionError::ExplanationStopped)?;
+        self.protocol
+            .set_scoped_explanation(&explanation.report, &explanation.event_references())?;
         Ok(self.protocol.handle_query(request)?)
     }
 
@@ -134,23 +163,23 @@ impl ObserverSession {
     }
 
     fn refresh_protocol(&mut self) -> Result<(), SessionError> {
-        let snapshot = self.runtime.snapshot()?;
-        let world = self.runtime.observer_world_snapshot()?;
         self.protocol
-            .set_runtime_snapshot(&snapshot.observer_snapshot());
-        self.protocol.set_world_snapshot(&world);
+            .set_scoped_runtime_summary(&self.runtime.observer_scoped_summary()?);
+        self.protocol.set_scoped_world_snapshot(&self.world);
         Ok(())
     }
 
     fn publish_runtime(&mut self, is_snapshot: bool) -> Result<Vec<u8>, SessionError> {
-        let snapshot = self.runtime.snapshot()?.observer_snapshot();
+        let summary = self.runtime.observer_scoped_summary()?;
+        // A V10 state has neither legacy digest. The payload names it by its
+        // continuation root.
         self.streams.publish(
             RUNTIME_STREAM_ID,
-            snapshot.time,
-            snapshot.physical_digest,
-            snapshot.history_digest,
+            summary.summary.time,
+            summary.summary.physical_digest,
+            summary.summary.history_digest,
             is_snapshot,
-            encode_observer_snapshot(&snapshot),
+            encode_scoped_runtime_summary(&summary),
         )?;
         let envelope = self
             .streams
@@ -186,15 +215,6 @@ fn session_config(seed: u64) -> RuntimeConfig {
 /// The runtime default stays disabled (`RuntimeConfig::new`); this is the
 /// desktop shell opting its own session in, so the instrument has a domain to
 /// point at. A headless run is unaffected.
-///
-/// It is a trade, and worth naming here rather than only in the docs: a
-/// hydrology-enabled nine-chunk session reaches the 256 MiB export cap after
-/// roughly twenty ticks, and that ceiling binds everything else the observer
-/// shows, not just the water. Twenty ticks covers a fall of rain and the runoff
-/// after it — the whole of what the water surfaces demonstrate — and does not
-/// cover watching a world develop. Setting this back to
-/// `HydrologyConfig::disabled()` restores the unbounded session; every water
-/// surface then reports, correctly, that this session holds none.
 fn session_hydrology() -> HydrologyConfig {
     HydrologyConfig {
         enabled: true,
@@ -222,13 +242,7 @@ fn session_hydrology() -> HydrologyConfig {
 
 /// Substrate parameters, chosen for what the chart should show.
 ///
-/// Chosen for the reading, not for the accounting. A hydrology-enabled session
-/// does reach the 256 MiB export cap sooner the more water it moves, but that
-/// ceiling is an engine limit with its own plan against it, and shaping the
-/// world around it would mean shipping a duller demonstration permanently to
-/// accommodate something temporary.
-///
-/// So: the surface starts with a thin sheet everywhere, which drains into the
+/// The surface starts with a thin sheet everywhere, which drains into the
 /// low ground of the measured relief within the first few ticks — the opening a
 /// viewer sees is water finding its basins rather than an empty chart. Surface
 /// head is ground elevation plus ponding depth, so that descent is the solver
@@ -329,6 +343,10 @@ pub enum SessionError {
     MissingStreamEnvelope,
     #[error(transparent)]
     Runtime(#[from] RuntimeError),
+    #[error("the session history directory could not be made: {0}")]
+    History(#[from] std::io::Error),
+    #[error("the explanation was stopped before it answered")]
+    ExplanationStopped,
     #[error(transparent)]
     Wire(#[from] WireError),
     #[error(transparent)]
@@ -349,13 +367,51 @@ mod tests {
         ObserverQuery, QueryKind, QueryStatus,
     };
     use causafera_observer_wire::{
-        ConnectRequest, decode_connect_response, decode_explanation_report, decode_field_raster,
-        decode_observer_snapshot, decode_response, decode_stream_envelope, decode_world_snapshot,
-        encode_connect_request, encode_field_raster_request, encode_query,
+        ConnectRequest, decode_connect_response, decode_response, decode_scoped_explanation,
+        decode_scoped_field_raster, decode_scoped_runtime_summary, decode_scoped_world_snapshot,
+        decode_stream_envelope, encode_connect_request, encode_field_raster_request, encode_query,
     };
     use causafera_types::SimulationTime;
 
     use super::*;
+
+    /// The session runs the continuation runtime: it offers only what names
+    /// events by address (plan P11).
+    #[test]
+    fn a_session_offers_only_the_views_that_name_events_by_address() {
+        let mut session = ObserverSession::new(9).unwrap();
+        let connect = session
+            .connect(&encode_connect_request(&ConnectRequest {
+                supported_versions: vec![1],
+                locale: "en-US".into(),
+            }))
+            .unwrap();
+        assert_eq!(
+            decode_connect_response(&connect).unwrap().capabilities,
+            [
+                QueryKind::ScopedFieldRaster as u32,
+                QueryKind::ScopedWorldChunks as u32,
+                QueryKind::ScopedRuntimeSummary as u32,
+                QueryKind::ScopedExplanation as u32,
+            ]
+        );
+    }
+
+    /// The world of the last tick of an advance is shown with what it moved, and
+    /// a query between advances does not lose it.
+    #[test]
+    fn an_advance_shows_what_its_last_tick_moved() {
+        let mut session = ObserverSession::new(10).unwrap();
+        session.open_runtime_stream().unwrap();
+        session.advance(4).unwrap();
+        for _ in 0..2 {
+            let response =
+                decode_response(&session.query(&encode_query(&world_chunks(2))).unwrap()).unwrap();
+            let view = decode_scoped_world_snapshot(&response.payload).unwrap();
+            assert!(view.audited);
+            assert!(!view.world.hydrology_transfer_summaries.is_empty());
+        }
+    }
 
     #[test]
     fn session_negotiates_and_streams_real_runtime_snapshots() {
@@ -368,11 +424,12 @@ mod tests {
             .unwrap();
         let connect = decode_connect_response(&connect).unwrap();
         assert_eq!(connect.selected_version, 1);
-        assert!(connect.capabilities.contains(&3));
 
         let initial = decode_stream_envelope(&session.open_runtime_stream().unwrap()).unwrap();
         assert!(initial.header.is_snapshot);
-        let initial_summary = decode_observer_snapshot(&initial.payload).unwrap();
+        let initial_summary = decode_scoped_runtime_summary(&initial.payload)
+            .unwrap()
+            .summary;
         assert_eq!(initial_summary.actor_count, u32::from(DEFAULT_ACTORS));
         assert_eq!(
             initial_summary.population_total + u64::from(initial_summary.actor_count),
@@ -390,7 +447,9 @@ mod tests {
         // Given: a real observer session over a production runtime.
         let mut session = ObserverSession::new(9).unwrap();
         let initial = decode_stream_envelope(&session.open_runtime_stream().unwrap()).unwrap();
-        let summary = decode_observer_snapshot(&initial.payload).unwrap();
+        let summary = decode_scoped_runtime_summary(&initial.payload)
+            .unwrap()
+            .summary;
         let bootstrap = &summary.bootstrap;
 
         // Then: it reports a validated six-stage record, bounded at six.
@@ -434,15 +493,12 @@ mod tests {
             previous = Some(receipt.completion_trace);
         }
 
-        // And: every completion trace resolves in the session's own trace store.
-        let data = session.runtime.export_snapshot().unwrap();
+        // And: every completion trace names an event of the table sent with it.
+        let scoped = decode_scoped_runtime_summary(&initial.payload).unwrap();
         for receipt in &bootstrap.receipts {
             assert!(
-                data.traces
-                    .events
-                    .iter()
-                    .any(|event| event.trace_id == receipt.completion_trace),
-                "receipt trace {:?} must exist in the session trace store",
+                scoped.event(receipt.completion_trace).is_some(),
+                "receipt trace {:?} must name an event",
                 receipt.completion_trace
             );
         }
@@ -458,30 +514,28 @@ mod tests {
     fn session_reset_and_headless_runtime_agree_on_the_bootstrap_record() {
         // Given: a session and a headless runtime over the same configuration.
         let mut session = ObserverSession::new(12).unwrap();
-        let session_record = session.runtime.export_snapshot().unwrap().bootstrap;
-        let headless = causafera_runtime::Runtime::new(session_config(12))
-            .unwrap()
-            .export_snapshot()
-            .unwrap()
-            .bootstrap;
+        let headless = causafera_runtime::Runtime::new(session_config(12)).unwrap();
+        let record = headless.export_snapshot().unwrap().bootstrap;
+        let physical = headless.physical_roots().unwrap().root;
+        let observed = |session: &ObserverSession| {
+            let summary = session.runtime.observer_scoped_summary().unwrap();
+            (
+                summary.summary.bootstrap.plan_id,
+                session.runtime.physical_roots().unwrap().root,
+            )
+        };
 
         // Then: the session is not a separate bootstrap path.
-        assert_eq!(session_record, headless);
+        assert_eq!(observed(&session), (record.plan.id.raw(), physical));
 
-        // And: a reset reproduces the same record rather than a new one, and a
+        // And: a reset reproduces the same world rather than a new one, and a
         // different seed produces a different plan identity.
         session.open_runtime_stream().unwrap();
         session.advance(3).unwrap();
         session.reset(12).unwrap();
-        assert_eq!(
-            session.runtime.export_snapshot().unwrap().bootstrap,
-            headless
-        );
+        assert_eq!(observed(&session), (record.plan.id.raw(), physical));
         session.reset(13).unwrap();
-        assert_ne!(
-            session.runtime.export_snapshot().unwrap().bootstrap.plan.id,
-            headless.plan.id
-        );
+        assert_ne!(observed(&session).0, record.plan.id.raw());
     }
 
     #[test]
@@ -492,8 +546,9 @@ mod tests {
         // When: the bootstrap record is explained.
         let report = session
             .runtime
-            .observer_bootstrap_record_explanation()
-            .expect("a validated record must explain");
+            .bootstrap_record_explanation()
+            .expect("a validated record must explain")
+            .report;
 
         // Then: it carries typed completeness and window claims backed by the
         // completion traces, with no rendered process name anywhere in the IR.
@@ -524,15 +579,15 @@ mod tests {
     fn world_query_contains_real_bounded_chunk_projection() {
         let mut session = ObserverSession::new(10).unwrap();
         let summary = decode_stream_envelope(&session.open_runtime_stream().unwrap()).unwrap();
-        let summary = decode_observer_snapshot(&summary.payload).unwrap();
-        let response = decode_response(
-            &session
-                .query(&encode_query(&ObserverQuery::world_chunks(2)))
-                .unwrap(),
-        )
-        .unwrap();
+        let summary = decode_scoped_runtime_summary(&summary.payload)
+            .unwrap()
+            .summary;
+        let response =
+            decode_response(&session.query(&encode_query(&world_chunks(2))).unwrap()).unwrap();
         assert_eq!(response.status, QueryStatus::Ok);
-        let world = decode_world_snapshot(&response.payload).unwrap();
+        let world = decode_scoped_world_snapshot(&response.payload)
+            .unwrap()
+            .world;
         assert!(!world.chunks.is_empty());
         assert!(world.chunks.len() <= 9);
         assert_eq!(
@@ -569,13 +624,11 @@ mod tests {
                 .all(|delta| delta.contact_trace.is_none())
         );
         session.advance(1).unwrap();
-        let contacted = decode_response(
-            &session
-                .query(&encode_query(&ObserverQuery::world_chunks(2)))
-                .unwrap(),
-        )
-        .unwrap();
-        let contacted = decode_world_snapshot(&contacted.payload).unwrap();
+        let contacted =
+            decode_response(&session.query(&encode_query(&world_chunks(2))).unwrap()).unwrap();
+        let contacted = decode_scoped_world_snapshot(&contacted.payload)
+            .unwrap()
+            .world;
         assert!(
             contacted
                 .material_surface_deltas
@@ -613,19 +666,29 @@ mod tests {
 
         // Then: digests and payload bytes are identical across all of them.
         let (first_locale, first) = &envelopes[0];
+        let root = |payload: &[u8]| {
+            decode_scoped_runtime_summary(payload)
+                .unwrap()
+                .continuation_root
+        };
+        assert_ne!(root(&first.payload), [0; 32]);
         for (locale, envelope) in envelopes.iter().skip(1) {
             assert_eq!(
-                first.header.physical_digest, envelope.header.physical_digest,
-                "physical digest diverged between {first_locale} and {locale}"
-            );
-            assert_eq!(
-                first.header.history_digest, envelope.header.history_digest,
-                "history digest diverged between {first_locale} and {locale}"
+                root(&first.payload),
+                root(&envelope.payload),
+                "continuation diverged between {first_locale} and {locale}"
             );
             assert_eq!(
                 first.payload, envelope.payload,
                 "payload diverged between {first_locale} and {locale}"
             );
+        }
+    }
+
+    fn world_chunks(request_id: u64) -> ObserverQuery {
+        ObserverQuery {
+            kind: QueryKind::ScopedWorldChunks,
+            ..ObserverQuery::world_chunks(request_id)
         }
     }
 
@@ -636,10 +699,10 @@ mod tests {
     ) -> causafera_observer_api::ObserverResponse {
         decode_response(
             &session
-                .query(&encode_query(&ObserverQuery::field_raster(
-                    request_id,
-                    encode_field_raster_request(&request),
-                )))
+                .query(&encode_query(&ObserverQuery {
+                    kind: QueryKind::ScopedFieldRaster,
+                    ..ObserverQuery::field_raster(request_id, encode_field_raster_request(&request))
+                }))
                 .unwrap(),
         )
         .unwrap()
@@ -671,13 +734,14 @@ mod tests {
         // Then: level 0 is the carrier's own 32 x 32 field, and each further
         // level is the block mean of the one above it.
         assert_eq!(full.status, QueryStatus::Ok);
-        let full = decode_field_raster(&full.payload).unwrap();
+        let full = decode_scoped_field_raster(&full.payload).unwrap();
+        assert!(full.generation_event.is_some());
+        let full = full.raster;
         assert_eq!((full.edge, full.depth), (32, 1));
         assert_eq!(full.values.len(), 1_024);
         assert_eq!(full.auxiliary.len(), 1_024);
-        assert!(full.generation_trace > 0);
 
-        let half = decode_field_raster(&half.payload).unwrap();
+        let half = decode_scoped_field_raster(&half.payload).unwrap().raster;
         assert_eq!((half.edge, half.values.len()), (16, 256));
         for row in 0..16 {
             for column in 0..16 {
@@ -694,7 +758,7 @@ mod tests {
             }
         }
 
-        let quarter = decode_field_raster(&quarter.payload).unwrap();
+        let quarter = decode_scoped_field_raster(&quarter.payload).unwrap().raster;
         assert_eq!((quarter.edge, quarter.values.len()), (8, 64));
     }
 
@@ -714,16 +778,17 @@ mod tests {
         );
 
         assert_eq!(response.status, QueryStatus::Ok);
-        let raster = decode_field_raster(&response.payload).unwrap();
+        let scoped = decode_scoped_field_raster(&response.payload).unwrap();
+        let raster = &scoped.raster;
         // The configured lattice, projected whole rather than reduced.
         assert_eq!(raster.edge, raster.depth);
         let cells = raster
             .cell_count()
             .expect("a real raster declares a describable lattice");
         assert_eq!(raster.values.len(), cells);
-        assert_eq!(raster.cell_traces.len(), cells);
+        assert_eq!(scoped.cell_events.len(), cells);
         assert!(raster.values.iter().any(|value| *value > 0));
-        assert!(raster.cell_traces.iter().any(|trace| *trace > 0));
+        assert!(scoped.cell_events.iter().any(Option::is_some));
     }
 
     #[test]
@@ -750,16 +815,13 @@ mod tests {
         let mut session = ObserverSession::new(24).unwrap();
         session.open_runtime_stream().unwrap();
 
-        let world = decode_world_snapshot(
-            &decode_response(
-                &session
-                    .query(&encode_query(&ObserverQuery::world_chunks(7)))
-                    .unwrap(),
-            )
-            .unwrap()
-            .payload,
+        let world = decode_scoped_world_snapshot(
+            &decode_response(&session.query(&encode_query(&world_chunks(7))).unwrap())
+                .unwrap()
+                .payload,
         )
-        .unwrap();
+        .unwrap()
+        .world;
 
         assert_eq!(world.chunks.len(), 9);
         assert!(world.chunks.iter().any(|chunk| chunk.chunk_y != 0));
@@ -784,7 +846,7 @@ mod tests {
         let query = ObserverQuery {
             request_id: 9,
             protocol_version: OBSERVER_PROTOCOL_V1,
-            kind: QueryKind::ExplanationIr,
+            kind: QueryKind::ScopedExplanation,
             scope: None,
             payload: Vec::new(),
         };
@@ -796,7 +858,7 @@ mod tests {
 
         // Then: bootstrap claims no actor-contact evidence, while a later live query does.
         assert_eq!(before.status, QueryStatus::Ok);
-        let before = decode_explanation_report(&before.payload).unwrap();
+        let before = decode_scoped_explanation(&before.payload).unwrap().0;
         assert!(
             before.frames[0]
                 .claims
@@ -804,7 +866,7 @@ mod tests {
                 .all(|claim| claim.evidence_traces.is_empty())
         );
         assert_eq!(after.status, QueryStatus::Ok);
-        let after = decode_explanation_report(&after.payload).unwrap();
+        let after = decode_scoped_explanation(&after.payload).unwrap().0;
         assert_eq!(after.frames.len(), 1);
         assert_eq!(after.frames[0].checkpoint_time.raw(), 4);
         assert!(

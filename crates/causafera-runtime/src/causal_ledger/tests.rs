@@ -2005,6 +2005,117 @@ fn collecting_after_every_tick_changes_nothing_that_is_saved() {
     }
 }
 
+/// A view lists events of the windows it shows, which no saved state names. A
+/// collection has to keep them for as long as they are shown.
+#[test]
+fn a_collection_keeps_the_events_the_views_name() {
+    for (name, config) in [
+        ("production loop", sourced(production_loop_config(7))),
+        ("wet", sourced(support_hydrology::wet_runtime_config())),
+    ] {
+        let mut kept = Runtime::new_continuation(config.clone(), AuditTap::None).expect("V10");
+        let mut collected = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+        for tick in 1..=16_u64 {
+            kept.advance_tick().expect("run");
+            collected.advance_tick().expect("collected run");
+            collected
+                .lock_state()
+                .expect("state")
+                .collect_handles()
+                .expect("collected");
+            let world = collected
+                .observer_scoped_world_snapshot()
+                .unwrap_or_else(|error| panic!("{name} at tick {tick}: {error:?}"));
+            assert!(
+                world == kept.observer_scoped_world_snapshot().expect("kept"),
+                "{name}: the views differ at tick {tick}"
+            );
+            assert!(
+                collected.observer_scoped_summary().expect("summary")
+                    == kept.observer_scoped_summary().expect("kept summary"),
+                "{name}: the summaries differ at tick {tick}"
+            );
+        }
+    }
+}
+
+/// A resident session explains its surfaces from the windows it holds, which
+/// are longer than what a view shows. A collection has to keep all they name.
+#[test]
+fn a_collection_keeps_every_event_the_surface_windows_name() {
+    let mut config = RuntimeConfig::new(984);
+    config.actor_count = 16;
+    config.sensor_count = 1;
+    config.bootstrap_population = 64;
+    config.mana_parameters.effect_threshold = 1;
+    config.mana_parameters.effect_hysteresis = 0;
+    let mut runtime = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+    for tick in 1..=40_u64 {
+        runtime.advance_tick().expect("run");
+        let mut state = runtime.lock_state().expect("state");
+        state.collect_handles().expect("collected");
+        let lost = state
+            .surface_window_references()
+            .filter(|trace| state.traces.address(*trace).is_none())
+            .count();
+        assert_eq!(lost, 0, "tick {tick}");
+    }
+}
+
+/// An observed tick shows what an audited session shows of it, and no later
+/// state can tell that it was looked at.
+#[test]
+fn an_observed_tick_shows_what_it_moved_and_changes_nothing() {
+    let config = sourced(support_hydrology::wet_runtime_config());
+    let mut plain = Runtime::new_continuation(config.clone(), AuditTap::None).expect("V10");
+    let mut observed = Runtime::new_continuation(config.clone(), AuditTap::None).expect("V10");
+    let mut audited = Runtime::new_continuation(config, AuditTap::Full).expect("V10");
+    for tick in 1..=8_u64 {
+        plain.advance_tick().expect("run");
+        audited.advance_tick().expect("audited run");
+        if tick % 4 != 0 {
+            observed.advance_tick().expect("run");
+        } else {
+            // A collection inside the observed tick must keep what the set-aside
+            // windows name.
+            observed
+                .lock_state()
+                .expect("state")
+                .traces
+                .continuation
+                .as_mut()
+                .expect("V10")
+                .collect_above = 0;
+            let view = observed.advance_tick_observed().expect("observed run");
+            observed
+                .observer_scoped_world_snapshot()
+                .expect("the view after it");
+            let full = audited
+                .observer_scoped_world_snapshot()
+                .expect("audited view");
+            assert!(view.audited);
+            assert!(!view.world.hydrology_transfer_summaries.is_empty());
+            assert_eq!(
+                view.world.hydrology_transfer_summaries.len(),
+                full.world.hydrology_transfer_summaries.len()
+            );
+            assert_eq!(
+                view.world.hydrology_deltas.len(),
+                full.world.hydrology_deltas.len()
+            );
+            assert_eq!(
+                view.world.material_surface_deltas.len(),
+                full.world.material_surface_deltas.len()
+            );
+        }
+        assert_eq!(
+            observed.continuation_root().expect("root"),
+            plain.continuation_root().expect("root"),
+            "tick {tick}"
+        );
+    }
+}
+
 /// The order a batch is numbered in: a cause inside the batch first, and among
 /// events that wait for nothing, the least key. The store checks this for a
 /// full audit; a replay that only captures has nothing to check it.

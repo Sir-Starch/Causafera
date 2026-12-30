@@ -12,9 +12,10 @@ use causafera_observer_api::{
 use causafera_types::TraceId;
 
 use super::{
-    Cursor, WIRE_LEN, WIRE_VARINT, WireError, decode_field_raster, decode_observer_snapshot,
-    decode_world_snapshot, encode_explanation_report, encode_field_raster,
-    encode_observer_snapshot, encode_world_snapshot, field_bytes, field_varint, to_u32, varint,
+    Cursor, WIRE_LEN, WIRE_VARINT, WireError, decode_explanation_report, decode_field_raster,
+    decode_observer_snapshot, decode_world_snapshot, encode_explanation_report,
+    encode_field_raster, encode_observer_snapshot, encode_world_snapshot, field_bytes,
+    field_varint, to_u32, varint,
 };
 
 fn encode_event(event: &EventReference) -> Vec<u8> {
@@ -269,6 +270,17 @@ pub fn encode_scoped_explanation(
     report: &ExplanationReport,
     events: &[EventReference],
 ) -> Result<Vec<u8>, WireError> {
+    check_citations(report, events)?;
+    let mut out = Vec::new();
+    field_bytes(&mut out, 1, &encode_explanation_report(report));
+    for event in events {
+        field_bytes(&mut out, 2, &encode_event(event));
+    }
+    Ok(out)
+}
+
+/// The table is strictly ascending and every citation names an entry of it.
+fn check_citations(report: &ExplanationReport, events: &[EventReference]) -> Result<(), WireError> {
     if !events.windows(2).all(|pair| pair[0] < pair[1]) {
         return Err(WireError::NonCanonicalOrder);
     }
@@ -282,10 +294,31 @@ pub fn encode_scoped_explanation(
             return Err(WireError::UnknownEventIndex(position));
         }
     }
-    let mut out = Vec::new();
-    field_bytes(&mut out, 1, &encode_explanation_report(report));
-    for event in events {
-        field_bytes(&mut out, 2, &encode_event(event));
+    Ok(())
+}
+
+pub fn decode_scoped_explanation(
+    bytes: &[u8],
+) -> Result<(ExplanationReport, Vec<EventReference>), WireError> {
+    let mut cursor = Cursor::new(bytes);
+    let mut report = None;
+    let mut events = Vec::new();
+    while !cursor.is_empty() {
+        let (number, wire) = cursor.key()?;
+        match (number, wire) {
+            (1, WIRE_LEN) => {
+                if report
+                    .replace(decode_explanation_report(cursor.bytes()?)?)
+                    .is_some()
+                {
+                    return Err(WireError::DuplicateField(number));
+                }
+            }
+            (2, WIRE_LEN) => events.push(decode_event(cursor.bytes()?)?),
+            _ => cursor.skip(wire)?,
+        }
     }
-    Ok(out)
+    let report = report.ok_or(WireError::MissingField(1))?;
+    check_citations(&report, &events)?;
+    Ok((report, events))
 }

@@ -15,6 +15,20 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, the desktop observer runs V10
+
+- The desktop session runs the continuation runtime, with its journal in a temporary directory. A
+  tick of the session's world takes milliseconds where V9 took seconds. The last tick of an advance
+  is run with its evidence, so the views still show what moved, and costs about 0.7 s.
+- Events are shown by address. The event count and the two V9 digests are gone from the interface;
+  the continuation root replaces the digests.
+- The V9 export cap no longer ends a wet session: 512 ticks ran without a refusal.
+- The surface-loop explanation of a session that founded its world answers from the windows the live
+  state holds. It took up to 2 s over 512 ticks, against 49 s at tick 64 when it replayed them, and
+  it describes the same window V9 does. A resumed session replays as before.
+- Fixed: an unaudited V10 session could drop the address of an event its views still named, and then
+  refuse to show them.
+
 ### Detailed Development: Performance redesign, the laboratory runs V10
 
 - `causafera lab` runs the continuation runtime with every record kept. At each checkpoint the

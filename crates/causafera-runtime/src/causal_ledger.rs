@@ -79,6 +79,9 @@ struct Continuation {
     dense_hydrology_tick: Option<u64>,
     /// The table size at which unnamed handles are next collected.
     collect_above: usize,
+    /// Handles a collection keeps whether or not anything names them: those of
+    /// view windows set aside while a tick is observed.
+    pinned: Vec<TraceId>,
 }
 
 /// Handles a table may hold beyond [`COLLECT_GROWTH`] times what was named at
@@ -657,15 +660,23 @@ impl CausalLedger {
 
     /// Keeps the handles in `named` and the anchor. Refused inside a tick, and
     /// when a named handle is not held.
-    pub(crate) fn retain_handles(&mut self, named: Vec<TraceId>) -> Result<(), RuntimeError> {
+    pub(crate) fn retain_handles(&mut self, mut named: Vec<TraceId>) -> Result<(), RuntimeError> {
         let Some(state) = self.continuation.as_mut() else {
             return Err(RuntimeError::InvalidSnapshot(
                 "only a V10 session holds handles",
             ));
         };
+        named.extend_from_slice(&state.pinned);
         state.table.retain(named)?;
         state.collect_above = state.table.len() * COLLECT_GROWTH + COLLECT_SLACK;
         Ok(())
+    }
+
+    /// Replaces the handles a collection keeps beside the named ones.
+    pub(crate) fn pin_handles(&mut self, handles: Vec<TraceId>) {
+        if let Some(state) = self.continuation.as_mut() {
+            state.pinned = handles;
+        }
     }
 
     /// Opens a tick.
@@ -760,6 +771,7 @@ impl Continuation {
             tap,
             capture: None,
             collect_above: COLLECT_SLACK,
+            pinned: Vec::new(),
             table,
             subjects: SubjectRegistry::bootstrap(HYDROLOGY_SUBJECT_NAMESPACE, hydrology_carriers)?,
             ordinal_tick: 0,

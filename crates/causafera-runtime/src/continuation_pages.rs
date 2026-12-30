@@ -200,11 +200,22 @@ impl RuntimeState {
         Ok(())
     }
 
-    /// Drops the handles no saved state would name. A resumed session holds
-    /// exactly the named ones, so nothing a later tick does can need another.
+    /// Drops the handles neither a saved state nor a view would name. A resumed
+    /// session holds exactly the saved ones, so nothing a later tick does can
+    /// need another. A view also shows windows that are not saved.
     pub(crate) fn collect_handles(&mut self) -> Result<(), RuntimeError> {
         let _cost = causafera_core::cost_profile::span("continuation.collect_handles");
-        let named = self.named_references();
+        let mut named = self.named_references();
+        named.extend(self.surface_window_references());
+        let mut world = self.observer_world_snapshot(self.advanced_through);
+        named.extend(
+            world
+                .event_fields_mut()
+                .into_iter()
+                .map(|field| *field)
+                // One already without an address is the view's to report.
+                .filter(|trace| self.traces.address(*trace).is_some()),
+        );
         self.traces.retain_handles(named)
     }
 

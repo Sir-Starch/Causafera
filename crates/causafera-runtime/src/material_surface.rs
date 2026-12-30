@@ -1246,6 +1246,31 @@ pub(crate) fn apply_local_mana_material_surface_transition(
     );
 }
 
+/// Appends to a window of surface changes. A full one first drops its oldest
+/// expendable entry, or its oldest. Answers what it dropped and from where.
+pub(crate) fn push_into_window<T>(
+    window: &mut Vec<T>,
+    entry: T,
+    expendable: impl Fn(&T) -> bool,
+) -> Option<(usize, T)> {
+    let evicted = (window.len() == MAX_MATERIAL_SURFACE_TRANSITIONS).then(|| {
+        let index = window.iter().position(expendable).unwrap_or(0);
+        (index, window.remove(index))
+    });
+    window.push(entry);
+    evicted
+}
+
+/// A change no mana took part in.
+pub(crate) fn expendable_transition(transition: &MaterialSurfaceTransition) -> bool {
+    transition.mana_effect_trace.is_none()
+}
+
+/// A gate that closed.
+pub(crate) fn expendable_gate_transition(transition: &MaterialSurfaceGateTransition) -> bool {
+    !transition.after_active
+}
+
 pub(crate) fn record_material_surface_transition(
     state: &mut RuntimeState,
     transition: MaterialSurfaceTransition,
@@ -1254,17 +1279,11 @@ pub(crate) fn record_material_surface_transition(
         state.failure.get_or_insert(error);
         return;
     }
-    let evicted = if state.material_surface_transitions.len() == MAX_MATERIAL_SURFACE_TRANSITIONS {
-        let index = state
-            .material_surface_transitions
-            .iter()
-            .position(|existing| existing.mana_effect_trace.is_none())
-            .unwrap_or(0);
-        Some((index, state.material_surface_transitions.remove(index)))
-    } else {
-        None
-    };
-    state.material_surface_transitions.push(transition);
+    let evicted = push_into_window(
+        &mut state.material_surface_transitions,
+        transition,
+        expendable_transition,
+    );
     state.tick_undo.push_undo(move |state| {
         let _ = state.material_surface_transitions.pop();
         if let Some((index, transition)) = evicted {
@@ -1281,18 +1300,11 @@ fn record_material_surface_gate_transition(
         state.failure.get_or_insert(error);
         return;
     }
-    let evicted =
-        if state.material_surface_gate_transitions.len() == MAX_MATERIAL_SURFACE_TRANSITIONS {
-            let index = state
-                .material_surface_gate_transitions
-                .iter()
-                .position(|existing| !existing.after_active)
-                .unwrap_or(0);
-            Some((index, state.material_surface_gate_transitions.remove(index)))
-        } else {
-            None
-        };
-    state.material_surface_gate_transitions.push(transition);
+    let evicted = push_into_window(
+        &mut state.material_surface_gate_transitions,
+        transition,
+        expendable_gate_transition,
+    );
     state.tick_undo.push_undo(move |state| {
         let _ = state.material_surface_gate_transitions.pop();
         if let Some((index, transition)) = evicted {
@@ -1311,16 +1323,17 @@ pub(crate) fn record_material_surface_thermal_transition(
         state.failure.get_or_insert(error);
         return;
     }
-    let evicted = (state.material_surface_thermal_transitions.len()
-        == MAX_MATERIAL_SURFACE_TRANSITIONS)
-        .then(|| state.material_surface_thermal_transitions.remove(0));
-    state.material_surface_thermal_transitions.push(transition);
+    let evicted = push_into_window(
+        &mut state.material_surface_thermal_transitions,
+        transition,
+        |_| true,
+    );
     state.tick_undo.push_undo(move |state| {
         let _ = state.material_surface_thermal_transitions.pop();
-        if let Some(transition) = evicted {
+        if let Some((index, transition)) = evicted {
             state
                 .material_surface_thermal_transitions
-                .insert(0, transition);
+                .insert(index, transition);
         }
     });
 }

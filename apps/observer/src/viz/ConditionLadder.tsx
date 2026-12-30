@@ -14,6 +14,7 @@ import { useCallback, useState } from "react";
 
 import type { SurfaceLadder, SurfaceStep } from "../observer/models";
 import { ladderExtent } from "../observer/models";
+import { formatTraceId } from "../observer/format";
 import { CanvasSurface, MONO_FONT, readPalette, type Frame } from "./canvas";
 import { linearScale, niceTicks, axisLabel } from "./scale";
 import { withAlpha } from "./ChartRecorder";
@@ -285,7 +286,7 @@ export function ConditionLadder({
               <div className="chart__probe-row" style={{ ["--signal" as string]: "var(--line-bright)" }}>
                 <span className="chart__probe-mark" />
                 <span>{probeLabels.contact}</span>
-                <b>#{probe.step.contactTraceId.toString()}</b>
+                <b>{formatTraceId(probe.step.contactTraceId)}</b>
               </div>
             )}
           </div>

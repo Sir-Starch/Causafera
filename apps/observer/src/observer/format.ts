@@ -5,6 +5,8 @@
  * changes across locales in a way that could imply a different measured value (INV-006).
  */
 
+import { unpackEvent } from "./events";
+
 /**
  * The locales the observer presents itself in.
  *
@@ -114,6 +116,12 @@ export function digestPairs(value: Uint8Array, count: number): string[] {
   return pairs;
 }
 
+/** The address of an event: its tick, then producer, operation, subject, ordinal and substage. */
 export function formatTraceId(value: bigint): string {
-  return `#${value}`;
+  if (value === 0n) return "—";
+  const event = unpackEvent(value);
+  return (
+    `t${event.completedTick}·${event.stableProducerId}.${event.operationSchemaId}.` +
+    `${event.stableSubjectId}.${event.operationOrdinal}.${event.substage}`
+  );
 }

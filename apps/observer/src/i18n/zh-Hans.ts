@@ -52,8 +52,7 @@ export const zhHans: Copy = {
   },
 
   meridian: {
-    physicalDigest: "物理状态",
-    historyDigest: "历史",
+    continuationRoot: "延续状态",
     digestNote: "摘要是状态的身份标识，绝不是距离度量。",
     locale: "语言",
     inspector: "检视器",
@@ -84,8 +83,8 @@ export const zhHans: Copy = {
     instruments: "读数",
     field: "魔力场",
     fieldLede: "总强度与单元格峰值强度。投影给观测器的场量仅此两项。",
-    accretion: "迹线累积",
-    accretionLede: "已提交的迹线与物理事件。速率由观测器在收到的帧之间计算得出。",
+    accretion: "事件累积",
+    accretionLede: "已提交的物理事件。速率由观测器在收到的帧之间计算得出。",
     admission: "行动者动作准入",
     admissionLede: "尝试动作中获得提交的比例。被拒是正常的校验结果，而非错误。",
     chartStrip: "图幅剖面",
@@ -105,7 +104,6 @@ export const zhHans: Copy = {
     resolutionRelevance: "相关度",
     physicalEvents: "物理事件",
     bytesPerChunk: "每区块字节数",
-    latestTrace: "最新迹线",
     committed: "已提交",
     rejected: "已拒绝",
     births: "出生",

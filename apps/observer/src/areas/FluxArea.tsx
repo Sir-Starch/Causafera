@@ -81,7 +81,7 @@ export function FluxArea({ workspace, update }: AreaProps) {
 
   const traceRates = useMemo(
     () => [
-      rateSeries(history, "traceRate", "trace", (item) => item.causalTraceCount),
+      rateSeries(history, "physicalEventRate", "physical", (item) => item.physicalEvents),
       rateSeries(history, "manaCellRate", "mana", (item) => item.manaCellChanges),
     ],
     [history],
@@ -101,7 +101,6 @@ export function FluxArea({ workspace, update }: AreaProps) {
   );
 
   const rateRows: { id: string; label: string; signal: SignalId }[] = [
-    { id: "traces", label: copy.station.traces, signal: "trace" },
     { id: "physicalEvents", label: copy.station.physicalEvents, signal: "physical" },
     { id: "manaCellChanges", label: copy.station.manaCellChanges, signal: "mana" },
     { id: "actorActionsCommitted", label: copy.station.committed, signal: "life" },
@@ -124,7 +123,7 @@ export function FluxArea({ workspace, update }: AreaProps) {
             label={copy.flux.recorder}
             tickLabel={copy.transport.ticks}
             legendLabels={{
-              traceRate: copy.station.traces,
+              physicalEventRate: copy.station.physicalEvents,
               manaCellRate: copy.station.manaCellChanges,
             }}
             emptyLabel={copy.chart.noWorld}

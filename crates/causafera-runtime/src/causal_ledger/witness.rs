@@ -15,6 +15,9 @@ use causafera_types::{EventKindId, TraceId};
 
 use super::DERIVED_EVENT_KINDS;
 use super::evidence::{TickEvidence, TransferEvents};
+use crate::material_surface::{
+    expendable_gate_transition, expendable_transition, push_into_window,
+};
 use crate::{
     MaterialSurfaceGateTransition, MaterialSurfaceThermalTransition, MaterialSurfaceTransition,
     RuntimeError, RuntimeState,
@@ -163,6 +166,57 @@ impl RuntimeState {
         Ok(())
     }
 
+    /// Puts the surface changes of the windows set aside before those of the
+    /// tick since, within the bound of a window, in the state and in `held`.
+    /// No saved state holds them.
+    pub(crate) fn join_surface_windows(&mut self, held: &mut HeldEvidence) {
+        join_window(
+            &mut held.material_transitions,
+            &mut self.material_surface_transitions,
+            expendable_transition,
+        );
+        join_window(
+            &mut held.material_gate_transitions,
+            &mut self.material_surface_gate_transitions,
+            expendable_gate_transition,
+        );
+        join_window(
+            &mut held.material_thermal_transitions,
+            &mut self.material_surface_thermal_transitions,
+            |_| true,
+        );
+    }
+
+    /// Every event the windows of surface changes name. No saved state holds
+    /// the windows, so a collection of handles has to be told of them.
+    pub(crate) fn surface_window_references(&self) -> impl Iterator<Item = TraceId> + '_ {
+        let changes = self.material_surface_transitions.iter().flat_map(|change| {
+            [
+                change.contact_trace,
+                change.mana_effect_trace,
+                Some(change.transition_trace),
+            ]
+        });
+        let gates = self
+            .material_surface_gate_transitions
+            .iter()
+            .flat_map(|change| {
+                [
+                    Some(change.local_mana_trace),
+                    change.contact_trace,
+                    Some(change.transition_trace),
+                ]
+            });
+        let exchanges = self
+            .material_surface_thermal_transitions
+            .iter()
+            .flat_map(|change| [Some(change.cell_trace), Some(change.transition_trace)]);
+        changes
+            .flatten()
+            .chain(gates.flatten())
+            .chain(exchanges.flatten())
+    }
+
     pub(crate) fn put_back_evidence(&mut self, held: HeldEvidence) {
         self.hydrology.receipts = held.hydrology_receipts;
         self.hydrology.conservation_receipts = held.hydrology_conservation;
@@ -175,4 +229,17 @@ impl RuntimeState {
         self.material_surface_gate_transitions = held.material_gate_transitions;
         self.material_surface_thermal_transitions = held.material_thermal_transitions;
     }
+}
+
+/// Puts `later` behind `earlier` as recording them one by one would, and leaves
+/// both holding the result.
+fn join_window<T: Clone>(
+    earlier: &mut Vec<T>,
+    later: &mut Vec<T>,
+    expendable: impl Fn(&T) -> bool,
+) {
+    for entry in later.drain(..) {
+        push_into_window(earlier, entry, &expendable);
+    }
+    later.clone_from(earlier);
 }

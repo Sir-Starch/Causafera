@@ -18,7 +18,9 @@ import {
   formatInteger,
   formatMillimetresAsMetres,
   formatWaterVolume,
+  formatTraceId,
 } from "../observer/format";
+import { unpackEvent } from "../observer/events";
 import { CHUNK_SIZE } from "../observer/models";
 import { contourLevels, contourLines, refineField, type ChartField } from "./field";
 import {
@@ -1045,8 +1047,8 @@ export const LENSES: Lens[] = [
         chunkX: chunk.chunkX,
         chunkY: chunk.chunkY,
         weight: 1,
-        value: Number(chunk.latestTraceId),
-        label: `#${chunk.latestTraceId}`,
+        value: chunk.latestTraceId === 0n ? 0 : Number(unpackEvent(chunk.latestTraceId).completedTick),
+        label: formatTraceId(chunk.latestTraceId),
         shape: "cross" as const,
       })),
     }),

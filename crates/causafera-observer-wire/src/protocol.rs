@@ -28,9 +28,9 @@ use thiserror::Error;
 mod scoped;
 
 pub use scoped::{
-    decode_scoped_field_raster, decode_scoped_runtime_summary, decode_scoped_world_snapshot,
-    encode_scoped_explanation, encode_scoped_field_raster, encode_scoped_runtime_summary,
-    encode_scoped_world_snapshot,
+    decode_scoped_explanation, decode_scoped_field_raster, decode_scoped_runtime_summary,
+    decode_scoped_world_snapshot, encode_scoped_explanation, encode_scoped_field_raster,
+    encode_scoped_runtime_summary, encode_scoped_world_snapshot,
 };
 
 const WIRE_VARINT: u8 = 0;

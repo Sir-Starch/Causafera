@@ -107,7 +107,8 @@ export interface FieldRaster {
   /** A second band over the same lattice: roughness under elevation, else empty. */
   auxiliary: Float64Array;
   /** Per-cell provenance, zero where the cell has never changed. */
-  cellTraces: BigUint64Array;
+  /** A `BigUint64Array` as decoded. A host may put wider event identifiers here. */
+  cellTraces: ArrayLike<bigint>;
   generationTraceId: bigint;
   /**
    * The lossless unsigned band, carried only by hydrology lattices.
@@ -497,6 +498,7 @@ export function encodeRuntimeSummaryQuery(requestId: bigint): Uint8Array {
 export function encodeFieldRasterQuery(
   requestId: bigint,
   request: FieldRasterRequest,
+  kind: QueryKind.FieldRaster | QueryKind.ScopedFieldRaster = QueryKind.FieldRaster,
 ): Uint8Array {
   const payload: number[] = [];
   fieldVarint(payload, 1, request.chartId);
@@ -509,7 +511,7 @@ export function encodeFieldRasterQuery(
   const output: number[] = [];
   fieldVarint(output, 1, requestId);
   fieldVarint(output, 2, BigInt(OBSERVER_PROTOCOL_V1));
-  fieldVarint(output, 3, BigInt(QueryKind.FieldRaster));
+  fieldVarint(output, 3, BigInt(kind));
   fieldBytes(output, 5, Uint8Array.from(payload));
   return Uint8Array.from(output);
 }
@@ -1505,43 +1507,79 @@ export function decodeScopedFieldRaster(input: Uint8Array): ScopedFieldRaster {
   return { raster, cellEvents, generationEvent: cited(scalars.get(4) ?? 0n) };
 }
 
-/** Every field of `world` that names an event, absent ones left out. */
-function worldEventPositions(world: WorldChunkSnapshot): (bigint | null | undefined)[] {
-  return [
-    ...world.chunks.map((chunk) => chunk.latestTraceId),
-    ...world.materialSurfaceDeltas.flatMap((delta) => [
-      delta.contactTraceId,
-      delta.manaEffectTraceId,
-      delta.manaTransitionTraceId,
-      delta.localManaTransitionTraceId,
-    ]),
-    ...world.materialSurfaceGateDeltas.flatMap((delta) => [
-      delta.localManaTransitionTraceId,
-      delta.gateTransitionTraceId,
-      delta.contactTraceId,
-    ]),
-    ...world.materialSurfaceThermalDeltas.map((delta) => delta.thermalExchangeTraceId),
-    ...world.hydrologyDeltas.flatMap((delta) => [
-      delta.transitionTraceId,
-      delta.conservationTraceId,
-    ]),
-    ...world.hydrologyTransferSummaries.flatMap((transfer) => [
-      transfer.transferTraceId,
-      transfer.conservationTraceId,
-      transfer.forcingOriginTraceId,
-    ]),
-    ...world.hydrologyConveyanceSummaries.map((edge) => edge.lastChangeTraceId),
-  ];
+/**
+ * `world` with every field that names an event passed through `rename`. An
+ * absent one stays absent.
+ */
+export function mapWorldEvents(
+  world: WorldChunkSnapshot,
+  rename: (held: bigint) => bigint,
+): WorldChunkSnapshot {
+  const one = <T>(held: T): T => (typeof held === "bigint" ? (rename(held) as T) : held);
+  return {
+    ...world,
+    chunks: world.chunks.map((chunk) => ({ ...chunk, latestTraceId: one(chunk.latestTraceId) })),
+    materialSurfaceDeltas: world.materialSurfaceDeltas.map((delta) => ({
+      ...delta,
+      contactTraceId: one(delta.contactTraceId),
+      manaEffectTraceId: one(delta.manaEffectTraceId),
+      manaTransitionTraceId: one(delta.manaTransitionTraceId),
+      localManaTransitionTraceId: one(delta.localManaTransitionTraceId),
+    })),
+    materialSurfaceGateDeltas: world.materialSurfaceGateDeltas.map((delta) => ({
+      ...delta,
+      localManaTransitionTraceId: one(delta.localManaTransitionTraceId),
+      gateTransitionTraceId: one(delta.gateTransitionTraceId),
+      contactTraceId: one(delta.contactTraceId),
+    })),
+    materialSurfaceThermalDeltas: world.materialSurfaceThermalDeltas.map((delta) => ({
+      ...delta,
+      thermalExchangeTraceId: one(delta.thermalExchangeTraceId),
+    })),
+    hydrologyDeltas: world.hydrologyDeltas.map((delta) => ({
+      ...delta,
+      transitionTraceId: one(delta.transitionTraceId),
+      conservationTraceId: one(delta.conservationTraceId),
+    })),
+    hydrologyTransferSummaries: world.hydrologyTransferSummaries.map((transfer) => ({
+      ...transfer,
+      transferTraceId: one(transfer.transferTraceId),
+      conservationTraceId: one(transfer.conservationTraceId),
+      forcingOriginTraceId: one(transfer.forcingOriginTraceId),
+    })),
+    hydrologyConveyanceSummaries: world.hydrologyConveyanceSummaries.map((edge) => ({
+      ...edge,
+      lastChangeTraceId: one(edge.lastChangeTraceId),
+    })),
+  };
 }
 
-function summaryEventPositions(summary: RuntimeSummary): bigint[] {
-  const { receipts, stageSeven } = summary.bootstrap;
-  const stages = stageSeven === null ? receipts : [...receipts, stageSeven];
-  const forcing = summary.hydrology.latestForcing;
-  return [
-    ...stages.flatMap((stage) => [stage.completionTrace, ...stage.dependencyTraces]),
-    ...(forcing === null ? [] : [forcing.originTrace]),
-  ];
+/** `summary` with every field that names an event passed through `rename`. */
+export function mapSummaryEvents(
+  summary: RuntimeSummary,
+  rename: (held: bigint) => bigint,
+): RuntimeSummary {
+  const stage = <T extends { completionTrace: bigint; dependencyTraces: bigint[] }>(held: T): T => ({
+    ...held,
+    completionTrace: rename(held.completionTrace),
+    dependencyTraces: held.dependencyTraces.map(rename),
+  });
+  const { bootstrap, hydrology } = summary;
+  return {
+    ...summary,
+    bootstrap: {
+      ...bootstrap,
+      receipts: bootstrap.receipts.map(stage),
+      stageSeven: bootstrap.stageSeven === null ? null : stage(bootstrap.stageSeven),
+    },
+    hydrology: {
+      ...hydrology,
+      latestForcing:
+        hydrology.latestForcing === null
+          ? null
+          : { ...hydrology.latestForcing, originTrace: rename(hydrology.latestForcing.originTrace) },
+    },
+  };
 }
 
 export function decodeScopedWorldSnapshot(input: Uint8Array): ScopedWorldSnapshot {
@@ -1549,9 +1587,10 @@ export function decodeScopedWorldSnapshot(input: Uint8Array): ScopedWorldSnapsho
   const held = parts.get(1);
   if (held === undefined) throw new Error("missing scoped world");
   const world = decodeWorldChunkSnapshot(held);
-  for (const position of worldEventPositions(world)) {
-    if (position !== null && position !== undefined) requirePosition(position, events);
-  }
+  mapWorldEvents(world, (position) => {
+    requirePosition(position, events);
+    return position;
+  });
   return { world, events, audited: (scalars.get(3) ?? 0n) !== 0n };
 }
 
@@ -1567,7 +1606,10 @@ export function decodeScopedRuntimeSummary(input: Uint8Array): ScopedRuntimeSumm
   if (summary.latestTraceId !== 0n) {
     throw new Error("a scoped summary has no trace head");
   }
-  for (const position of summaryEventPositions(summary)) requirePosition(position, events);
+  mapSummaryEvents(summary, (position) => {
+    requirePosition(position, events);
+    return position;
+  });
   return { summary, continuationRoot, countedFromTick: scalars.get(4) ?? 0n, events };
 }
 

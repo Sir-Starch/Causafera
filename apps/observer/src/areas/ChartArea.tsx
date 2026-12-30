@@ -29,6 +29,7 @@ import {
   formatMillimetresAsMetres,
   formatWaterVolume,
   type ObserverLocale,
+  formatTraceId,
 } from "../observer/format";
 import { useCopy, useFeed, useSession } from "../observer/instance";
 import {
@@ -268,7 +269,7 @@ export function ChartArea({ workspace, update }: AreaProps) {
                       </td>
                       <td className="num">{formatInteger(chunk.causalEventCount, locale)}</td>
                       <td className="num">{chunk.transitions === 0 ? "—" : chunk.transitions}</td>
-                      <td className="num muted">#{chunk.latestTraceId.toString()}</td>
+                      <td className="num muted">{formatTraceId(chunk.latestTraceId)}</td>
                     </tr>
                   ))}
                 </tbody>

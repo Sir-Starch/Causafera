@@ -1976,8 +1976,8 @@ mod scoped_explanation {
     };
     use causafera_observer_api::{EventReference, ObserverQuery, QueryKind, QueryStatus};
     use causafera_observer_wire::{
-        ConnectRequest, ProtocolHandler, WireError, decode_response, encode_explanation_report,
-        encode_query, encode_scoped_explanation,
+        ConnectRequest, ProtocolHandler, WireError, decode_response, decode_scoped_explanation,
+        encode_explanation_report, encode_query, encode_scoped_explanation,
     };
     use causafera_types::{ExperimentId, SimulationTime, TraceId};
 
@@ -2045,6 +2045,10 @@ mod scoped_explanation {
         assert_eq!(held[0], 0x0A);
         assert_eq!(usize::from(held[1]), legacy.len());
         assert_eq!(held[2..2 + legacy.len()], legacy);
+        assert_eq!(
+            decode_scoped_explanation(&held).expect("decoded"),
+            (report, vec![event(3), event(4)])
+        );
     }
 
     #[test]

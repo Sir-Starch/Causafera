@@ -100,6 +100,9 @@ pub struct DurableSession {
     /// Replayed ticks kept for repeated queries.
     pub(crate) replayed: ReplayCache,
     opened: Option<OpenReport>,
+    /// Set when the session founded its world, so that its state has held every
+    /// window of surface changes from the start. No saved state holds them.
+    founded_here: bool,
     last_write: WriteReport,
     /// Set when memory is ahead of the journal.
     lost: bool,
@@ -108,6 +111,11 @@ pub struct DurableSession {
 impl DurableSession {
     pub(crate) fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    /// Whether the state's windows of surface changes are the whole ones.
+    pub(crate) fn holds_whole_windows(&self) -> bool {
+        self.founded_here
     }
 
     /// Starts a journal in `directory` at a state already encoded, whose tick is
@@ -166,6 +174,7 @@ impl DurableSession {
             pages,
             root: genesis.root,
             opened: None,
+            founded_here: true,
             last_write: WriteReport::pages(genesis, 1),
             lost: false,
             replayed: ReplayCache::default(),
@@ -220,6 +229,7 @@ impl DurableSession {
             pages,
             root,
             opened: Some(opened),
+            founded_here: false,
             last_write: WriteReport::default(),
             lost: false,
             replayed: ReplayCache::default(),
@@ -320,14 +330,31 @@ impl DurableSession {
     pub fn advance_tick(&mut self) -> Result<TickCommitSummary, RuntimeError> {
         self.check()?;
         let summary = self.runtime.advance_tick()?;
-        let recorded = self
-            .commit(summary.completed.raw())
-            .and_then(|()| Ok(failpoint::reach("tick.committed").map_err(PageStoreError::from)?));
-        if let Err(error) = recorded {
-            self.lost = true;
-            return Err(error);
-        }
+        self.record_tick(summary.completed.raw())?;
         Ok(summary)
+    }
+
+    /// As [`Self::advance_tick`], answering with the world view of that tick and
+    /// what it moved, as [`Runtime::advance_tick_observed`] does.
+    pub fn advance_tick_observed(
+        &mut self,
+    ) -> Result<causafera_observer_api::ScopedWorldSnapshot, RuntimeError> {
+        self.check()?;
+        let view = self.runtime.advance_tick_observed()?;
+        self.record_tick(self.runtime.current_time().raw())?;
+        Ok(view)
+    }
+
+    /// Commits the tick the runtime has just completed. A session that cannot is
+    /// ahead of its history, and goes no further.
+    fn record_tick(&mut self, completed: u64) -> Result<(), RuntimeError> {
+        let recorded = self
+            .commit(completed)
+            .and_then(|()| Ok(failpoint::reach("tick.committed").map_err(PageStoreError::from)?));
+        if recorded.is_err() {
+            self.lost = true;
+        }
+        recorded
     }
 
     pub fn current_time(&self) -> causafera_types::SimulationTime {

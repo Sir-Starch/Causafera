@@ -10,6 +10,7 @@ import { Fragment, type CSSProperties, type ReactNode } from "react";
 
 import { SIGNAL_VARIABLE, SIGNAL_WASH, type SignalId } from "../observer/models";
 import type { StatusTone } from "../observer/claims";
+import { formatTraceId } from "../observer/format";
 
 export function signalStyle(signal: SignalId | undefined): CSSProperties {
   if (signal === undefined) return {};
@@ -284,7 +285,7 @@ export function TraceChip({
   if (onSelect === undefined) {
     return (
       <span className="trace-chip trace-chip--static" title={title}>
-        #{id.toString()}
+        {formatTraceId(id)}
       </span>
     );
   }
@@ -296,7 +297,7 @@ export function TraceChip({
       title={title}
       onClick={() => onSelect(id)}
     >
-      #{id.toString()}
+      {formatTraceId(id)}
     </button>
   );
 }

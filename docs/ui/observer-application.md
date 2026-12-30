@@ -93,13 +93,22 @@ reading the terrain rather than an animation. The subsurface starts above its ba
 the slow store participates from the beginning, and rain falls on the origin chunk often enough to
 watch and far enough apart that each runoff is its own event.
 
-They are deliberately *not* chosen against the 256 MiB export cap. A hydrology-enabled session
-accumulates causal traces and transfer receipts every tick and reaches that cap sooner the more water
-it moves, so a duller world would last longer — but that ceiling is an engine limit with its own follow-up
-(`TODO-HYDRO-002`), and shaping the interface around it would mean shipping the duller demonstration
-permanently to accommodate something temporary. Where the cap does still engage today, the tick is
-refused whole, the session is left exactly as it was, and the observer reports it as a limit rather
-than as a fault. Nothing else in the frontend assumes it exists.
+The parameters are not shaped around any session limit. The desktop session runs the continuation
+runtime with its journal in a temporary directory that is removed with the session, so the V9 export
+cap that refused a wet nine-chunk session after some fourteen ticks does not apply: 512 wet ticks
+ran without a refusal (seed 7, one release run, about 1.8 s per 64 ticks).
+
+### What a session shows
+
+An unaudited session records nothing about a tick that nobody looks at. The last tick of each
+advance is therefore run with its evidence, which costs about what replaying it would, and the views
+show what that tick moved. Events are named by address: the chip `t6·11.4.0.0.3` is the tick
+followed by the producer, operation, subject, ordinal and substage. The session has no event count
+and no V9 digests; the header shows the continuation root.
+
+The surface-loop explanation answers from the windows the live state holds. Naming the mana change
+behind an effect still replays a tick from the last checkpoint, which took up to about two seconds in
+the same measurement.
 
 ## Presentation
 
@@ -297,11 +306,9 @@ reports itself unattached, as it must (INV-039).
 with and without a selection, against real captured payloads. It exits successfully when no
 capture is present.
 
-The capture defaults to eight single-tick frames. That number is pinned by the export cap rather
-than chosen: a longer default would reach the ceiling and fail instead of producing a shorter
-capture. Eight ticks span the opening drainage and two rainfalls, so the water lenses are exercised
-against real lattices rather than only in the state before one has arrived. It should be raised when
-the cap is.
+The capture defaults to eight single-tick frames, which span the opening drainage and two rainfalls,
+so the water lenses are exercised against real lattices rather than only in the state before one has
+arrived. Each frame carries whole lattices, so the file grows quickly with more.
 
 ## Related Documents
 
