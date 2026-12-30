@@ -2,6 +2,8 @@
 //! workloads). One wet nine-chunk durable world of `ticks` ticks.
 //!
 //! `history_mix <empty directory> <ticks>`
+//! `history_mix <directory> acknowledge`: over a history it already made, how
+//! long taking a job from the session takes, which is what the owner waits for.
 //!
 //! Cold answers are taken with no replayed tick kept, so each rebuilds what it
 //! needs from a checkpoint; a cached answer asks the same again with the cache
@@ -22,6 +24,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const CHECKPOINT_INTERVAL: u64 = 64;
 const SAMPLES: u64 = 9;
+const ACKNOWLEDGEMENTS: usize = 101;
 /// The bytes of replayed ticks a session keeps unless told otherwise.
 const CACHE: usize = 256 << 20;
 
@@ -86,11 +89,59 @@ fn measure(
     Ok(())
 }
 
+/// Takes each kind of job [`ACKNOWLEDGEMENTS`] times and reports the slowest.
+fn acknowledge(directory: &Path) -> Result<()> {
+    let session = DurableSession::open(directory)?;
+    let head = session.current_time().raw();
+    let report = |name: &str, take: &dyn Fn() -> Result<()>| -> Result<()> {
+        let mut taken = Vec::new();
+        for _ in 0..ACKNOWLEDGEMENTS {
+            let started = Instant::now();
+            take()?;
+            taken.push(milliseconds(started));
+        }
+        taken.sort_by(f64::total_cmp);
+        println!(
+            "{{\"job\":\"{name}\",\"median_ms\":{:.3},\"max_ms\":{:.3}}}",
+            taken[taken.len() / 2],
+            taken[taken.len() - 1]
+        );
+        Ok(())
+    };
+    report("replay of a tick", &|| {
+        session.replay_job(head, head)?;
+        Ok(())
+    })?;
+    let explanations = [
+        (
+            "water explanation",
+            ExplanationQuery::Water {
+                scope: None,
+                batch: None,
+            },
+        ),
+        (
+            "thermal explanation",
+            ExplanationQuery::Thermal { batch: None },
+        ),
+    ];
+    for (name, query) in explanations {
+        report(name, &|| {
+            session.explanation_job(query)?;
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [directory, ticks] = args.as_slice() else {
         return Err("usage: history_mix <directory> <ticks>".into());
     };
+    if ticks == "acknowledge" {
+        return acknowledge(Path::new(directory));
+    }
     let ticks: u64 = ticks.parse()?;
     if ticks < 40 * CHECKPOINT_INTERVAL {
         return Err("a history this short has no far and early ticks".into());

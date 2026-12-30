@@ -1,0 +1,11 @@
+{"query":"head tick","got":24547,"cold_median_ms":439.1,"cold_max_ms":459.9,"cached_ms":2.011}
+{"query":"one tick past a checkpoint","got":24990,"cold_median_ms":303.4,"cold_max_ms":304.6,"cached_ms":1.895}
+{"query":"63 ticks past a checkpoint","got":24959,"cold_median_ms":903.5,"cold_max_ms":911.6,"cached_ms":1.877}
+{"query":"early tick of the history","got":27922,"cold_median_ms":397.3,"cold_max_ms":666.8,"cached_ms":2.609}
+{"query":"ancestry over 10 ticks","got":127,"cold_median_ms":9482.0,"cold_max_ms":9536.5,"cached_ms":7.103}
+{"query":"ancestry over 100 ticks","got":1387,"cold_median_ms":67208.7,"cold_max_ms":67493.4,"cached_ms":83235.083}
+{"query":"ancestry of a water balance","got":4096,"cold_median_ms":1829.5,"cold_max_ms":1839.4,"cached_ms":13.528}
+{"query":"ancestry of a heat balance","got":10,"cold_median_ms":9503.0,"cold_max_ms":9531.1,"cached_ms":6.819}
+{"query":"refused transfers of a tick","got":11446,"cold_median_ms":907.7,"cold_max_ms":910.0,"cached_ms":0.349}
+{"query":"water explanation at the head","got":1,"cold_median_ms":1059.2,"cold_max_ms":1062.9,"cached_ms":0.681}
+{"query":"descendant search, 64 ticks a page","got":63,"cold_median_ms":20127.1,"cold_max_ms":28545.9,"cached_ms":20114.415}
