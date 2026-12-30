@@ -1510,7 +1510,7 @@ threshold chosen before any series exists measures nothing.
 threshold
 
 ## TODO-PERF-004: Wet Hydrology Tick and Bundle Reopen Throughput
-**Status:** In Progress
+**Status:** Completed (V10 histories; V9 is unchanged under legacy support)
 **Phase:** Detailed Development — Performance / Persistence
 **Priority:** High
 **Dependencies:** causal-history-storage plan; TODO-HYDRO-002 structural closure
@@ -1534,6 +1534,13 @@ is claimed. See the [attribution evidence](../performance/evidence/performance-r
 open at the saved head 31 ms, 1.6 MiB on disk; 1,000 ticks in the same campaign, 9.5 MiB. See the
 [campaign](../performance/evidence/performance-redesign/p11-campaign/README.md). The entry stays
 open until a before/after comparison on one build, seed and durability mode is recorded.
+
+**Execution note (2026-12-30):** The before/after comparison is recorded, one build, seed, machine and
+tick count: V9 takes a median 4.49 s a tick, 12.2 s to save, 725 s to open and 8.9 GB for 100 ticks;
+V10 syncing every tick takes 14.7 ms, 87 ms, 43 ms and 1.7 MB ([comparison](../performance/evidence/performance-redesign/perf004-compare/README.md)).
+V10 replays a tick to show its records, so that cost moved to the query (0.3 to 0.9 s cold). Wet
+worlds of 1,344 and 10,000 ticks were run on V10 ([tails](../performance/evidence/performance-redesign/p11-tails/README.md));
+a 1,000-tick V9 run was not. What is left of performance work is TODO-PERF-005 to 007.
 
 ## TODO-PERF-005: Historical Query Service
 **Status:** Pending

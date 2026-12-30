@@ -3756,3 +3756,11 @@ acknowledgment after D56 is at most 0.45 ms on a 10,000-tick W9 history (gate 50
 record, no gate: a checkpoint tick of the million-cell world takes 7 to 9 s (TODO-PERF-007), and a
 walk longer than the replay cache replays every tick, 67 s for ancestry over 100 ticks
 (TODO-PERF-005). Not run: WH with a homogeneous substrate, which no recipe can build.
+
+### P11 execution: the comparison TODO-PERF-004 asks for (2026-12-30)
+
+[Evidence](../docs/performance/evidence/performance-redesign/perf004-compare/README.md), source
+`98331f2`: V9 against V10 on W9, 100 ticks, same build and machine. TODO-PERF-004 is closed on it.
+`durable_resume_frontiers.rs` closes the one gap found in the required matrix: a world closed at
+ticks 0, 1, 2, 3, 7, 8, 9, 31, 32, 33, 63, 64, 65, 99, 100 and eight seeded ones goes on to the roots
+of a world never closed, in both durability modes (it passed as written).
