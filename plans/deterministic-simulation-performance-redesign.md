@@ -3474,3 +3474,29 @@ serial build (about 1.0 s) and was not kept. Still above the 1.0 s gate from gen
 
 `cargo test --release -p causafera-domains -p causafera-runtime`: 838 passed, 0 failed, 2 ignored;
 `clippy -D warnings` on the domain crate.
+
+### P8g: the young million-cell world after P8e and P8f (2026-12-30)
+
+P8f (`1a432bd`): handle retention marks handles in paged bits (`core/src/causal_address/marks.rs`)
+instead of sorting every name; on this world a state names 5.2 million, and retention fell from
+82 to 99 ms to 23 to 58 ms. The plan cache now drops a plan that no longer holds before building
+the next one; this did not move the peak resident size.
+
+One sample each of `v10_campaign <dir> w1m group 70 <workers>`, group durability, Ryzen 9 7950X3D
+with desktop load:
+
+| Workers | p95, ticks 1-64 | p95, ticks 6-57 | Ticks over 1.0 s in 1-64 | Peak, GiB |
+|---|---|---|---|---|
+| 8 | 1291 ms | 1042 ms | 16 | 3.98 |
+| 16 | 1148 ms | 949 ms | 6 | 4.47 |
+
+The P11 campaign (`82c3a13`, 8 workers, 192 ticks) had 1874 to 1886 ms and 1076 to 1083 ms in the
+first two columns and a 3.67 GiB peak. The from-genesis window is **still not met**. The default
+stays at 8 workers: 16 breaks the 4 GiB peak. With `MALLOC_ARENA_MAX=8`, 16 workers peaked at 3.70
+GiB but ran slower (p95 of ticks 6-57 about 1000 ms), and the runtime cannot set that for itself
+without unsafe code. The 8-worker peak of 3.98 GiB is close to the limit; it is higher than the
+campaign's, and which change raised it was not isolated.
+
+What remains of ticks 2 to 5 (tick 3, 8 workers, about 1.27 s, temporary timers): lateral routing
+278 ms, plan 229, hydrology page encoding 119, conveyance 97, handle commit 93, anchor sort 69,
+coarse vertical 70, mana 61, the rest under 45 each. No single cut reaches the gate.

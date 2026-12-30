@@ -81,9 +81,15 @@ impl HydrologyPlanCache {
         request: &HydrologyEvolutionRequest<'_>,
         workers: &HydrologyWorkers,
     ) -> Result<&HydrologyResolutionPlan, HydrologyError> {
-        let held = match self.held.take() {
-            Some(held) if held.0.still_hold(state, request) => held,
-            _ => {
+        // A plan that no longer holds is dropped here, before its replacement is
+        // built: in a large world each is hundreds of megabytes.
+        let kept = self
+            .held
+            .take()
+            .filter(|held| held.0.still_hold(state, request));
+        let held = match kept {
+            Some(held) => held,
+            None => {
                 let plan = HydrologyResolutionPlan::build_with(
                     state,
                     request.boundaries,
