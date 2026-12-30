@@ -3347,3 +3347,6 @@ unchanged (`v10_reference`).
 The other sections are still copied out of the state and encoded whole. On this world they are small
 (all under 2 MiB); a world in which mana or thermal fields are resident everywhere would need the
 same treatment for them. Opening still holds the whole page set, which the clause does not cover.
+
+Checkpoint `d0fbfaf`. Full release suite: 1400 passed, 0 failed, 6 ignored; boundary audit 6/6,
+clippy `-D warnings` and `cargo fmt --check` clean.
