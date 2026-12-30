@@ -1775,6 +1775,15 @@ matter they took and gave. Left out: the recipe, pending work, subjective state,
 numbering, counters of events and every event reference. The V9 physical digest mixes event numbers
 in, so the two are different definitions and only the new one is comparable across formats.
 
+### D50 — V10 does not become the default yet (2026-12-30)
+
+P11 allows the switch after all preservation and W9 gates pass. The W9 gates pass (see the P11
+campaign). Preservation is not complete: the long-run laboratory (`lab`) and the desktop observer
+run V9 only, and explanation queries have no job form (D48). Changing what `run` and `save` create
+would also change the bundle format a user's next resume expects. So V9 stays the default of those
+commands and V10 stays behind `create`. The switch is its own change, with the laboratory on V10
+first.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1818,7 +1827,10 @@ in, so the two are different definitions and only the new one is comparable acro
 - [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39). P9b adds
   rectangle active regions up to 32 by 32 chunks (D42); P9c the zero-state skips and activity
   counters (D43).
-- [ ] P10–P11: not started; mandatory dependency gates retained.
+- [ ] P10: not started. Historical queries replay the whole world, which the stage accepts; no scoped
+  speedup is claimed.
+- [ ] P11: the campaign ran (see "P11 execution"): W9 gates met; the million-cell tick gate met on a
+  warmed world and not from genesis. V10 is not the default (D50).
 
 ### Execution record (2026-11-15)
 
@@ -3410,3 +3422,16 @@ of a commit fell from about 518 to 232 ms. One save on that world holds 13.1 MiB
 
 Checkpoint `e7ec879`. Full release suite: 1404 passed, 0 failed, 6 ignored; boundary audit
 6/6, clippy `-D warnings` and `cargo fmt --check` clean.
+
+### P11 execution: the campaign (2026-12-30)
+
+[Evidence](../docs/performance/evidence/performance-redesign/p11-campaign/README.md), source
+`82c3a13`. W9: 100 ticks in 1.37 s with p95 16 ms, save 87 ms, open 31 ms, 1.6 MiB on disk and 9.5
+MiB after 1,000 ticks. W1M with 8 workers: p95 914 to 918 ms from tick 65 on; 1.87 s over ticks 1
+to 64 and 1.08 s over ticks 6 to 57, so the row is met on a warmed world only. Parallel median ratio
+0.40, growth per cell 1.2x, peak 3.67 GiB after bootstrap. Continuation and physical roots agree
+across samples, durability modes and worker counts.
+
+It is three samples a case (five for W9) on a desktop with load 1 to 3, not the twenty windows of
+the protocol, and WA, WH and WS are not in it. P11 stays unchecked for those, for the from-genesis
+million-cell window and for D45.
