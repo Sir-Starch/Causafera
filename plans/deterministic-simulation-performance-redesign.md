@@ -3377,3 +3377,7 @@ not in terrain.
 What is still open in P3: change tracking, so every page is still encoded and hashed to learn which
 changed. On the million-cell world about a third of the page bytes (substrate, registry, terrain)
 never or rarely change; the rest changes every wet tick.
+
+Checkpoint `46819f7`. Full release suite: 1404 passed, 0 failed, 6 ignored; boundary audit 6/6,
+clippy `-D warnings` and `cargo fmt --check` clean. The first run of the suite failed
+`every_production_digest_site_is_counted` on the new module; its two digests are now counted.
