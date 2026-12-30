@@ -1529,6 +1529,12 @@ threshold
 **Execution note (2026-12-28):** P0 of the performance redesign is complete; no throughput change
 is claimed. See the [attribution evidence](../performance/evidence/performance-redesign/p0b4-attribution-closure/README.md).
 
+**Execution note (2026-12-30):** Measured on experimental V10 histories, not on V9, which is
+unchanged and still the default of `run` and `save`. The nine-chunk wet world: 100 ticks in 1.37 s,
+open at the saved head 31 ms, 1.6 MiB on disk; 1,000 ticks in the same campaign, 9.5 MiB. See the
+[campaign](../performance/evidence/performance-redesign/p11-campaign/README.md). The entry stays
+open while V10 is not the default (plan D50).
+
 ## TODO-PERSIST-001: Snapshot Format
 **Status:** Completed
 **Phase:** 0

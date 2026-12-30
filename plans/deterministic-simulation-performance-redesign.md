@@ -3435,3 +3435,12 @@ across samples, durability modes and worker counts.
 It is three samples a case (five for W9) on a desktop with load 1 to 3, not the twenty windows of
 the protocol, and WA, WH and WS are not in it. P11 stays unchecked for those, for the from-genesis
 million-cell window and for D45.
+
+### Validation of the branch head (2026-12-30)
+
+After the campaign: `cargo fmt --check`; clippy `-D warnings`; the workspace tests in release (1404
+passed, 0 failed, 6 ignored) and in debug (1405 passed, 0 failed, 6 ignored); `xtask ci`; `pnpm
+lint`, `typecheck` and `build`; the entry-point audit; `git diff --check`. The first `xtask ci` failed:
+`subject_walk` overflowed a `u16` multiplication that only a debug build reports, since P8b; fixed
+in `97e984d`. `run-source-tests` fails six tests on this machine and was not fixed: five need `omo` on
+`PATH`, one refuses the digest of the local `cargo`. The branch does not change those files.
