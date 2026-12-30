@@ -3407,3 +3407,6 @@ The change: values, origins, substrate and edges of each chunk are encoded and h
 workers, at most 16 chunks held at once, and handed to the sink in the same order. Hydrology's part
 of a commit fell from about 518 to 232 ms. One save on that world holds 13.1 MiB beside the state
 (limit 16). Page bytes and roots are unchanged (`v10_reference`, `v10_workers`).
+
+Checkpoint `e7ec879`. Full release suite: 1404 passed, 0 failed, 6 ignored; boundary audit
+6/6, clippy `-D warnings` and `cargo fmt --check` clean.
