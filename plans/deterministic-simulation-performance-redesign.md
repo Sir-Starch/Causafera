@@ -1865,6 +1865,20 @@ replays nothing and stays a plain call. Event lookups (`event`, `parents`, `chil
 borrow the session: they are bounded by a budget and a cursor, the acceptance names replay and
 Explanation jobs, and no host asks them of a ticking session.
 
+### D57 — only what is replaced and never written is kept between roots (2026-12-30)
+
+P3 asks that a changed page be hashed once per committed tick and that incremental roots equal full
+ones. The pages that do not change on a ticking world are the object registry and each chunk's ground.
+Both are held behind an `Arc`, so a root may take their digests over while it holds the very `Arc`
+they were made from: nothing can write through it, and no invalidation has to be remembered. Every
+other page is encoded and hashed each tick, once. Flags or epochs on mutable state would save more on
+a dry world and could publish a wrong root when one is missed; they are not built. Saving a checkpoint
+writes every page from the state and uses nothing kept.
+
+Looking for this found that each tick copied every chunk's ground into the next field. The plan D55
+says shares it kept the first copy, so the ground was held twice from the second tick on. A new field
+now shares it.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1883,7 +1897,7 @@ Explanation jobs, and no host asks them of a ticking session.
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
   P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e (`0abf5ff`) complete; P2 is closed
   with the carry-overs of D34. P2f fixed unbounded handle growth (see "P2f execution").
-- [ ] P3: in progress; P3m encodes pages on the field workers and brings the durable million-cell tick under its gate after warm-up (see "P3m execution"). P3l adds per-domain physical roots (see "P3l execution", D49). P3k brings serialization scratch within 16 MiB (see "P3k execution"). (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
+- [x] P3: P3n keeps the digests of unchanging pages and closes the stage (D57; see "P3n execution"). P3m encodes pages on the field workers and brings the durable million-cell tick under its gate after warm-up (see "P3m execution"). P3l adds per-domain physical roots (see "P3l execution", D49). P3k brings serialization scratch within 16 MiB (see "P3k execution"). (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
   resolution); page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution"); P3i compresses stored pages.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
@@ -3441,6 +3455,28 @@ Three tests, no change of behaviour; each passed when first run.
 Checkpoint `95c2498`. Runtime library tests 223 passed, 0 failed, 2 ignored; `durable_session` 17/17;
 `history_queries` 22/22; clippy `-D warnings` and `cargo fmt --check` clean. Test files only, so the
 full suite was last run at P6m.
+
+### P3n execution: unchanging pages between roots (2026-12-30)
+
+`continuation_root` keeps the digests of the registry and ground pages (`continuation_pages/kept.rs`)
+and `HydrologyField::with_cells` shares the ground between ticks (D57). RED:
+`a_root_keeps_the_digests_of_pages_that_cannot_have_changed` counted no kept page, then one (the
+registry) until the ground stopped being copied. It also holds each root equal to the root of the
+pages written in full, before and after a resume.
+
+On the wet 16 by 16 chunk world with 8 workers a root fell from 36 ms to 20 to 23 ms and a tick from
+207 to 221 ms to 191 to 197 ms. Live heap fell by 88 B per cell, to 919 B at 262,144 cells and 914 B
+at 1,048,576, and the peak within a tick from 2,413 to 2,325 B per cell on the million-cell world.
+There `field_scale 32 32 8 8 64` reads median 831 ms, p95 933 ms and peak resident 2.51 GiB (835, 933,
+2.70 before), with the continuation root unchanged. One run of each, other programs running.
+
+With D49 (no value pages for other domains) and P3k (scratch bound) this leaves nothing of P3's
+text open.
+
+`RuntimeState::kept_digests` is classed as a derived cache in both inventories and in RFC-PERSIST-002.
+Full release suite: 1429 passed, 7 ignored, and the one test that read the RFC table before its row
+was added; the runtime library tests then passed 230, 0 failed. Clippy `-D warnings` and `cargo fmt
+--check` clean.
 
 ### P6o execution: explanations as jobs (2026-12-30)
 

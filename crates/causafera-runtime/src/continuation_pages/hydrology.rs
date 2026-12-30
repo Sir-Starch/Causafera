@@ -5,6 +5,7 @@
 //! it changed. Pages are written straight from the live state.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use causafera_core::{CausalHandleTable, EventAddressV1};
 use causafera_domains::HydrologyWorkers;
@@ -18,7 +19,7 @@ use causafera_persistence::{
 };
 use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId, TraceId, WaterVolume};
 
-use super::{PageSink, Sliced, Stored, dictionary, payload, push_slices};
+use super::{Keeping, PageSink, Sliced, Stored, dictionary, payload, push_slices};
 use crate::snapshot_sections::*;
 use crate::{HydrologyRuntimeState, RuntimeError};
 
@@ -128,12 +129,31 @@ impl Writer<'_, '_> {
 
     /// The registry, which grows with every cell of the world and so is never
     /// held whole.
-    fn registry(&mut self, registry: &crate::HydrologyObjectRegistry) -> Result<(), RuntimeError> {
-        let mut out = Sliced::new(self.sink, key(REGISTRY), LAYOUT_VERSION);
+    fn registry(
+        &mut self,
+        registry: &Arc<crate::HydrologyObjectRegistry>,
+        mut keeping: Option<&mut Keeping<'_>>,
+    ) -> Result<(), RuntimeError> {
+        if let Some(keeping) = keeping.as_deref_mut()
+            && keeping.take_registry(registry)
+        {
+            return Ok(());
+        }
+        let mut made = Vec::new();
+        let sink = &mut *self.sink;
+        let mut noted = |page: Page, digest| {
+            made.push((page.key, digest));
+            sink(page, digest)
+        };
+        let mut out = Sliced::new(&mut noted, key(REGISTRY), LAYOUT_VERSION);
         // Nothing here refers to an event.
         out.dictionary(&[])?;
         hydrology_registry_pieces(registry, &mut |piece| out.write(piece))?;
-        out.finish()
+        out.finish()?;
+        if let Some(keeping) = keeping {
+            keeping.keep_registry(registry, made);
+        }
+        Ok(())
     }
 
     /// The pages of each item, made by `workers` a few items at a time and
@@ -143,6 +163,7 @@ impl Writer<'_, '_> {
         workers: &HydrologyWorkers,
         items: &[I],
         make: impl Fn(&I) -> Result<Vec<Made>, RuntimeError> + Sync,
+        mut note: impl FnMut(&Page, [u8; 32]),
     ) -> Result<(), RuntimeError> {
         // However many threads there are, so that what is held stays bounded.
         for batch in items.chunks((workers.threads() * 2).min(MOST_AT_ONCE)) {
@@ -152,6 +173,7 @@ impl Writer<'_, '_> {
                 .flatten()
             {
                 causafera_core::cost_profile::hashed(hashed);
+                note(&page, digest);
                 (self.sink)(page, digest)?;
             }
         }
@@ -214,6 +236,7 @@ pub(super) fn encode(
     table: &CausalHandleTable,
     anchored: bool,
     workers: &HydrologyWorkers,
+    mut keeping: Option<&mut Keeping<'_>>,
     sink: &mut PageSink<'_>,
 ) -> Result<(), RuntimeError> {
     let HydrologyRuntimeState {
@@ -254,14 +277,20 @@ pub(super) fn encode(
         BOUNDARIES,
         unreferenced(|enc| encode_hydrology_boundaries(enc, boundaries)),
     )?;
-    writer.registry(registry)?;
+    writer.registry(registry, keeping.as_deref_mut())?;
 
-    let chunks: Vec<(ChartChunkCoord, &HydrologyField)> = fields
+    // With each chunk, whether its ground has to be written.
+    let chunks: Vec<(ChartChunkCoord, &HydrologyField, bool)> = fields
         .fields()
         .iter()
-        .map(|(&chunk, field)| (chunk, field))
+        .map(|(&chunk, field)| {
+            let kept = keeping
+                .as_deref_mut()
+                .is_some_and(|keeping| keeping.take_ground(chunk, &field.shared_substrate()));
+            (chunk, field, !kept)
+        })
         .collect();
-    writer.per_chunk(workers, &chunks, |&(chunk, field)| {
+    let make = |&(chunk, field, write_ground): &(ChartChunkCoord, &HydrologyField, bool)| {
         let values = unreferenced(|enc| {
             for cell in field.cells() {
                 write_storage(enc, cell.storage());
@@ -281,16 +310,29 @@ pub(super) fn encode(
                 }
             }
         })?;
-        let substrate = unreferenced(|enc| {
-            for ground in field.substrate() {
-                encode_hydrology_substrate(enc, ground);
-            }
-        });
-        Ok(vec![
+        let mut made = vec![
             chunk_page(CELL_VALUES, chunk, values)?,
             chunk_page(CELL_ORIGINS, chunk, origins)?,
-            chunk_page(SUBSTRATE, chunk, substrate)?,
-        ])
+        ];
+        if write_ground {
+            let substrate = unreferenced(|enc| {
+                for ground in field.substrate() {
+                    encode_hydrology_substrate(enc, ground);
+                }
+            });
+            made.push(chunk_page(SUBSTRATE, chunk, substrate)?);
+        }
+        Ok(made)
+    };
+    writer.per_chunk(workers, &chunks, make, |page, digest| {
+        if page.key.page_kind == SUBSTRATE
+            && let Some(keeping) = keeping.as_deref_mut()
+        {
+            let chunk = chunk_of(page.key);
+            if let Some(field) = fields.fields().get(&chunk) {
+                keeping.keep_ground(chunk, field.shared_substrate(), (page.key, digest));
+            }
+        }
     })?;
 
     let mut edges = BTreeMap::<ChartChunkCoord, Vec<&HydrologyConveyanceEdge>>::new();
@@ -299,30 +341,35 @@ pub(super) fn encode(
         edges.entry(key.low().chunk()).or_default().push(edge);
     }
     let edges: Vec<_> = edges.into_iter().collect();
-    writer.per_chunk(workers, &edges, |(chunk, edges)| {
-        let values = unreferenced(|enc| {
-            enc.write_u64(edges.len() as u64);
-            for edge in edges {
-                encode_hydrology_cell(enc, edge.key().low());
-                encode_hydrology_cell(enc, edge.key().high());
-                encode_hydrology_cell(enc, edge.outlet());
-                enc.write_u64(edge.storage().get());
-                enc.write_u64(edge.capacity().get());
-                encode_hydraulic_fraction(enc, edge.release());
-                enc.write_u64(edge.inlet_capacity_per_tick().get());
-                enc.write_u64(edge.last_change_before().get());
-            }
-        });
-        let origins = referring(table, anchored, |enc, reference| {
-            for edge in edges {
-                enc.write_u64(reference(edge.last_change()));
-            }
-        })?;
-        Ok(vec![
-            chunk_page(EDGE_VALUES, *chunk, values)?,
-            chunk_page(EDGE_ORIGINS, *chunk, origins)?,
-        ])
-    })?;
+    writer.per_chunk(
+        workers,
+        &edges,
+        |(chunk, edges)| {
+            let values = unreferenced(|enc| {
+                enc.write_u64(edges.len() as u64);
+                for edge in edges {
+                    encode_hydrology_cell(enc, edge.key().low());
+                    encode_hydrology_cell(enc, edge.key().high());
+                    encode_hydrology_cell(enc, edge.outlet());
+                    enc.write_u64(edge.storage().get());
+                    enc.write_u64(edge.capacity().get());
+                    encode_hydraulic_fraction(enc, edge.release());
+                    enc.write_u64(edge.inlet_capacity_per_tick().get());
+                    enc.write_u64(edge.last_change_before().get());
+                }
+            });
+            let origins = referring(table, anchored, |enc, reference| {
+                for edge in edges {
+                    enc.write_u64(reference(edge.last_change()));
+                }
+            })?;
+            Ok(vec![
+                chunk_page(EDGE_VALUES, *chunk, values)?,
+                chunk_page(EDGE_ORIGINS, *chunk, origins)?,
+            ])
+        },
+        |_, _| {},
+    )?;
     Ok(())
 }
 
@@ -434,7 +481,7 @@ impl StoredPages {
         require_empty(&dec)?;
         let registry = self.take(REGISTRY, None)?;
         let mut dec = LittleEndianDecoder::new(&registry.body);
-        state.registry = decode_hydrology_registry(&mut dec)?;
+        state.registry = Arc::new(decode_hydrology_registry(&mut dec)?);
         require_empty(&dec)?;
 
         let mut fields = Vec::new();

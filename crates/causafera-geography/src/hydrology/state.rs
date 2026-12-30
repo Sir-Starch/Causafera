@@ -609,6 +609,20 @@ impl HydrologyField {
         cells: Vec<HydrologyCellState>,
         substrate: Vec<HydraulicSubstrateCell>,
     ) -> Result<Self, HydrologyStateError> {
+        Self::over(chunk, cells, substrate.into())
+    }
+
+    /// This field with other cells over the same ground, which is shared and
+    /// not copied.
+    pub fn with_cells(&self, cells: Vec<HydrologyCellState>) -> Result<Self, HydrologyStateError> {
+        Self::over(self.chunk, cells, Arc::clone(&self.substrate))
+    }
+
+    fn over(
+        chunk: ChartChunkCoord,
+        cells: Vec<HydrologyCellState>,
+        substrate: Arc<[HydraulicSubstrateCell]>,
+    ) -> Result<Self, HydrologyStateError> {
         if cells.len() != SURFACE_CELL_COUNT {
             return Err(HydrologyStateError::InvalidFieldLength {
                 expected: SURFACE_CELL_COUNT,
@@ -621,7 +635,7 @@ impl HydrologyField {
                 actual: substrate.len(),
             });
         }
-        for (cell, ground) in cells.iter().zip(&substrate) {
+        for (cell, ground) in cells.iter().zip(substrate.iter()) {
             // Storage above its own capacity is not a state the solver can
             // reach — every process is capacity-bounded — so it can only arrive
             // by construction or by import, and both are rejected here.
@@ -635,7 +649,7 @@ impl HydrologyField {
         Ok(Self {
             chunk,
             cells,
-            substrate: substrate.into(),
+            substrate,
         })
     }
 
@@ -1533,6 +1547,48 @@ mod tests {
     }
 
     // -- lattice -----------------------------------------------------------
+
+    #[test]
+    fn a_field_with_new_cells_keeps_its_ground_and_checks_them_against_it() {
+        let held = field(chunk(0, 0), HydrologyCellStorage::default());
+        let wetter = field(
+            chunk(0, 0),
+            HydrologyCellStorage::new(
+                WaterVolume::new(1),
+                WaterVolume::new(2),
+                WaterVolume::new(3),
+            ),
+        );
+        let next = held
+            .with_cells(wetter.cells().to_vec())
+            .expect("within capacity");
+        assert_eq!(next, wetter);
+        assert!(Arc::ptr_eq(
+            &next.shared_substrate(),
+            &held.shared_substrate()
+        ));
+
+        assert_eq!(
+            held.with_cells(Vec::new()),
+            Err(HydrologyStateError::InvalidFieldLength {
+                expected: SURFACE_CELL_COUNT,
+                actual: 0,
+            })
+        );
+        let overfull = HydrologyCellState::initial(
+            HydrologyCellStorage::new(
+                WaterVolume::new(0),
+                WaterVolume::new(1_001),
+                WaterVolume::new(0),
+            ),
+            TraceId::new(1),
+            StateFingerprint::new([0; 32]),
+        );
+        assert_eq!(
+            held.with_cells(vec![overfull; SURFACE_CELL_COUNT]),
+            Err(HydrologyStateError::StorageExceedsCapacity)
+        );
+    }
 
     #[test]
     fn ordinals_are_row_major_over_the_terrain_surface() {

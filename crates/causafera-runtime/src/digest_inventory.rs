@@ -98,6 +98,7 @@ const RUNTIME_STATE_FIELDS: &[(&str, FieldClass)] = &[
     ("physical_scan_count", NotDigested),
     ("failure", NotDigested),
     ("field_workers", NotDigested),
+    ("kept_digests", NotDigested),
 ];
 
 /// Every `HydrologyRuntimeState` field.

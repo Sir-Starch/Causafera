@@ -105,7 +105,9 @@ pub struct HydrologyRuntimeState {
     /// stays persisted so its origin identity and allocation inputs survive typed
     /// receipt eviction.
     pub forcing: Vec<HydrologyForcingRecord>,
-    pub registry: HydrologyObjectRegistry,
+    /// Shared and never changed in place, so that a root can tell by identity
+    /// that its pages are as they were.
+    pub registry: Arc<HydrologyObjectRegistry>,
     /// The persisted counter every synthetic aggregation node draws from. Shared
     /// across coarse-input trees, coarse process events, and the terminal tree, in
     /// that order, so import can reproduce every identifier.
@@ -130,7 +132,7 @@ impl HydrologyRuntimeState {
             resolution: BTreeMap::new(),
             resolution_policy: HydrologyResolutionPolicy::DISABLED,
             forcing: Vec::new(),
-            registry: HydrologyObjectRegistry::default(),
+            registry: Arc::default(),
             // One, not zero: object ID zero belongs to the batch-sequence object
             // the conservation event settles.
             next_node_id: FIRST_NODE_ID,
@@ -1094,7 +1096,7 @@ pub(crate) fn build_hydrology_state(
         })
         .collect::<Result<_, causafera_geography::HydrologyStateError>>()?;
 
-    state.registry = HydrologyObjectRegistry::assign(
+    state.registry = Arc::new(HydrologyObjectRegistry::assign(
         registry_cells(&fields),
         conveyance.edges().iter().map(|edge| edge.key()),
         config
@@ -1102,7 +1104,7 @@ pub(crate) fn build_hydrology_state(
             .iter()
             .map(|spec| (spec.scheduled_tick, spec.forcing_id)),
         resident.iter().copied(),
-    );
+    ));
     state.enabled = true;
     state.fields = fields;
     state.conveyance = conveyance;
@@ -1498,7 +1500,7 @@ impl HydrologyBootstrapStage {
         let world_seed = state.config.deterministic.world_seed;
         let active: Vec<ChartChunkCoord> = state.active_chunks.keys().copied().collect();
         let mut hydrology = build_hydrology_state(&config, world_seed, &active, cause)?;
-        hydrology.registry = HydrologyObjectRegistry::assign(
+        hydrology.registry = Arc::new(HydrologyObjectRegistry::assign(
             registry_cells(&hydrology.fields),
             hydrology.conveyance.edges().iter().map(|edge| edge.key()),
             config
@@ -1506,7 +1508,7 @@ impl HydrologyBootstrapStage {
                 .iter()
                 .map(|spec| (spec.scheduled_tick, spec.forcing_id)),
             hydrology.resolution.keys().copied(),
-        );
+        ));
 
         let payloads = bootstrap_payloads(&hydrology, &config.forcing_schedule);
         let effects = payloads

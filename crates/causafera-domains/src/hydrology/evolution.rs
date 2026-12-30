@@ -2695,11 +2695,7 @@ fn build_after_state(
                 )
             })
             .collect();
-        fields.push(HydrologyField::from_parts(
-            *chunk,
-            cells,
-            field.substrate().to_vec(),
-        )?);
+        fields.push(field.with_cells(cells)?);
     }
     Ok(HydrologyFieldSet::from_parts(
         fields,

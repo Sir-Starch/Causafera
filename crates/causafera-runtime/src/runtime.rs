@@ -1684,6 +1684,8 @@ pub struct RuntimeState {
     /// The threads field calculations run on. It is how this process computes,
     /// not part of what it computes: never exported, digested or compared.
     pub(crate) field_workers: std::sync::Arc<causafera_domains::HydrologyWorkers>,
+    /// Digests the last continuation root left for the next; not state.
+    pub(crate) kept_digests: crate::continuation_pages::KeptDigests,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1809,6 +1811,7 @@ impl RuntimeState {
         drop(history_cost);
         let world_cost = causafera_core::cost_profile::span("bootstrap.world_state");
         let mut state = Self {
+            kept_digests: Default::default(),
             config: config.clone(),
             traces: crate::causal_ledger::CausalLedger::new(traces),
             history,
@@ -2323,6 +2326,7 @@ impl RuntimeState {
             )?
         };
         let state = Self {
+            kept_digests: Default::default(),
             config,
             traces: crate::causal_ledger::CausalLedger::new(traces),
             history,

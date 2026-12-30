@@ -15,6 +15,13 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, unchanging pages
+
+- A continuation root no longer encodes the object registry and each chunk's ground again: on a
+  262k-cell world it fell from 36 ms to about 22 ms.
+- Each tick copied every chunk's ground; it is now shared. Live heap fell from about 1,000 to about
+  915 B per cell and the million-cell world peaks at 2.5 GiB resident. Roots are unchanged.
+
 ### Detailed Development: Performance redesign, explanations beside a running session
 
 - `DurableSession::explanation_job` takes an explanation as a job that reads the journal through a

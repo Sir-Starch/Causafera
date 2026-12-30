@@ -24,6 +24,7 @@ use causafera_resolution::{
 };
 use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64};
+use std::sync::Arc;
 
 use causafera_types::{
     AngularVelocity, AttentionTargetId, CHUNK_SIZE, ChartChunkCoord, ChunkCoord, ChunkId,
@@ -4478,7 +4479,7 @@ pub fn decode_hydrology_section(bytes: &[u8]) -> Result<HydrologyRuntimeState, P
     state.resolution = resolution;
     state.resolution_policy = resolution_policy;
     state.forcing = forcing;
-    state.registry = registry;
+    state.registry = Arc::new(registry);
     state.next_node_id = next_node_id;
     state.receipts = receipts;
     state.conservation_receipts = conservation_receipts;

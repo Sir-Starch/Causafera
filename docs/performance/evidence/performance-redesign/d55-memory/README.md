@@ -43,3 +43,11 @@ and the plan cache's copy of the ground 419, conveyance edges 125, everything el
 | 8 | 835 (was 815) | 933 (was 955) | 2.70 (was 3.66) |
 
 The continuation root after the 72 ticks is the one P8d recorded.
+
+## After the ground stopped being copied (plan D57)
+
+The measurements above were taken while each tick copied the ground into the next field, so the plan
+cache's copy was a second one. With the ground shared between ticks the largest live heap after any of
+ticks 17 to 64 is 919 B per cell at 262,144 cells and 914 B at 1,048,576 (peak within a tick 2,631
+and 2,325 B), and `field_scale 32 32 8 8 64` reads median 831 ms, p95 933 ms, peak resident 2.51 GiB
+with the same continuation root.

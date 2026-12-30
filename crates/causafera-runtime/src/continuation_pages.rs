@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::MutexGuard;
 
 use causafera_core::{CausalHandleTable, CausalTraceSnapshot, EventAddressV1};
 use causafera_persistence::{
@@ -21,8 +22,11 @@ use crate::snapshot_sections::*;
 use crate::{HydrologyRuntimeState, Runtime, RuntimeError, RuntimeSnapshotData, RuntimeState};
 
 mod hydrology;
+mod kept;
 mod references;
 mod spatial;
+use kept::Keeping;
+pub(crate) use kept::KeptDigests;
 use references::visit_references;
 
 /// The only page kind so far: a slice of one section.
@@ -70,6 +74,11 @@ impl Runtime {
 
     /// Hands [`Self::continuation_pages`] to `sink` one at a time, holding none.
     pub(crate) fn emit_continuation(&self, sink: &mut PageSink<'_>) -> Result<(), RuntimeError> {
+        self.saved_state()?.emit_saved(None, sink)
+    }
+
+    /// The state, if it is one a continuation can be made of.
+    fn saved_state(&self) -> Result<MutexGuard<'_, RuntimeState>, RuntimeError> {
         let state = self.lock_state()?;
         if let Some(error) = state.failure.clone() {
             return Err(error);
@@ -77,21 +86,24 @@ impl Runtime {
         if state.advanced_through != self.current_time() {
             return Err(RuntimeError::PhaseDesynchronized);
         }
-        let Some(table) = state.traces.table() else {
-            return Err(RuntimeError::InvalidSnapshot(
-                "only a V10 session has continuation pages",
-            ));
-        };
-        state.emit_pages(table, sink)
+        Ok(state)
     }
 
     /// The identity of [`Self::continuation_pages`].
     pub fn continuation_root(&self) -> Result<[u8; 32], RuntimeError> {
         let mut digests = BTreeMap::new();
-        self.emit_continuation(&mut |page, digest| {
+        let mut state = self.saved_state()?;
+        let mut kept = std::mem::take(&mut state.kept_digests);
+        let mut keeping = Keeping::new(&mut kept);
+        let emitted = state.emit_saved(Some(&mut keeping), &mut |page, digest| {
             digests.insert(page.key, digest);
             Ok(())
-        })?;
+        });
+        let taken = std::mem::take(&mut keeping.taken);
+        state.kept_digests = kept;
+        emitted?;
+        causafera_core::cost_profile::count("continuation.pages_kept", taken.len() as u64);
+        digests.extend(taken);
         Ok(page_tree_root(&digests))
     }
 
@@ -152,17 +164,33 @@ impl RuntimeState {
     /// The pages of this state with its references resolved by `table`.
     pub(crate) fn pages_over(&self, table: &CausalHandleTable) -> Result<Vec<Page>, RuntimeError> {
         let mut pages = Vec::new();
-        self.emit_pages(table, &mut |page, _| {
+        self.emit_pages(table, None, &mut |page, _| {
             pages.push(page);
             Ok(())
         })?;
         Ok(pages)
     }
 
-    /// Hands each page of this state to `sink` as soon as it is written.
+    /// As [`Self::emit_pages`], with the table of this state.
+    fn emit_saved(
+        &self,
+        keeping: Option<&mut Keeping<'_>>,
+        sink: &mut PageSink<'_>,
+    ) -> Result<(), RuntimeError> {
+        let Some(table) = self.traces.table() else {
+            return Err(RuntimeError::InvalidSnapshot(
+                "only a V10 session has continuation pages",
+            ));
+        };
+        self.emit_pages(table, keeping, sink)
+    }
+
+    /// Hands each page of this state to `sink` as soon as it is written. With
+    /// `keeping`, pages whose digest is kept are taken there instead.
     fn emit_pages(
         &self,
         table: &CausalHandleTable,
+        mut keeping: Option<&mut Keeping<'_>>,
         sink: &mut PageSink<'_>,
     ) -> Result<(), RuntimeError> {
         let exported = causafera_core::cost_profile::span("continuation.export");
@@ -179,7 +207,9 @@ impl RuntimeState {
             }
             if section == HYDROLOGY_SECTION_ID {
                 let _cost = causafera_core::cost_profile::span("continuation.hydrology");
-                hydrology::encode(&self.hydrology, table, anchored, &self.field_workers, sink)?;
+                let keeping = keeping.as_deref_mut();
+                let workers = &self.field_workers;
+                hydrology::encode(&self.hydrology, table, anchored, workers, keeping, sink)?;
                 continue;
             }
             let _cost = causafera_core::cost_profile::span("continuation.sections");

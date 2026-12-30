@@ -174,6 +174,11 @@ const RUNTIME_STATE: &[Field] = &[
         ProcessSetting,
         "the process's thread pool; `v10_workers` compares runs",
     ),
+    (
+        "kept_digests",
+        DerivedCache,
+        "digests of the pages of a shared registry and ground, rebuilt by the next root",
+    ),
 ];
 
 const HYDROLOGY_STATE: &[Field] = &[

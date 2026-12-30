@@ -202,31 +202,33 @@ fn a_registry_that_does_not_address_its_own_carriers_is_refused() {
         .map(|(cell, ordinal)| (*cell, *ordinal))
         .collect();
     cells.pop();
-    snapshot.hydrology.registry = causafera_runtime::HydrologyObjectRegistry::from_tables(
-        cells,
-        snapshot
-            .hydrology
-            .registry
-            .edges()
-            .iter()
-            .map(|(edge, ordinal)| (*edge, *ordinal))
-            .collect(),
-        snapshot
-            .hydrology
-            .registry
-            .forcing()
-            .iter()
-            .map(|(key, ordinal)| (*key, *ordinal))
-            .collect(),
-        snapshot
-            .hydrology
-            .registry
-            .resolution()
-            .iter()
-            .map(|(chunk, ordinal)| (*chunk, *ordinal))
-            .collect(),
-    )
-    .expect("dropping the last ordinal keeps the range dense");
+    snapshot.hydrology.registry = std::sync::Arc::new(
+        causafera_runtime::HydrologyObjectRegistry::from_tables(
+            cells,
+            snapshot
+                .hydrology
+                .registry
+                .edges()
+                .iter()
+                .map(|(edge, ordinal)| (*edge, *ordinal))
+                .collect(),
+            snapshot
+                .hydrology
+                .registry
+                .forcing()
+                .iter()
+                .map(|(key, ordinal)| (*key, *ordinal))
+                .collect(),
+            snapshot
+                .hydrology
+                .registry
+                .resolution()
+                .iter()
+                .map(|(chunk, ordinal)| (*chunk, *ordinal))
+                .collect(),
+        )
+        .expect("dropping the last ordinal keeps the range dense"),
+    );
 
     let bytes = encode_hydrology_section(&snapshot.hydrology);
     let error = import_with_section(bytes).expect_err("an incomplete registry must be refused");
@@ -277,12 +279,13 @@ fn a_pending_record_scheduled_in_the_past_is_refused() {
     )
     .expect("the rewritten record is well formed");
     snapshot.hydrology.forcing = vec![rewritten];
-    snapshot.hydrology.registry = causafera_runtime::HydrologyObjectRegistry::assign(
-        snapshot.hydrology.registry.cells().keys().copied(),
-        snapshot.hydrology.registry.edges().keys().copied(),
-        [(2, snapshot.hydrology.forcing[0].forcing_id())],
-        snapshot.hydrology.registry.resolution().keys().copied(),
-    );
+    snapshot.hydrology.registry =
+        std::sync::Arc::new(causafera_runtime::HydrologyObjectRegistry::assign(
+            snapshot.hydrology.registry.cells().keys().copied(),
+            snapshot.hydrology.registry.edges().keys().copied(),
+            [(2, snapshot.hydrology.forcing[0].forcing_id())],
+            snapshot.hydrology.registry.resolution().keys().copied(),
+        ));
 
     // The state is already invalid in memory, so the refusal lands at the first
     // boundary that validates it — assembling the envelope, which digests the state
@@ -380,18 +383,19 @@ fn a_conveyance_edge_outside_the_field_set_is_refused() {
         causafera_geography::HydrologyConveyanceGraph::new(vec![offmap]).expect("one edge");
     // Rebuilt so the registry still addresses exactly its own carriers; without
     // this the refusal would be the registry's and would prove nothing.
-    snapshot.hydrology.registry = causafera_runtime::HydrologyObjectRegistry::assign(
-        snapshot.hydrology.registry.cells().keys().copied(),
-        [key],
-        snapshot
-            .hydrology
-            .registry
-            .forcing()
-            .keys()
-            .copied()
-            .collect::<Vec<_>>(),
-        snapshot.hydrology.registry.resolution().keys().copied(),
-    );
+    snapshot.hydrology.registry =
+        std::sync::Arc::new(causafera_runtime::HydrologyObjectRegistry::assign(
+            snapshot.hydrology.registry.cells().keys().copied(),
+            [key],
+            snapshot
+                .hydrology
+                .registry
+                .forcing()
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            snapshot.hydrology.registry.resolution().keys().copied(),
+        ));
 
     let bytes = encode_hydrology_section(&snapshot.hydrology);
     assert!(
