@@ -369,6 +369,35 @@ fn a_v10_run_of_the_production_loop_matches_v9() {
     assert_v10_matches_v9("loop", sourced(production_loop_config(7)), 8);
 }
 
+/// The loop run compared above reaches every link from contact to action, so
+/// its equality with V9 is not the equality of two idle runs.
+#[test]
+fn the_compared_loop_run_reaches_from_contact_to_action() {
+    let config = sourced(production_loop_config(7));
+    let mut runtime = Runtime::new_continuation(config, AuditTap::None).expect("V10");
+    for _ in 0..8 {
+        runtime.advance_tick().expect("tick");
+    }
+    let state = runtime.state.lock().expect("state");
+    assert!(state.mana_physical_effects > 0, "mana acts on matter");
+    assert!(
+        state.material_surfaces.values().any(|surface| {
+            surface.contact_count > 0
+                && surface.condition > i64::try_from(surface.contact_count).unwrap() + 1
+        }),
+        "what mana did is on the surface that was touched"
+    );
+    assert!(state.perceived_actor_features > 0, "it is perceived");
+    assert!(
+        state
+            .actors
+            .values()
+            .any(|actor| actor.subjective_scene.is_some()),
+        "a scene is built from it"
+    );
+    assert!(state.actor_actions_committed > 0, "and acted on");
+}
+
 #[test]
 fn a_v10_wet_run_matches_v9() {
     assert_v10_matches_v9("wet", sourced(support_hydrology::wet_runtime_config()), 6);

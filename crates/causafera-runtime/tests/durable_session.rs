@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use causafera_persistence::group_commit::GROUP_TICKS;
 use causafera_persistence::{
-    Journal, JournalEntry, JournalError, JournalTick, PageStore, ScrubError,
+    Journal, JournalEntry, JournalError, JournalIdentity, JournalTick, PageStore, ScrubError,
 };
 use causafera_runtime::{
     ActiveChunkShape, AuditTap, Durability, DurableSession, Runtime, RuntimeConfig, RuntimeError,
@@ -155,6 +155,48 @@ fn one_writer_holds_a_directory_and_it_is_not_recreated() {
         Err(RuntimeError::Journal(JournalError::Exists))
     ));
     assert!(DurableSession::create(&Directory::new("zero").0, config(), 0).is_err());
+}
+
+/// A journal names the executor that wrote it: under another event registry or
+/// another world's recipe the directory does not open.
+#[test]
+fn a_journal_of_another_executor_is_refused() {
+    let original = Directory::new("executor");
+    drop(created(&original, 0));
+    let journal = Journal::open(&original.0).unwrap();
+    let genesis = journal.head().record;
+    let pages = PageStore::open(&original.0)
+        .unwrap()
+        .read(genesis.continuation_root)
+        .unwrap();
+    let rebuilt = |name: &str, edit: fn(&mut JournalIdentity)| {
+        let directory = Directory::new(name);
+        let pending = Journal::reserve(&directory.0).unwrap();
+        PageStore::open(&directory.0)
+            .unwrap()
+            .write(&pages)
+            .unwrap();
+        let mut identity = journal.identity();
+        edit(&mut identity);
+        pending.start(identity, genesis).unwrap();
+        directory
+    };
+
+    // The control: the same pages and identity written again do open.
+    DurableSession::open(&rebuilt("executor-same", |_| {}).0).unwrap();
+    for directory in [
+        rebuilt("executor-registry", |identity| {
+            identity.trace_registry = [7; 32];
+        }),
+        rebuilt("executor-recipe", |identity| {
+            identity.executor_recipe = [7; 32];
+        }),
+    ] {
+        assert!(matches!(
+            refusal(&directory),
+            RuntimeError::IncompatibleJournal(_)
+        ));
+    }
 }
 
 #[test]

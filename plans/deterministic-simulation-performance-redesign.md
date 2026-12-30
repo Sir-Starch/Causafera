@@ -1752,6 +1752,15 @@ history takes no external input (D38), so two copies of one cannot diverge and t
 compare. No query takes a subjective time, in V9 or V10. P5 stays unchecked for the three; each is
 reopened with its producer.
 
+### D48 — explanations hold the session while they run (2026-12-30)
+
+P6 asks that replay and Explanation jobs proceed without the runtime lock. A replay is a job that
+runs beside a ticking session. An explanation query never holds the runtime state lock while it
+replays, but it borrows the session, so the owner cannot tick until it answers. A job form needs the
+query to read the journal on its own, over as much history as it walks, and no host would use it:
+the command line has no explanation command and the desktop runs V9. It is owed to the first host
+that ticks and explains at once. P6 stays unchecked for it.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1787,7 +1796,7 @@ reopened with its producer.
   (`2e83288`, kept conveyance graph and handle order), P7f (`7d725a7`, no allocation per resident
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
-- [ ] P6: in progress; P6m puts the V10 explanation and the TypeScript decoders on the protocol (see "P6m execution"); P6l upgrades a segmented bundle. P6k (`a49ef08`; release suite 1391 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the surface-heat and earlier-batch explanations (see "P6k execution"), which gives every V9 explanation a V10 counterpart. P6j (`31a61f9`; release suite 1388 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the heat, founding and surface-loop explanations (see "P6j execution"). P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
+- [ ] P6: in progress; what is left is the job form of explanations (D48). P6n adds the locale, executor and contact-to-action acceptance tests (see "P6n execution"). P6m puts the V10 explanation and the TypeScript decoders on the protocol (see "P6m execution"); P6l upgrades a segmented bundle. P6k (`a49ef08`; release suite 1391 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the surface-heat and earlier-batch explanations (see "P6k execution"), which gives every V9 explanation a V10 counterpart. P6j (`31a61f9`; release suite 1388 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the heat, founding and surface-loop explanations (see "P6j execution"). P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
   adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8: the million-cell gate is met on 8 workers since P8d (`0825dc5`, see "P8d execution"), and
   large worlds start with them (D44); the per-cell clause of the memory row is not met (D45); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
@@ -3295,3 +3304,17 @@ the proto schema audit and the three older decoder audits, `pnpm typecheck`.
 
 Checkpoint `6c25fd7`. Full release suite: 1396 passed, 0 failed, 6 ignored; boundary audit 6/6,
 scoped decoder 5/5, clippy `-D warnings` and `cargo fmt --check` clean.
+
+### P6n execution: the rest of the P6 acceptance tests (2026-12-30)
+
+Three tests, no change of behaviour; each passed when first run.
+
+- `a_v10_session_is_the_same_under_every_observer_locale`: under each of the five locales the
+  explanation a client is given and the root after the next tick are byte for byte the same.
+- `a_journal_of_another_executor_is_refused`: under another event registry or another world's recipe
+  the directory does not open; the same pages and identity written again do.
+- `the_compared_loop_run_reaches_from_contact_to_action`: the run that
+  `a_v10_run_of_the_production_loop_matches_v9` compares tick by tick (causal trace and the actors'
+  subjective state included) reaches contact, mana's effect on the touched surface, perception, a
+  subjective scene and a committed action. The equality is therefore of that chain and not of two
+  idle runs.

@@ -11,7 +11,10 @@ use causafera_core::EventAddressV1;
 use causafera_explanation::{
     ExplanationReport, MATERIAL_SURFACE_LOOP_WINDOW_SCHEMA, NumericClaimValue,
 };
-use causafera_observer_wire::encode_scoped_explanation;
+use causafera_observer_api::{ObserverQuery, QueryKind};
+use causafera_observer_wire::{
+    ConnectRequest, ProtocolHandler, encode_query, encode_scoped_explanation,
+};
 use causafera_runtime::{
     ActiveChunkShape, AddressedExplanation, AncestryPage, AncestryStop, AuditTap, ChildStop,
     DurableSession, EXPERIMENT_RECIPE_MANA_SOURCE_POLICY_SCHEMA_V1, EventLookup,
@@ -786,6 +789,43 @@ fn a_v10_session_explains_its_heat_and_its_founding_as_v9_does() {
         &session.bootstrap_record_explanation().unwrap(),
         &legacy.observer_bootstrap_record_explanation().unwrap(),
     );
+}
+
+/// INV-007 for a V10 session: a client's locale has no part in what it is told
+/// or in what the world does next.
+#[test]
+fn a_v10_session_is_the_same_under_every_observer_locale() {
+    let told: Vec<_> = ["en-US", "ru-RU", "zh-Hans", "de-DE", "es-ES"]
+        .into_iter()
+        .map(|locale| {
+            let directory = Directory::new(locale);
+            let mut session = session(&directory);
+            let found = session
+                .hydrology_explanation(None, &mut || false)
+                .unwrap()
+                .unwrap();
+            let mut handler = ProtocolHandler::for_continuation(session.current_time());
+            handler
+                .negotiate(&ConnectRequest {
+                    supported_versions: vec![1],
+                    locale: locale.into(),
+                })
+                .unwrap();
+            handler
+                .set_scoped_explanation(&found.report, &found.event_references())
+                .unwrap();
+            let query = ObserverQuery {
+                kind: QueryKind::ScopedExplanation,
+                ..ObserverQuery::world_chunks(1)
+            };
+            let answer = handler.handle_query(&encode_query(&query)).unwrap();
+            session.advance_tick().unwrap();
+            (answer, session.continuation_root().unwrap())
+        })
+        .collect();
+
+    assert_eq!(told.len(), 5);
+    assert!(told.windows(2).all(|pair| pair[0] == pair[1]));
 }
 
 /// An actor beside a surface, and a mana field that moves at the least change.
