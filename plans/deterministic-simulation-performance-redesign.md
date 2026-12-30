@@ -3514,3 +3514,11 @@ report the first error in item order.
 `cargo test --release -p causafera-domains -p causafera-runtime`: 840 passed, 0 failed, 2 ignored;
 `clippy -D warnings` on both crates. Still open of P8's text: the single simulation executor and
 the CPU, allocation and NUMA report.
+
+### P8i execution: the processor and allocation report (2026-12-30)
+
+`examples/tick_resources.rs` measures wall time, processor time and allocation traffic of a warmed
+tick; [evidence](../docs/performance/evidence/performance-redesign/p8-resources/README.md). On the
+million-cell world in memory, 8 workers take 844 ms a tick against 2038 ms for 1 (2.4x) for 1.4
+times the processor time, and a tick requests about 5 GiB from the allocator. No affinity is set.
+Still open of P8's text: the single simulation executor.

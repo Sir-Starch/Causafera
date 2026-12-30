@@ -1,0 +1,5 @@
+{"cpus":"all","chunks":1024,"workers":1,"ticks":20,"wall_ms_mean":2038,"wall_ms_median":2011,"processor_ms_per_tick":2030,"allocated_mib_per_tick":4654,"allocations_per_tick":527349}
+{"cpus":"all","chunks":1024,"workers":8,"ticks":20,"wall_ms_mean":844,"wall_ms_median":828,"processor_ms_per_tick":2889,"allocated_mib_per_tick":5264,"allocations_per_tick":537671}
+{"cpus":"all","chunks":1024,"workers":16,"ticks":20,"wall_ms_mean":761,"wall_ms_median":750,"processor_ms_per_tick":3670,"allocated_mib_per_tick":5264,"allocations_per_tick":537671}
+{"cpus":"0-7,16-23","chunks":1024,"workers":8,"ticks":20,"wall_ms_mean":787,"wall_ms_median":772,"processor_ms_per_tick":2671,"allocated_mib_per_tick":5264,"allocations_per_tick":537671}
+{"cpus":"8-15,24-31","chunks":1024,"workers":8,"ticks":20,"wall_ms_mean":842,"wall_ms_median":825,"processor_ms_per_tick":2890,"allocated_mib_per_tick":5264,"allocations_per_tick":537671}
