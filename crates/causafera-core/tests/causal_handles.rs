@@ -388,3 +388,117 @@ fn retention_holds_across_widely_spread_handles() {
     assert!(table.is_empty());
     table.retain([]).unwrap();
 }
+
+/// A mixed address: several producers, operations and ticks, and subjects whose
+/// upper half differs.
+fn mixed(number: u64) -> EventAddressV1 {
+    EventAddressV1 {
+        completed_tick: 1 + number / 50_000,
+        stable_producer_id: 1 + (number % 3) as u32,
+        operation_schema_id: 7 + (number % 5) as u32,
+        stable_subject_id: ((number % 4) << 32) | number,
+        operation_ordinal: (number % 11) as u32,
+        substage: (number % 2) as u16,
+    }
+}
+
+/// A million-cell world holds millions of handles, so what one costs is bounded
+/// (plan D55).
+#[test]
+fn a_held_handle_costs_sixteen_bytes() {
+    let mut table = CausalHandleTable::new();
+    let handles: Vec<_> = (0..300_000_u64)
+        .map(|number| table.commit(mixed(number), &[]).unwrap())
+        .collect();
+    let bound = |held: usize| held * 16 + (1 << 20) + (1 << 16);
+    assert!(
+        table.resident_bytes() <= bound(table.len()),
+        "{} B for {} handles",
+        table.resident_bytes(),
+        table.len()
+    );
+
+    table.retain(handles.iter().copied().step_by(3)).unwrap();
+    assert_eq!(table.len(), 100_000);
+    assert!(
+        table.resident_bytes() <= bound(table.len()),
+        "{} B for {} handles",
+        table.resident_bytes(),
+        table.len()
+    );
+}
+
+/// Commits, moves of the anchor, refused ticks and collections over far more
+/// handles than any one piece of the table holds answer as a plain map does.
+#[test]
+fn a_large_table_answers_as_a_map_does() {
+    let mut table = CausalHandleTable::new();
+    let mut model = BTreeMap::<TraceId, EventAddressV1>::new();
+    let mut parents = BTreeMap::<TraceId, Vec<TraceId>>::new();
+    let mut draws = Draws(0x9E37_79B9);
+    let mut anchor = None;
+    let mut number = 0_u64;
+    for round in 0..12 {
+        let refused = round % 4 == 3;
+        let before = table.clone();
+        table.begin().unwrap();
+        let mut made = Vec::new();
+        let held: Vec<_> = model.keys().copied().collect();
+        for step in 0..30_000 {
+            let mut cited = Vec::new();
+            if !held.is_empty() && draws.below(4) == 0 {
+                cited.push(held[draws.below(held.len())]);
+            }
+            let handle = table.commit(mixed(number), &cited).unwrap();
+            made.push((handle, mixed(number), cited));
+            number += 1;
+            if step == 20_000 {
+                table.move_anchor(handle).unwrap();
+                made.push((handle, mixed(number - 1), Vec::new()));
+            }
+        }
+        if refused {
+            table.rollback().unwrap();
+            assert!(table == before, "round {round}");
+            continue;
+        }
+        table.finish().unwrap();
+        for (position, (handle, address, cited)) in made.into_iter().enumerate() {
+            model.insert(handle, address);
+            parents.entry(handle).or_insert(cited);
+            if position == 20_000 {
+                anchor = Some(handle);
+            }
+        }
+        if round % 2 == 1 {
+            let live: Vec<_> = model
+                .keys()
+                .copied()
+                .filter(|_| draws.below(3) != 0)
+                .collect();
+            table.retain(live.iter().copied()).unwrap();
+            let kept: BTreeSet<_> = live.into_iter().chain(anchor).collect();
+            model.retain(|handle, _| kept.contains(handle));
+        }
+        assert_eq!(table.len(), model.len(), "round {round}");
+        assert_eq!(table.anchor(), anchor, "round {round}");
+        let ascending: Vec<_> = model.keys().copied().step_by(7).collect();
+        let mut seen = 0;
+        table
+            .resolve_ascending(&ascending, |handle, address, descends| {
+                assert_eq!(address, model[&handle]);
+                assert_eq!(descends, table.descends_from_anchor(handle));
+                seen += 1;
+            })
+            .unwrap();
+        assert_eq!(seen, ascending.len());
+        for (&handle, &address) in model.iter().step_by(997) {
+            assert_eq!(table.address(handle), Some(address));
+            assert_eq!(
+                table.descends_from_anchor(handle),
+                anchor.is_some_and(|anchor| walks_to(&parents, handle, anchor)),
+                "round {round}"
+            );
+        }
+    }
+}
