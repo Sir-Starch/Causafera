@@ -3292,3 +3292,6 @@ order fails there.
 
 RED first on both sides. Evidence: the wire crate's tests, `test-observer-scoped-decoder.mjs` (5),
 the proto schema audit and the three older decoder audits, `pnpm typecheck`.
+
+Checkpoint `6c25fd7`. Full release suite: 1396 passed, 0 failed, 6 ignored; boundary audit 6/6,
+scoped decoder 5/5, clippy `-D warnings` and `cargo fmt --check` clean.
