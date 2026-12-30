@@ -32,3 +32,24 @@ Against the plan's gates:
 - `history ancestry` follows causes over several checkpoint intervals and took 3.9 to 6.4 s with its
   default budget of 64 ticks and 100 events, reporting itself incomplete. The gates above do not
   cover it.
+
+## Cost of watching a live world
+
+Source: `c82114d` plus `crates/causafera-runtime/examples/inspection_cost.rs`. The same W9 world,
+300 durable ticks, group durability, nine samples of each mode taken in turn, one process a sample.
+Raw lines: `overhead.ndjson`, driver: `overhead.py`.
+
+| Mode | Median run, ms | Range, ms | Against plain |
+|---|---|---|---|
+| plain | 4343 | 4319 to 4352 | |
+| observed: summary, world and one raster after every tick | 4364 | 4349 to 4378 | +0.5% |
+| inspected: one other thread replaying the whole time | 4529 | 4498 to 4590 | +4.3% |
+
+The final continuation root was the same in all 27 runs.
+
+- **Normal observer** (at most 5% of median throughput): **met.** The observer here calls the read
+  models in process; no server, encoding or client is in the measurement.
+- **Heavy inspection** (at most 20%, roots unchanged): **met** for one replay worker. A replayed
+  tick that collects witnesses takes about 550 ms here against about 14 ms live, so the worker was
+  busy for the whole run and finished only about 8 ticks of it. Queue and memory bounds under many
+  requests are not covered: there is no job queue (D48).

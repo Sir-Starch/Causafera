@@ -3522,3 +3522,14 @@ tick; [evidence](../docs/performance/evidence/performance-redesign/p8-resources/
 million-cell world in memory, 8 workers take 844 ms a tick against 2038 ms for 1 (2.4x) for 1.4
 times the processor time, and a tick requests about 5 GiB from the allocator. No affinity is set.
 Still open of P8's text: the single simulation executor.
+
+### P11 execution: startup age and inspection gates (2026-12-30)
+
+`examples/open_age.rs` and `examples/inspection_cost.rs`;
+[evidence](../docs/performance/evidence/performance-redesign/p11-inspection/README.md). On W9:
+opening a saved head takes 32 to 35 ms after 100, 1,000 and 10,000 ticks and reads the same 60
+pages (gate 1.25x: met); a cold first witness page 63 ticks past a checkpoint takes about 1 to 1.3 s
+(gate 3 s: met); a cached page 0.02 ms (gate 50 ms: met); no stretch between cancellation checks
+passed 32 ms (gate 100 ms: met); reading the live read models after every tick costs 0.5% (gate 5%:
+met) and one busy replay worker 4.3% (gate 20%: met). Job acknowledgment and explanation jobs wait
+for the job form (D48). A replayed tick with witnesses is about 40 times a live one.
