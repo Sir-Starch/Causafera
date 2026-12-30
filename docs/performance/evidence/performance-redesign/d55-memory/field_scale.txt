@@ -1,0 +1,18 @@
+$ field_scale 32 32 8 8 64
+32x32 chunks, 8 workers, 64 ticks after 8: median 835 ms, p95 933 ms, max 1014 ms
+peak resident 2.70 GiB
+hydrology.blocks_skipped_empty 925195
+hydrology.cells 1048576
+hydrology.demands_on_empty_donors 480345
+hydrology.edges 913445
+hydrology.transfers_moved 495017
+continuation root 602543f39cf070f8f111f005ba3240cc0e8d68edee781433a3bd9bb037ae3f44
+$ field_scale 32 32 1 8 64
+32x32 chunks, 1 workers, 64 ticks after 8: median 1962 ms, p95 2163 ms, max 2350 ms
+peak resident 2.53 GiB
+hydrology.blocks_skipped_empty 925195
+hydrology.cells 1048576
+hydrology.demands_on_empty_donors 480345
+hydrology.edges 913445
+hydrology.transfers_moved 495017
+continuation root 602543f39cf070f8f111f005ba3240cc0e8d68edee781433a3bd9bb037ae3f44

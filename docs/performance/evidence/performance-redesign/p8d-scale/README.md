@@ -57,6 +57,8 @@ path is 3.0% (W0) and 1.3% (WA) slower; V10 takes 2% and 4% of the control's tim
 
 ## Live heap per cell
 
+Superseded: the budget is met since plan D55, see [`../d55-memory/README.md`](../d55-memory/README.md).
+
 `heap_probe.rs` counts live bytes with its own global allocator on 16x16 wet chunks and names what
 holds the allocations of 1 MiB and more. Copy it to `crates/causafera-runtime/tests/`, run it as
 below and remove it; `heap_probe.txt`. Budget: 1 KiB per cell, not met.

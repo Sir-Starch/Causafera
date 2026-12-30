@@ -30,7 +30,7 @@ pub(super) fn move_coarse_apart<W: Witnessing>(
     workers: &HydrologyWorkers,
 ) -> Result<(), HydrologyError> {
     let mut groups: BTreeMap<ChartChunkCoord, Vec<&[HydrologyCellKey]>> = BTreeMap::new();
-    for (_, members) in plan.groups() {
+    for members in plan.group_members() {
         let chunk = members
             .first()
             .ok_or(HydrologyError::ForcingTargetNotResident)?

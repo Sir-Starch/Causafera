@@ -1,0 +1,30 @@
+$ PROBE_SIDE=16 wet
+after bootstrap: live 161 MiB, 645 B per cell
+after 16 ticks: live 239 MiB, 959 B per cell
+largest after any of ticks 17 to 64: 1007 B per cell
+peak over ticks 17 to 64: 2719 B per cell
+31 MiB: 1: <causafera_geography::hydrology::state::HydrologyConveyanceGraph>::settled::<core::iter::adapters::map::Map<core::iter::adapters::map::Map<core::slice::iter::Iter<(causa
+20 MiB: 1: <causafera_domains::hydrology::resolution::HydrologyResolutionPlan>::build_with <- 2: <causafera_domains::hydrology::evolution::HydrologyEvolutionModel>::advance_inner <
+14 MiB: 2: <alloc::raw_vec::RawVec<causafera_core::causal_address::rows::Row>>::grow_one <- 3: <causafera_core::causal_address::rows::Rows>::retain::<<causafera_core::causal_addres
+9 MiB: 2: <alloc::raw_vec::RawVec<causafera_core::causal_address::rows::Row>>::grow_one <- 3: <causafera_core::causal_address::rows::Rows>::append <- 4: <causafera_core::causal_add
+$ PROBE_SIDE=16 dry
+after bootstrap: live 5 MiB, 21 B per cell
+after 16 ticks: live 6 MiB, 24 B per cell
+largest after any of ticks 17 to 64: 28 B per cell
+peak over ticks 17 to 64: 63 B per cell
+$ PROBE_SIDE=32 wet
+after bootstrap: live 643 MiB, 643 B per cell
+after 16 ticks: live 954 MiB, 954 B per cell
+largest after any of ticks 17 to 64: 1002 B per cell
+peak over ticks 17 to 64: 2413 B per cell
+125 MiB: 1: <causafera_geography::hydrology::state::HydrologyConveyanceGraph>::settled::<core::iter::adapters::map::Map<core::iter::adapters::map::Map<core::slice::iter::Iter<(caus
+82 MiB: 1: <causafera_domains::hydrology::resolution::HydrologyResolutionPlan>::build_with <- 2: <causafera_domains::hydrology::evolution::HydrologyEvolutionModel>::advance_inner <
+55 MiB: 2: <alloc::raw_vec::RawVec<causafera_core::causal_address::rows::Row>>::grow_one <- 3: <causafera_core::causal_address::rows::Rows>::retain::<<causafera_core::causal_addres
+36 MiB: 2: <alloc::raw_vec::RawVec<causafera_core::causal_address::rows::Row>>::grow_one <- 3: <causafera_core::causal_address::rows::Rows>::append <- 4: <causafera_core::causal_ad
+3 MiB: 1: <causafera_geography::hydrology::state::HydrologyConveyanceGraph>::new <- 2: <causafera_runtime::hydrology::HydrologyBootstrapStage>::run <- 3: <causafera_runtime::bootst
+$ PROBE_SIDE=32 dry
+after bootstrap: live 20 MiB, 20 B per cell
+after 16 ticks: live 22 MiB, 22 B per cell
+largest after any of ticks 17 to 64: 23 B per cell
+peak over ticks 17 to 64: 58 B per cell
+2 MiB: 2: <alloc::raw_vec::RawVec<causafera_core::causal_address::rows::Row>>::grow_one <- 3: <causafera_core::causal_address::rows::Rows>::append <- 4: <causafera_core::causal_add

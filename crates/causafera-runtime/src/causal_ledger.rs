@@ -87,8 +87,9 @@ struct Continuation {
 /// Handles a table may hold beyond [`COLLECT_GROWTH`] times what was named at
 /// the last collection, so that a small world is not collected every tick.
 const COLLECT_SLACK: usize = 1 << 16;
-/// Keeps the cost of a collection proportional to the events between two.
-const COLLECT_GROWTH: usize = 4;
+/// Keeps the cost of a collection proportional to the events between two, and
+/// the table small enough for the memory a cell may cost (plan D55).
+const COLLECT_GROWTH: usize = 3;
 
 impl Continuation {
     fn address(

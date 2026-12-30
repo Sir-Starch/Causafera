@@ -109,3 +109,23 @@ fn a_refused_plan_is_not_kept() {
     );
     assert_eq!(tick(&mut cache, &ground, &world), 2);
 }
+
+/// The cache remembers the ground it planned over by sharing it, not by copying
+/// it (plan D45).
+#[test]
+fn a_kept_plan_shares_its_ground_with_the_state() {
+    let mut cache = HydrologyPlanCache::default();
+    let state = state(20, &[0, 1]);
+    let held = |state: &HydrologyFieldSet| {
+        state
+            .fields()
+            .values()
+            .map(|field| std::sync::Arc::strong_count(&field.shared_substrate()))
+            .collect::<Vec<_>>()
+    };
+    let before = held(&state);
+    tick(&mut cache, &state, &scenario(&[0, 1], 0));
+    for (before, after) in before.into_iter().zip(held(&state)) {
+        assert!(after > before, "{before} {after}");
+    }
+}

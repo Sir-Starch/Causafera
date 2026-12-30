@@ -553,7 +553,9 @@ impl HydrologyCellState {
 pub struct HydrologyField {
     chunk: ChartChunkCoord,
     cells: Vec<HydrologyCellState>,
-    substrate: Vec<HydraulicSubstrateCell>,
+    /// The ground never changes once the field is made, so what is derived from
+    /// it can share it.
+    substrate: Arc<[HydraulicSubstrateCell]>,
 }
 
 impl HydrologyField {
@@ -633,7 +635,7 @@ impl HydrologyField {
         Ok(Self {
             chunk,
             cells,
-            substrate,
+            substrate: substrate.into(),
         })
     }
 
@@ -647,6 +649,11 @@ impl HydrologyField {
 
     pub fn substrate(&self) -> &[HydraulicSubstrateCell] {
         &self.substrate
+    }
+
+    /// The ground itself, to be held without copying it.
+    pub fn shared_substrate(&self) -> Arc<[HydraulicSubstrateCell]> {
+        Arc::clone(&self.substrate)
     }
 
     pub fn cell(&self, ordinal: u16) -> Option<&HydrologyCellState> {

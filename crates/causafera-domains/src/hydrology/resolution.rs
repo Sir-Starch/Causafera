@@ -7,6 +7,7 @@
 //! nothing is synthesised on promotion. See `plans/hydrology.md` §9.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use causafera_geography::{
     HydraulicSubstrateCell, HydraulicSubstrateKey, HydrologyBoundaryCondition,
@@ -218,12 +219,18 @@ fn encode_metric(metric: HydrologyGridMetric) -> [u8; 26] {
 /// Level zero keeps the fine path: a one-cell block would produce the same state
 /// through a different causal DAG, and one representation of one tick is the
 /// point of keeping fine state canonical.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct HydrologyResolutionPlan {
     levels: BTreeMap<ChartChunkCoord, u8>,
-    /// The distinct constitutive keys of the coarse cells, ascending. A key is
-    /// hundreds of bytes and many cells share one, so groups name it by place.
-    keys: Vec<HydrologyConstitutiveKey>,
+    /// Where each distinct constitutive key of the coarse cells can be read
+    /// again, in the keys' ascending order. A key is hundreds of bytes, and
+    /// heterogeneous ground has one for nearly every cell, so groups name it by
+    /// place and it is put together when asked for.
+    keys: Vec<KeyPlace>,
+    /// The ground of every coarse chunk, shared with the state.
+    grounds: Vec<Arc<[HydraulicSubstrateCell]>>,
+    /// The metrics and faces the keys have, which few of them differ in.
+    kinds: Vec<([u8; 26], [FaceKind; 4])>,
     /// Ascending by block, then constitutive key.
     groups: Vec<Group>,
     /// The members of every group, one run after another, in cell order.
@@ -233,6 +240,29 @@ pub struct HydrologyResolutionPlan {
     /// a path that runs once per targeted cell.
     membership: BTreeMap<ChartChunkCoord, Vec<u32>>,
 }
+
+/// A distinct key: the ground of one cell that has it, and what it shares.
+#[derive(Clone, Copy, Debug)]
+struct KeyPlace {
+    ground: u32,
+    kind: u32,
+    ordinal: u16,
+}
+
+/// Two plans are equal when they group the same cells under the same keys,
+/// whichever cells the keys are read from.
+impl PartialEq for HydrologyResolutionPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.levels == other.levels
+            && self.groups == other.groups
+            && self.members == other.members
+            && self.membership == other.membership
+            && self.keys.len() == other.keys.len()
+            && (0..self.keys.len() as u32).all(|number| self.key(number) == other.key(number))
+    }
+}
+
+impl Eq for HydrologyResolutionPlan {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Group {
@@ -306,11 +336,41 @@ impl HydrologyResolutionPlan {
             let metric = metrics.get(chunk.chart)?;
             ChunkKeys::of(*chunk, field, levels[chunk], metric, state, boundaries)
         })?;
-        let keys = number_keys(&mut chunks, workers);
+        let distinct = number_keys(&mut chunks, workers);
+        let grounds = coarse
+            .iter()
+            .map(|(_, field)| field.shared_substrate())
+            .collect::<Vec<_>>();
+        // Each key is remembered by the first cell that has it.
+        let mut places = vec![None::<KeyPlace>; distinct.len()];
+        let mut kinds = Vec::new();
+        let mut kind_numbers = BTreeMap::new();
         let mut cells = Vec::with_capacity(chunks.iter().map(|chunk| chunk.cells.len()).sum());
-        for chunk in chunks {
+        for (ground, chunk) in chunks.into_iter().enumerate() {
+            for &(_, number, cell) in &chunk.cells {
+                places[number as usize].get_or_insert_with(|| {
+                    let key = &distinct[number as usize];
+                    let kind = *kind_numbers
+                        .entry((key.metric, key.faces))
+                        .or_insert_with(|| {
+                            kinds.push((key.metric, key.faces));
+                            kinds.len() as u32 - 1
+                        });
+                    KeyPlace {
+                        ground: ground as u32,
+                        kind,
+                        ordinal: cell.cell_ordinal(),
+                    }
+                });
+            }
             cells.extend(chunk.cells);
         }
+        drop(distinct);
+        // Every number was given out for a cell, so none is left unplaced.
+        // Collected in place, so what the empty places took is still reserved.
+        let mut keys = places.into_iter().flatten().collect::<Vec<_>>();
+        keys.shrink_to_fit();
+        kinds.shrink_to_fit();
         // Members stay in canonical cell order, because every weight, ceiling
         // and grant downstream is positional. No two entries compare equal.
         workers.sort_unstable_by(&mut cells, |a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
@@ -336,10 +396,21 @@ impl HydrologyResolutionPlan {
         Ok(Self {
             levels,
             keys,
+            grounds,
+            kinds,
             groups,
             members,
             membership,
         })
+    }
+
+    /// Heap this plan holds. Ground it shares with the state is not counted.
+    pub fn resident_bytes(&self) -> usize {
+        self.keys.capacity() * size_of::<KeyPlace>()
+            + self.kinds.capacity() * size_of::<([u8; 26], [FaceKind; 4])>()
+            + self.groups.capacity() * size_of::<Group>()
+            + self.members.capacity() * size_of::<HydrologyCellKey>()
+            + self.membership.len() * SURFACE_CELL_COUNT * size_of::<u32>()
     }
 
     /// The block and constitutive group one coarse cell belongs to.
@@ -352,7 +423,19 @@ impl HydrologyResolutionPlan {
             .get(&cell.chunk())?
             .get(usize::from(cell.cell_ordinal()))?;
         let group = self.groups.get(at as usize)?;
-        Some((group.block, self.keys[group.key as usize]))
+        Some((group.block, self.key(group.key)))
+    }
+
+    /// The key of the number `number`, put together from its cell's ground.
+    fn key(&self, number: u32) -> HydrologyConstitutiveKey {
+        let place = self.keys[number as usize];
+        let (metric, faces) = self.kinds[place.kind as usize];
+        HydrologyConstitutiveKey {
+            metric,
+            substrate: self.grounds[place.ground as usize][usize::from(place.ordinal)]
+                .constitutive_key(),
+            faces,
+        }
     }
 
     fn members_at(&self, at: usize) -> &[HydrologyCellKey] {
@@ -370,7 +453,7 @@ impl HydrologyResolutionPlan {
     ) -> &[HydrologyCellKey] {
         self.groups
             .binary_search_by(|group| {
-                (group.block, self.keys[group.key as usize]).cmp(&(block, constitutive))
+                (group.block, self.key(group.key)).cmp(&(block, constitutive))
             })
             .map_or(&[], |at| self.members_at(at))
     }
@@ -412,12 +495,16 @@ impl HydrologyResolutionPlan {
             &[HydrologyCellKey],
         ),
     > {
-        self.groups.iter().enumerate().map(|(at, group)| {
-            (
-                (group.block, self.keys[group.key as usize]),
-                self.members_at(at),
-            )
-        })
+        self.groups
+            .iter()
+            .enumerate()
+            .map(|(at, group)| ((group.block, self.key(group.key)), self.members_at(at)))
+    }
+
+    /// Every group's members alone, in the order of [`Self::groups`]; no key is
+    /// put together for them.
+    pub fn group_members(&self) -> impl Iterator<Item = &[HydrologyCellKey]> {
+        (0..self.groups.len()).map(|at| self.members_at(at))
     }
 
     /// How many constitutive groups this tick evaluates vertical processes over.

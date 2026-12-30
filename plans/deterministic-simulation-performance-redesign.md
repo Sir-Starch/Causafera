@@ -1838,6 +1838,22 @@ the journal) and running event counts across a save (they are telemetry, outside
 state). The unmet per-cell memory clause (D45) is a size, not a preservation or a W9 gate, and does
 not hold the switch.
 
+### D55 — the per-cell memory clause is met without a format change (2026-12-30)
+
+This supersedes D45, which was wrong that the limit needed one. It read the whole heap as if the
+named handles cost what the table then charged for them. The table was 1,792 of 2,878 B per cell at
+16 bytes of information per entry, and the plan and its cache held keys and ground that the state
+already had. Changed, all of it in memory only:
+
+- a handle is a 16-byte row in a bounded block (`causal_address/rows.rs`);
+- a collection runs at three times what was named, not four;
+- the resolution plan puts a key together from a cell's ground when asked, and shares that ground.
+
+Addresses, roots, pages and the saved form are unchanged. On the million-cell world the largest live
+heap after any of ticks 17 to 64 is 1,002 B per cell, 23 of which the world without water also
+takes; p95 is 933 ms on 8 workers and 2,163 ms on one, peak resident 2.70 GiB
+([evidence](../docs/performance/evidence/performance-redesign/d55-memory/README.md)).
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1895,8 +1911,8 @@ not hold the switch.
   The V9 default of `run` and `save` is the next change.
 - [x] P11: `run` and `save` make V10 histories (D54). `history_cli.rs` compares the default run
   with a kept one, a saved-and-resumed one and a V9 run of the same seed.
-- [ ] P11: the final campaign ran (see "P11 final campaign"); every timing, size and parallel gate
-  is met, the per-cell memory clause is not (D45). V10 is the default (D54).
+- [x] P11: the final campaign ran (see "P11 final campaign"); every timing, size and parallel gate
+  is met, and the per-cell memory clause since D55. V10 is the default (D54).
 
 ### Execution record (2026-11-15)
 

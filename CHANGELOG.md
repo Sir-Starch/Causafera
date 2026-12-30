@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, memory per cell
+
+- A wet cell of the continuation runtime holds about 1,000 B of live heap, down from about 2,900.
+  The million-cell world peaks at 2.7 GiB resident on 8 workers, down from 3.7. Tick times, roots
+  and the saved form are unchanged.
+
 ### Detailed Development: Performance redesign, V10 is the default
 
 - `run` and `save` make V10 histories. `--history-format v9` keeps the legacy runtime and bundle, and

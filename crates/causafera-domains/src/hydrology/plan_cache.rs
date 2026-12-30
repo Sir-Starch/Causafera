@@ -5,6 +5,8 @@
 //! all of them and reuses the plan only while every one compares equal, so
 //! there is no invalidation to forget.
 
+use std::sync::Arc;
+
 use causafera_geography::{HydraulicSubstrateCell, HydrologyBoundaryMap, HydrologyGridMetrics};
 use causafera_types::ChartChunkCoord;
 
@@ -16,7 +18,7 @@ use causafera_geography::HydrologyFieldSet;
 
 struct Inputs {
     /// Each resident chunk with its substrate and its requested level.
-    chunks: Vec<(ChartChunkCoord, Option<u8>, Vec<HydraulicSubstrateCell>)>,
+    chunks: Vec<(ChartChunkCoord, Option<u8>, Arc<[HydraulicSubstrateCell]>)>,
     boundaries: HydrologyBoundaryMap,
     metrics: HydrologyGridMetrics,
     policy: HydrologyResolutionPolicy,
@@ -28,7 +30,7 @@ impl Inputs {
             chunks: state
                 .fields()
                 .iter()
-                .map(|(chunk, field)| (*chunk, level(request, *chunk), field.substrate().to_vec()))
+                .map(|(chunk, field)| (*chunk, level(request, *chunk), field.shared_substrate()))
                 .collect(),
             boundaries: request.boundaries.clone(),
             metrics: request.metrics.clone(),
@@ -47,7 +49,7 @@ impl Inputs {
                 |((chunk, held_level, substrate), (resident, field))| {
                     chunk == resident
                         && *held_level == level(request, *resident)
-                        && substrate.as_slice() == field.substrate()
+                        && substrate[..] == *field.substrate()
                 },
             )
             && self.boundaries == *request.boundaries
