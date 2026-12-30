@@ -1813,9 +1813,10 @@ impl SqliteHistoryCatalog {
     }
 
     fn connect(root: &Path, path: &Path) -> Result<Self, PersistenceError> {
-        let connection =
+        let mut connection =
             Connection::open(path).map_err(|error| sqlite_error("open catalog", error))?;
-        crate::sql_cost::observe(&connection);
+        crate::sql_cost::observe(&mut connection)
+            .map_err(|error| sqlite_error("open catalog", error))?;
         connection
             .pragma_update(None, "journal_mode", "WAL")
             .and_then(|_| connection.pragma_update(None, "synchronous", "FULL"))

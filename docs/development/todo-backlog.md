@@ -1510,9 +1510,9 @@ threshold chosen before any series exists measures nothing.
 threshold
 
 ## TODO-DEPS-001: Dependency Advisories on the Main Branch
-**Status:** Pending
+**Status:** In Progress
 **Phase:** Detailed Development — Infrastructure
-**Priority:** High
+**Priority:** Medium
 **Dependencies:** None
 **Goal:** Clear the vulnerabilities `cargo audit` reports for locked crates
 **Acceptance Criteria:** `cargo audit` reports no vulnerability; the workspace tests pass; a pinned version that changes is changed deliberately
@@ -1522,7 +1522,7 @@ threshold
 **Observer Implications:** `cookie` and `url` come with the desktop shell
 **Explanation Implications:** None
 **Out of Scope:** Warnings about unmaintained or yanked crates that no version fixes
-**Evidence:** Database of 2026-12-05: `libsqlite3-sys` 0.38.1 (RUSTSEC-2026-0459, fixed in 0.39.0; `rusqlite` is pinned at 0.40.1), `cookie` 0.18.1 (RUSTSEC-2026-0594), `url` 2.5.8 (RUSTSEC-2026-0592)
+**Evidence:** Database of 2026-12-05. `libsqlite3-sys` (RUSTSEC-2026-0459) is cleared by `rusqlite` 0.41.1 with `libsqlite3-sys` 0.39.1, with no measured change in the durable history ([comparison](../performance/evidence/performance-redesign/sqlite-3.54/README.md)). Left: `cookie` 0.18.1 (RUSTSEC-2026-0594) and `url` 2.5.8 (RUSTSEC-2026-0592)
 
 ## TODO-PERF-004: Wet Hydrology Tick and Bundle Reopen Throughput
 **Status:** Completed (V10 histories; V9 is unchanged under legacy support)

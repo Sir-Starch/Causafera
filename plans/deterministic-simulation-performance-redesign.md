@@ -3788,3 +3788,10 @@ Not built: scoped replay certificates and history indexes (D58), a separate exec
 founding, region growth and further certificates (D61), input admission (D38), and the parts of the
 query service in D59. Not run: a homogeneous-substrate workload. Nothing was pushed; CI has not seen
 the branch.
+
+After the close-out the maintainer approved the SQLite upgrade: `rusqlite` 0.41.1 and
+`libsqlite3-sys` 0.39.1 (SQLite 3.54.1), whose `trace_v2` takes the connection mutably. Clippy and
+the release tests passed (1435, 0, 7), and the durable nine-chunk world kept its timings, size and
+roots ([comparison](../docs/performance/evidence/performance-redesign/sqlite-3.54/README.md)). Two
+advisories remain (`cookie`, `url`). The maintainer also approved pushing the branch, so "nothing was
+pushed" above describes the close-out, not what came after.

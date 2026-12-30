@@ -26,6 +26,8 @@ This project follows a structured changelog format. Each entry includes:
 - Page compression moved to `zstd` 0.14.3, past advisories published for 0.13. Advisories that `main`
   also carries are `TODO-DEPS-001`.
 - The README says how to keep a run on disk and what the legacy V9 format is still for.
+- `rusqlite` 0.41.1 brings SQLite 3.54.1, past RUSTSEC-2026-0459. Histories have the same bytes and
+  roots and the nine-chunk world the same timings.
 
 ### Detailed Development: Performance redesign, one replay at a time
 

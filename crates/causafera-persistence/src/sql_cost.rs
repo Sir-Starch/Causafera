@@ -8,11 +8,11 @@ use rusqlite::{
 
 /// Count every statement started and row returned on `connection`. The counters
 /// are no-ops outside a capture on the calling thread.
-pub(crate) fn observe(connection: &Connection) {
+pub(crate) fn observe(connection: &mut Connection) -> rusqlite::Result<()> {
     connection.trace_v2(
         TraceEventCodes::SQLITE_TRACE_STMT | TraceEventCodes::SQLITE_TRACE_ROW,
         Some(count),
-    );
+    )
 }
 
 fn count(event: TraceEvent<'_>) {
