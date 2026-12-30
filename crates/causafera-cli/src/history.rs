@@ -163,10 +163,11 @@ pub fn create(args: &CreateArgs) -> Result<(), CliError> {
     )?;
     advance(&mut session, args.ticks, args.durability)?;
     println!(
-        "history_status=created format=v10 path={} tick={} continuation={}",
+        "history_status=created format=v10 path={} tick={} continuation={} physical={}",
         args.path.display(),
         session.current_time().raw(),
         hex(&session.continuation_root()?),
+        hex(&session.physical_roots()?.root),
     );
     Ok(())
 }
@@ -203,13 +204,14 @@ pub fn open(path: &Path) -> Result<(), CliError> {
     let session = DurableSession::open(path)?;
     let read = session.open_report();
     println!(
-        "open_status=ok tick={} checkpoint_tick={} replayed_ticks={} pages_read={} bytes_read={} continuation={}",
+        "open_status=ok tick={} checkpoint_tick={} replayed_ticks={} pages_read={} bytes_read={} continuation={} physical={}",
         session.current_time().raw(),
         read.map_or(0, |report| report.checkpoint_tick),
         read.map_or(0, |report| report.replayed_ticks),
         read.map_or(0, |report| report.pages_read),
         read.map_or(0, |report| report.bytes_read),
         hex(&session.continuation_root()?),
+        hex(&session.physical_roots()?.root),
     );
     Ok(())
 }
@@ -218,9 +220,10 @@ pub fn resume(path: &Path, ticks: u64) -> Result<(), CliError> {
     let mut session = DurableSession::open(path)?;
     advance(&mut session, ticks, DurabilityArg::Group)?;
     println!(
-        "resume_status=ok format=v10 tick={} continuation={}",
+        "resume_status=ok format=v10 tick={} continuation={} physical={}",
         session.current_time().raw(),
         hex(&session.continuation_root()?),
+        hex(&session.physical_roots()?.root),
     );
     Ok(())
 }

@@ -1761,6 +1761,20 @@ query to read the journal on its own, over as much history as it walks, and no h
 the command line has no explanation command and the desktop runs V9. It is owed to the first host
 that ticks and explains at once. P6 stays unchecked for it.
 
+### D49 — the physical root is computed from the state, not from value pages (2026-12-30)
+
+Section D defines `PhysicalRoot` over physical-value pages and puts per-domain roots in the commit.
+Only hydrology has value pages; giving the other domains them would change the page format to hold
+what nothing else reads. So each domain's root is hashed from the state when asked (85 ms on the
+million-cell world, one run), and the commit does not carry it: replaying to a commit gives it.
+
+What is physical: terrain; water in cells and conveyances, the substrate and the grid's boundaries;
+thermal energy and reservoirs; mana intensity; observed patterns without their causes; surface
+condition, wear, gate and retained heat; actor bodies, sensors and objects; aggregate people and the
+matter they took and gave. Left out: the recipe, pending work, subjective state, resolution,
+numbering, counters of events and every event reference. The V9 physical digest mixes event numbers
+in, so the two are different definitions and only the new one is comparable across formats.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1779,7 +1793,7 @@ that ticks and explains at once. P6 stays unchecked for it.
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
   P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e (`0abf5ff`) complete; P2 is closed
   with the carry-overs of D34. P2f fixed unbounded handle growth (see "P2f execution").
-- [ ] P3: in progress; P3k brings serialization scratch within 16 MiB (see "P3k execution"). (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
+- [ ] P3: in progress; P3l adds per-domain physical roots (see "P3l execution", D49). P3k brings serialization scratch within 16 MiB (see "P3k execution"). (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
   resolution); page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution"); P3i compresses stored pages.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
@@ -3350,3 +3364,16 @@ same treatment for them. Opening still holds the whole page set, which the claus
 
 Checkpoint `d0fbfaf`. Full release suite: 1400 passed, 0 failed, 6 ignored; boundary audit 6/6,
 clippy `-D warnings` and `cargo fmt --check` clean.
+
+### P3l execution: physical roots (2026-12-30)
+
+`Runtime::physical_roots` and `DurableSession::physical_roots` (`physical_roots.rs`), printed by
+`create`, `open` and `resume` as `physical=`. RED first: the CLI lifecycle test found no `physical=`
+field. Tests: V9 and V10 of the loop and wet worlds give equal roots; pointing a surface at another
+event of the same history moves the continuation root and no physical root; a changed surface
+condition moves the material root alone; a mana source differs a world from its control in mana and
+not in terrain.
+
+What is still open in P3: change tracking, so every page is still encoded and hashed to learn which
+changed. On the million-cell world about a third of the page bytes (substrate, registry, terrain)
+never or rarely change; the rest changes every wet tick.

@@ -92,6 +92,12 @@ cargo run -p causafera-cli -- history evidence --path run.v10 --tick 500
 cargo run -p causafera-cli -- archive verify --full --path run.v10
 ```
 
+`create`, `open` and `resume` print two identities. `continuation` covers everything that decides
+what happens next, event references included. `physical` covers only where matter, water, heat, mana
+and bodies are, so a V9 and a V10 session of one world, or two histories that reached the same
+values, agree on it; `physical_roots` in the library gives one root per domain, which says where two
+worlds differ.
+
 `create` refuses a directory that is not empty. `create` and `resume` save the head, so the next
 `open` replays nothing; `--durability` and the 32-tick bound of `group` mean the same as for
 bundles. `history tick` prints event addresses

@@ -2490,7 +2490,7 @@ fn decode_cognition_scene(
     })
 }
 
-fn encode_body(enc: &mut LittleEndianEncoder<'_>, body: MinimalBodyState) {
+pub(crate) fn encode_body(enc: &mut LittleEndianEncoder<'_>, body: MinimalBodyState) {
     encode_world_coord(enc, body.position);
     enc.write_u64(body.orientation.yaw.to_bits());
     enc.write_u64(body.orientation.pitch.to_bits());

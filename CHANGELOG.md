@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P3l physical root
+
+- V10 names the physical identity of a state: one root per domain and one of them all, without event
+  references or counts of events. `create`, `open` and `resume` print it. A V9 and a V10 session of
+  one world agree on it.
+
 ### Detailed Development: Performance redesign, P3k bounded serialization
 
 - Saving a V10 session no longer builds its page set in memory: pages go to the store as they are

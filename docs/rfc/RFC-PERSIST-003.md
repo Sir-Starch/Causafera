@@ -259,7 +259,8 @@ prefix.
 | Durable session | `DurableSession`: every tick committed, checkpoint page sets, replay on open; no external inputs, no audit; `EveryTick` (default) or grouped transactions |
 | Partitioned page layout | Hydrology only: immutable, value and origin pages, per chunk; other domains are section pages |
 | Compression | A page object holds its payload as one zstd frame when that is smaller; digests and roots are of the payload |
-| Physical root, change tracking | Not written (P3) |
+| Physical root | `physical_roots`: one root per domain and one of them all, computed from the state when asked, not from value pages and not stored in the commit (plan D49) |
+| Change tracking | Not written (P3) |
 | Crash matrix | Process abort and I/O error at sixteen points; power loss not covered |
 | Scrub | Chain from genesis and every checkpoint page; no external witness of the head |
 | `GroupCommit` | `group_commit::GroupJournal`: one writer thread, one transaction per batch of at most 32 ticks |
@@ -267,7 +268,7 @@ prefix.
 | Command line | `create`, `open`, `resume`, `history`, `archive verify --full`, `upgrade-to-v10`, `upgrade-proof` |
 | Upgrade from V9 | The history begins at the bundle's last tick; an inherited reference is an address of producer `0xFFFF_FFFE` with the V9 trace number as subject, not the tagged `CausalRef` form; the proof names the source by digest; no prefix manifest |
 | Rectangle active region | Runtime recipe section major 8, written only for a rectangle; `Line` and `Area` recipes stay at 7 |
-| Historical witnesses | By replay: one tick, one event, its parents, and its children in pages with stated coverage; tick ranges and typed evidence; verified ticks kept in a bounded in-memory cache; no job deduplication or paging within a tick (P5) |
+| Historical witnesses | By replay: one tick, one event, its parents, and its children in pages with stated coverage; tick ranges and typed evidence; verified ticks kept in a bounded in-memory cache; one tick's witnesses in pages; no job deduplication (P5) |
 | Incremental page tree | Implemented and checked against the from-scratch definition; no runtime uses it |
 
 ## Non-goals

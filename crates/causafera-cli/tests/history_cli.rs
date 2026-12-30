@@ -105,6 +105,7 @@ fn create_open_and_resume_continue_one_history() {
         field(&opened, "continuation"),
         field(&created, "continuation")
     );
+    assert_eq!(field(&opened, "physical"), field(&created, "physical"));
 
     let resumed = succeeded(&["resume", "--path", &split, "--ticks", "3"]);
     assert_eq!(field(&resumed, "tick"), "9");
@@ -113,6 +114,11 @@ fn create_open_and_resume_continue_one_history() {
         field(&resumed, "continuation"),
         field(&uninterrupted, "continuation")
     );
+    assert_eq!(
+        field(&resumed, "physical"),
+        field(&uninterrupted, "physical")
+    );
+    assert_ne!(field(&resumed, "physical"), field(&created, "physical"));
 
     let verified = succeeded(&["archive", "verify", "--full", "--path", &split]);
     assert_eq!(field(&verified, "archive_status"), "verified");

@@ -17,7 +17,7 @@ use causafera_persistence::{
 };
 
 use crate::historical_replay::ReplayCache;
-use crate::{AuditTap, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary};
+use crate::{AuditTap, PhysicalRoots, Runtime, RuntimeConfig, RuntimeError, TickCommitSummary};
 
 /// Ticks between checkpoints unless the creator chooses otherwise.
 pub const DEFAULT_CHECKPOINT_INTERVAL: u64 = 64;
@@ -348,6 +348,13 @@ impl DurableSession {
     ) -> Result<causafera_observer_api::ScopedWorldSnapshot, RuntimeError> {
         self.check()?;
         self.runtime.observer_scoped_world_snapshot()
+    }
+
+    /// The physical identity of the state at the last completed tick. Unlike
+    /// the continuation root it is computed when asked for.
+    pub fn physical_roots(&self) -> Result<PhysicalRoots, RuntimeError> {
+        self.check()?;
+        self.runtime.physical_roots()
     }
 
     /// The identity of the continuation at the last committed tick.
