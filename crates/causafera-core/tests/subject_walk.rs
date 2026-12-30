@@ -14,7 +14,9 @@ fn a_walk_answers_every_key_as_a_lookup_does() {
     // Jumps longer than a walk would step, forwards and back.
     let jumps = [0, 300, 301, 3, 597, 598, 0, 150, 147, 150, 605, 0, 1, 0];
     // Every key in an order that has no runs at all.
-    let scattered = (0..600).map(|n| (n * 7919) % 601).collect::<Vec<u16>>();
+    let scattered = (0..600_u32)
+        .map(|n| u16::try_from((n * 7919) % 601).unwrap())
+        .collect::<Vec<u16>>();
     for keys in [&ascending[..], &repeats, &jumps, &scattered] {
         let mut walk = registry.walk();
         for &key in keys {
