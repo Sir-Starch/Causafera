@@ -28,3 +28,9 @@ tick_resources 32 <workers> 8 20
 - Keeping 8 workers on the larger L3 was about 7% faster than leaving them unpinned in this sample.
   It is not adopted: one sample under load is not enough to choose an affinity policy, and it would
   hold only for processors shaped like this one.
+- Fresh allocation is not where much of that time goes. With glibc told to keep what is freed
+  (`MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_` and `MALLOC_TOP_PAD_` large), 12 ticks on
+  8 workers averaged 818 ms against 844 ms, about 3%, one sample each.
+- By stage, one later tick of 5106 MiB: lateral routing 2071 MiB, the rest of
+  `hydrology.advance` 1268 MiB, conveyance 1016 MiB, `hydrology.execute` 316 MiB,
+  `build_after_state` 200 MiB, anything else under 80 MiB each.

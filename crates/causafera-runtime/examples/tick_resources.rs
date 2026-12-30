@@ -4,10 +4,13 @@
 //! `tick_resources <chunks a side> <workers> <warm-up ticks> <measured ticks>`
 //!
 //! Processor time is read from `/proc/self/stat` and is zero where there is
-//! none. Prints one JSON object.
+//! none. Prints one JSON object, then one line for each timed span of one more
+//! tick: its own time and the bytes requested while it was open and no span
+//! inside it was.
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
+    cmp::Reverse,
     error::Error,
     fs,
     num::NonZeroUsize,
@@ -15,6 +18,7 @@ use std::{
     time::Instant,
 };
 
+use causafera_core::cost_profile;
 use causafera_runtime::{
     ActiveChunkShape, AuditTap, ChunkRectangle, Runtime, hydrology_benchmark_config,
 };
@@ -80,6 +84,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let side = u16::try_from(*side)?;
     let origin = -i32::from(side / 2);
+    cost_profile::set_allocation_probe(|| REQUESTED.load(Relaxed));
     let config = hydrology_benchmark_config(
         0,
         ActiveChunkShape::Rectangle(ChunkRectangle::new(origin, origin, side, side)?),
@@ -116,5 +121,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         (REQUESTED.load(Relaxed) - bytes) / count / (1 << 20),
         (REQUESTS.load(Relaxed) - requests) / count,
     );
+    let capture = cost_profile::Capture::start()?;
+    runtime.advance_tick()?;
+    let report = capture.finish()?;
+    let mut spans = report.timings.iter().collect::<Vec<_>>();
+    spans.sort_by_key(|(_, timing)| Reverse(timing.exclusive_allocated_bytes));
+    for (name, timing) in spans {
+        println!(
+            "{{\"span\":\"{name}\",\"ms\":{:.0},\"allocated_mib\":{}}}",
+            timing.exclusive_ns as f64 / 1e6,
+            timing.exclusive_allocated_bytes.unwrap_or(0) >> 20,
+        );
+    }
     Ok(())
 }
