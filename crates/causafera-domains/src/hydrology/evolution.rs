@@ -575,14 +575,15 @@ fn run<W: Witnessing>(
     let built;
     let t_plan = causafera_core::cost_profile::span("hydrology.plan");
     let plan = match cache {
-        Some(cache) => cache.plan(state, &request)?,
+        Some(cache) => cache.plan(state, &request, workers)?,
         None => {
-            built = HydrologyResolutionPlan::build(
+            built = HydrologyResolutionPlan::build_with(
                 state,
                 request.boundaries,
                 request.metrics,
                 request.resolution,
                 request.resolution_policy,
+                workers,
             )?;
             &built
         }

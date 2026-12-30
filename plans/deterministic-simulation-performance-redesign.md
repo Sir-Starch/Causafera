@@ -3457,3 +3457,20 @@ Where the young world's time goes (profile of the first twelve ticks, one run, s
 Removing the plan rebuild alone would leave ticks 2 to 5 near 1.0 s, so passing from genesis needs
 a plan built per chunk on the workers, a cheaper handle collection and some margin besides. Not
 done.
+
+### P8e execution: the resolution plan is built on the workers (2026-12-30)
+
+`HydrologyResolutionPlan::build_with` walks each coarse chunk on the field workers
+(`domains/src/hydrology/plan_keys.rs`), then numbers the constitutive keys by sorting the places
+they are held in, not the keys, and sorts the cells on the workers. `build` is the same function on
+one thread. The plan, its groups and the first error are what they were:
+`domains/tests/hydrology_plan_workers.rs` compares 1, 2 and 8 threads.
+
+On the million-cell world with 8 workers (ticks 2 to 5, one run of temporary timers, same machine):
+`hydrology.plan` about 860 ms before and 230 ms after; those ticks about 1.9 s before and 1.25 s
+after. Heterogeneous ground gives almost as many distinct keys as cells, so the merge is not small:
+the first form of this change, which sorted the keys themselves on one thread, was slower than the
+serial build (about 1.0 s) and was not kept. Still above the 1.0 s gate from genesis.
+
+`cargo test --release -p causafera-domains -p causafera-runtime`: 838 passed, 0 failed, 2 ignored;
+`clippy -D warnings` on the domain crate.

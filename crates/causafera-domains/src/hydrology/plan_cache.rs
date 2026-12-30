@@ -10,6 +10,7 @@ use causafera_types::ChartChunkCoord;
 
 use super::{
     HydrologyError, HydrologyEvolutionRequest, HydrologyResolutionPlan, HydrologyResolutionPolicy,
+    HydrologyWorkers,
 };
 use causafera_geography::HydrologyFieldSet;
 
@@ -78,16 +79,18 @@ impl HydrologyPlanCache {
         &mut self,
         state: &HydrologyFieldSet,
         request: &HydrologyEvolutionRequest<'_>,
+        workers: &HydrologyWorkers,
     ) -> Result<&HydrologyResolutionPlan, HydrologyError> {
         let held = match self.held.take() {
             Some(held) if held.0.still_hold(state, request) => held,
             _ => {
-                let plan = HydrologyResolutionPlan::build(
+                let plan = HydrologyResolutionPlan::build_with(
                     state,
                     request.boundaries,
                     request.metrics,
                     request.resolution,
                     request.resolution_policy,
+                    workers,
                 )?;
                 self.builds += 1;
                 (Inputs::of(state, request), plan)

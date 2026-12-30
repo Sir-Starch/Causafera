@@ -17,6 +17,7 @@ mod evolution;
 mod numeric;
 mod parameters;
 mod plan_cache;
+mod plan_keys;
 mod projection;
 mod proposal;
 mod receipts;

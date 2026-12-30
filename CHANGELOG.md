@@ -15,6 +15,10 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P8e parallel water plan
+
+- The hydrology resolution plan is built on the field workers. Its contents are unchanged.
+
 ### Detailed Development: Performance redesign, P3m parallel page encoding
 
 - The per-chunk pages of a V10 continuation are encoded and hashed on the field workers. A durable

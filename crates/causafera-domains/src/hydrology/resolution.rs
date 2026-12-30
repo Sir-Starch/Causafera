@@ -17,7 +17,10 @@ use causafera_types::{
     CHUNK_SIZE, ChartChunkCoord, SpatialChartId, WaterAccumulator, WaterVolumeError,
 };
 
-use super::HydrologyError;
+use super::{
+    HydrologyError, HydrologyWorkers,
+    plan_keys::{ChunkKeys, number_keys},
+};
 
 /// One coarse unit: an ordered chart-grid block of cells at one level.
 ///
@@ -240,6 +243,24 @@ struct Group {
 }
 
 impl HydrologyResolutionPlan {
+    /// [`Self::build_with`] on the calling thread alone.
+    pub fn build(
+        state: &HydrologyFieldSet,
+        boundaries: &HydrologyBoundaryMap,
+        metrics: &causafera_geography::HydrologyGridMetrics,
+        resolution: &BTreeMap<ChartChunkCoord, HydrologyResolutionState>,
+        policy: HydrologyResolutionPolicy,
+    ) -> Result<Self, HydrologyError> {
+        Self::build_with(
+            state,
+            boundaries,
+            metrics,
+            resolution,
+            policy,
+            &HydrologyWorkers::sequential(),
+        )
+    }
+
     /// Validate the per-chunk levels and partition every coarse cell.
     ///
     /// A resident chunk with no entry, or an entry above the policy's maximum,
@@ -247,12 +268,13 @@ impl HydrologyResolutionPlan {
     /// evaluate a world at a detail nobody asked for. Extra entries for chunks
     /// hydrology does not hold are ignored, because the runtime's resolution
     /// field covers more than one domain.
-    pub fn build(
+    pub fn build_with(
         state: &HydrologyFieldSet,
         boundaries: &HydrologyBoundaryMap,
         metrics: &causafera_geography::HydrologyGridMetrics,
         resolution: &BTreeMap<ChartChunkCoord, HydrologyResolutionState>,
         policy: HydrologyResolutionPolicy,
+        workers: &HydrologyWorkers,
     ) -> Result<Self, HydrologyError> {
         let mut levels = BTreeMap::new();
         for chunk in state.fields().keys() {
@@ -273,40 +295,25 @@ impl HydrologyResolutionPlan {
             levels.insert(*chunk, level);
         }
 
-        // Each coarse cell with its block and the order its key was first seen.
-        let mut seen = BTreeMap::<HydrologyConstitutiveKey, u32>::new();
-        let mut cells = Vec::new();
-        for (chunk, field) in state.fields() {
-            let level = levels[chunk];
-            if level == 0 {
-                continue;
-            }
+        // Each coarse chunk is walked on its own: nothing one cell's key is made
+        // of depends on another cell having been looked at.
+        let coarse = state
+            .fields()
+            .iter()
+            .filter(|(chunk, _)| levels[*chunk] > 0)
+            .collect::<Vec<_>>();
+        let mut chunks = workers.map(&coarse, |_, &(chunk, field)| {
             let metric = metrics.get(chunk.chart)?;
-            for (ordinal, ground) in field.substrate().iter().enumerate() {
-                let cell = HydrologyCellKey::new(*chunk, ordinal as u16)?;
-                let block = HydrologyBlockKey::of(cell, level)?;
-                let constitutive =
-                    HydrologyConstitutiveKey::of(cell, metric, ground, state, boundaries)?;
-                let next = seen.len() as u32;
-                let key = *seen.entry(constitutive).or_insert(next);
-                cells.push((block, key, cell));
-            }
+            ChunkKeys::of(*chunk, field, levels[chunk], metric, state, boundaries)
+        })?;
+        let keys = number_keys(&mut chunks, workers);
+        let mut cells = Vec::with_capacity(chunks.iter().map(|chunk| chunk.cells.len()).sum());
+        for chunk in chunks {
+            cells.extend(chunk.cells);
         }
-        // Renumber the keys in their own order, so that ordering groups by
-        // number is ordering them by key.
-        let mut ranks = vec![0_u32; seen.len()];
-        let mut keys = Vec::with_capacity(seen.len());
-        for (rank, (constitutive, first_seen)) in seen.into_iter().enumerate() {
-            ranks[first_seen as usize] = rank as u32;
-            keys.push(constitutive);
-        }
-        for entry in &mut cells {
-            entry.1 = ranks[entry.1 as usize];
-        }
-        // Cells arrive in canonical order because the field set and the ordinal
-        // walk are both ordered, and a stable sort keeps members that way: every
-        // weight, ceiling, and grant downstream is positional.
-        cells.sort_by_key(|&(block, key, _)| (block, key));
+        // Members stay in canonical cell order, because every weight, ceiling
+        // and grant downstream is positional. No two entries compare equal.
+        workers.sort_unstable_by(&mut cells, |a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
         let mut groups = Vec::<Group>::new();
         let mut members = Vec::with_capacity(cells.len());
         let mut membership = BTreeMap::<ChartChunkCoord, Vec<u32>>::new();
