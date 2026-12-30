@@ -15,6 +15,11 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, one replay at a time
+
+- A session and its jobs replay history one at a time, since each replay holds a whole copy of the
+  world. A later one waits and can be cancelled while it does.
+
 ### Detailed Development: Performance redesign, unchanging pages
 
 - A continuation root no longer encodes the object registry and each chunk's ground again: on a

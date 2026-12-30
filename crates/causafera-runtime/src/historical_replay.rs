@@ -8,6 +8,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use causafera_persistence::{Journal, JournalEntry, PageStore};
+use slot::ReplaySlot;
 
 use crate::{DurableSession, Runtime, RuntimeError, TickEvidence, Witness};
 
@@ -15,6 +16,7 @@ mod ancestry;
 mod cache;
 mod explanation;
 mod query;
+mod slot;
 mod witness_page;
 
 pub use ancestry::{AncestryCursor, AncestryPage, AncestryStop};
@@ -83,6 +85,7 @@ pub struct ReplayJob {
     /// The checkpoint first, then every tick up to `through`.
     range: Vec<JournalEntry>,
     pages: PageStore,
+    cache: Arc<ReplayCache>,
     from: u64,
     through: u64,
 }
@@ -94,6 +97,14 @@ impl ReplayJob {
         cancel: &mut dyn FnMut() -> bool,
         visit: &mut dyn FnMut(ReplayedTick) -> ControlFlow<()>,
     ) -> Result<ReplayOutcome, RuntimeError> {
+        // Waited for here, so that no asking counts as a replayed tick.
+        let Some(_held) = self.cache.slot.wait(cancel) else {
+            return Ok(ReplayOutcome {
+                searched_through: None,
+                stop: ReplayStop::Cancelled,
+                replayed_ticks: 0,
+            });
+        };
         let mut replayed_ticks = 0;
         let mut counted = || {
             let cancelled = cancel();
@@ -104,6 +115,7 @@ impl ReplayJob {
         let cancelled = walk_entries(
             &self.range,
             &self.pages,
+            &self.cache.slot,
             (self.from, self.through),
             &mut counted,
             &mut |entry, observed| {
@@ -142,18 +154,20 @@ struct Observed {
 fn walk(
     journal: &Journal,
     pages: &PageStore,
+    slot: &ReplaySlot,
     (from, through): (u64, u64),
     cancel: &mut dyn FnMut() -> bool,
     visit: &mut dyn FnMut(&JournalEntry, Observed) -> ControlFlow<()>,
 ) -> Result<bool, RuntimeError> {
     let range = journal.replay_range(from, through)?;
-    walk_entries(&range, pages, (from, through), cancel, visit)
+    walk_entries(&range, pages, slot, (from, through), cancel, visit)
 }
 
 /// As [`walk`], over entries already read: the checkpoint first.
 fn walk_entries(
     range: &[JournalEntry],
     pages: &PageStore,
+    slot: &ReplaySlot,
     (from, through): (u64, u64),
     cancel: &mut dyn FnMut() -> bool,
     visit: &mut dyn FnMut(&JournalEntry, Observed) -> ControlFlow<()>,
@@ -162,6 +176,9 @@ fn walk_entries(
         return Err(RuntimeError::NoSuchTick { tick: through });
     };
     crate::durable::require_applicable(range)?;
+    let Some(_held) = slot.wait(cancel) else {
+        return Ok(true);
+    };
     let mut runtime =
         Runtime::from_continuation_pages(&pages.read(checkpoint.record.continuation_root)?)?;
     for entry in replayed {
@@ -245,6 +262,11 @@ impl DurableSession {
 
     /// The same range as work that owns what it reads, so that it can run on
     /// another thread while this session goes on committing ticks.
+    ///
+    /// A replay holds a whole copy of the world, so this session and its jobs
+    /// replay one at a time: a later one waits, asking its `cancel`. `visit`
+    /// may query the session on the same thread, but must not wait for another
+    /// thread that replays this world.
     pub fn replay_job(&self, from: u64, through: u64) -> Result<ReplayJob, RuntimeError> {
         self.read_history(|journal, pages| {
             let range = journal.replay_range(from, through)?;
@@ -254,6 +276,7 @@ impl DurableSession {
             Ok(ReplayJob {
                 range,
                 pages: pages.clone(),
+                cache: Arc::clone(&self.replayed),
                 from,
                 through,
             })
@@ -285,6 +308,23 @@ struct Asked {
     replayed_ticks: u64,
 }
 
+/// The answer for `entry` if it is kept. `cancel` is asked before it is handed
+/// out.
+fn kept(
+    entry: Option<JournalEntry>,
+    cache: &ReplayCache,
+    cancel: &mut dyn FnMut() -> bool,
+) -> Option<Asked> {
+    let commit_root = entry?.commit_root;
+    let observed = cache.get(&commit_root)?;
+    let cancelled = cancel();
+    Some(Asked {
+        shown: (!cancelled).then_some((commit_root, observed)),
+        cancelled,
+        replayed_ticks: 0,
+    })
+}
+
 /// The single tick `tick`, kept from an earlier question or replayed and then
 /// kept. `cancel` is asked before each replayed tick, and once before a kept
 /// one is handed out.
@@ -295,15 +335,20 @@ fn ask(
     tick: u64,
     cancel: &mut dyn FnMut() -> bool,
 ) -> Result<Asked, RuntimeError> {
-    if let Some(entry) = journal.entry(tick)?
-        && let Some(observed) = cache.get(&entry.commit_root)
-    {
-        let cancelled = cancel();
+    let entry = journal.entry(tick)?;
+    if let Some(asked) = kept(entry, cache, cancel) {
+        return Ok(asked);
+    }
+    let Some(_held) = cache.slot.wait(cancel) else {
         return Ok(Asked {
-            shown: (!cancelled).then_some((entry.commit_root, observed)),
-            cancelled,
+            shown: None,
+            cancelled: true,
             replayed_ticks: 0,
         });
+    };
+    // Whoever had the place may have replayed this very tick.
+    if let Some(asked) = kept(entry, cache, cancel) {
+        return Ok(asked);
     }
     let mut shown = None;
     let mut replayed_ticks = 0;
@@ -315,6 +360,7 @@ fn ask(
     let cancelled = walk(
         journal,
         pages,
+        &cache.slot,
         (tick, tick),
         &mut counted,
         &mut |entry, observed| {

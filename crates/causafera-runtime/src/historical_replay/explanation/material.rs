@@ -242,6 +242,10 @@ impl Reading {
         if !founded {
             return Ok(Some(span));
         }
+        // The founding is a whole world too.
+        let Some(_held) = self.cache.slot.wait(cancel) else {
+            return Ok(None);
+        };
         if cancel() {
             return Ok(None);
         }

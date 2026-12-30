@@ -1879,6 +1879,23 @@ Looking for this found that each tick copied every chunk's ground into the next 
 says shares it kept the first copy, so the ground was held twice from the second tick on. A new field
 now shares it.
 
+### D58 — P10 closes on whole-world replay, one replay at a time (2026-12-30)
+
+P10 accepts replaying the whole world, so no dependency certificate, partition summary or scoped
+planner is built and no scoped speedup is claimed; with nothing certified there is no
+under-approximation to detect. The reverse and history-search indexes its text calls optional are not
+built either.
+
+The one thing missing from its acceptance was memory admission: every replay restores a whole world,
+and since D56 any number of jobs could run at once. A session and the jobs taken from it now share one
+place to replay in (`historical_replay/slot.rs`), as the design's "one bounded replay worker per
+world" says. A later replay waits and keeps asking its `cancel`, every 20 ms; a replay asked for from
+inside another on the same thread goes ahead. The founding a resumed surface-loop explanation
+rebuilds is built in that place too. A tick waited for is taken from the kept ticks, which is the
+deduplication there is; ranges are not deduplicated. There is no queue object: what waits are the
+caller's own threads, each holding its question and a journal reader. A visitor of `replay` must not
+wait for another thread that replays the same world.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1894,9 +1911,11 @@ now shares it.
 - [x] 2026-11-15: maintainer requests staged execution. Proposal activated; P1 contracts remain gated.
 - [x] 2026-12-28: P0 attributed baseline and semantic oracles; see P0b4 below for its limits.
 - [x] 2026-12-28: P1 contracts accepted and their frozen parts implemented; see "P1 execution".
-- [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
+- [x] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
   P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e (`0abf5ff`) complete; P2 is closed
-  with the carry-overs of D34. P2f fixed unbounded handle growth (see "P2f execution").
+  with the carry-overs of D34. P2f fixed unbounded handle growth (see "P2f execution"). Of D34's carry-overs: V10 read models and versioned formats came with P6, saving the origins with
+  P3 and P4, page replacement and numeric workspaces with P3 and P7. `SelectedAudit` still has no
+  consumer and no read model is cached by root; a host keeps the last one it asked for.
 - [x] P3: P3n keeps the digests of unchanging pages and closes the stage (D57; see "P3n execution"). P3m encodes pages on the field workers and brings the durable million-cell tick under its gate after warm-up (see "P3m execution"). P3l adds per-domain physical roots (see "P3l execution", D49). P3k brings serialization scratch within 16 MiB (see "P3k execution"). (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
   resolution); page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution"); P3i compresses stored pages.
@@ -1922,8 +1941,13 @@ now shares it.
 - [ ] P9: in progress; P9a (`93af63e`) lifted the legacy transfer bound for V10 (D39). P9b adds
   rectangle active regions up to 32 by 32 chunks (D42); P9c the zero-state skips and activity
   counters (D43).
-- [ ] P10: not started. Historical queries replay the whole world, which the stage accepts; no scoped
-  speedup is claimed.
+- [x] P10: closed on whole-world replay with one replay at a time (D58). `replay_admission.rs`: a second
+  replay job, explanation job and witness query wait for the first and give up when cancelled; a
+  replay inside a replay does not wait for itself; a tick waited for is not replayed twice (the first
+  and third failed before the change). Cache eviction is covered by
+  `a_full_cache_lets_go_of_the_tick_asked_about_longest_ago`, cancellation by the history query
+  tests, and the W9 inspection gates by "P11 final campaign". Full release suite 1433
+  passed, 0 failed, 7 ignored; clippy and fmt clean.
 - [x] P11: the laboratory runs V10 (D52). `continuation_runtime.rs` compares every checkpoint with
   a V9 run, at the command's default parameters too (1,000 ticks): physical root and activity counts
   equal. Release workspace tests 1413 passed, 0 failed, 7 ignored; fmt, clippy and `git diff

@@ -4,17 +4,24 @@
 //! which names one tick of one history. Nothing here is written to disk, and an
 //! answer never depends on what is held: a tick that was let go is replayed
 //! again.
+//!
+//! Beside them is the one place this world is replayed in.
 
 use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::Observed;
+use super::slot::ReplaySlot;
 use crate::DurableSession;
 
 const DEFAULT_LIMIT: usize = 256 << 20;
 
-pub(crate) struct ReplayCache(Mutex<Kept>);
+/// What the replays of one world share.
+pub(crate) struct ReplayCache {
+    kept: Mutex<Kept>,
+    pub(super) slot: ReplaySlot,
+}
 
 struct Kept {
     limit: usize,
@@ -32,19 +39,22 @@ struct Tick {
 
 impl Default for ReplayCache {
     fn default() -> Self {
-        Self(Mutex::new(Kept {
-            limit: DEFAULT_LIMIT,
-            bytes: 0,
-            uses: 0,
-            ticks: BTreeMap::new(),
-        }))
+        Self {
+            kept: Mutex::new(Kept {
+                limit: DEFAULT_LIMIT,
+                bytes: 0,
+                uses: 0,
+                ticks: BTreeMap::new(),
+            }),
+            slot: ReplaySlot::default(),
+        }
     }
 }
 
 impl ReplayCache {
     fn kept(&self) -> MutexGuard<'_, Kept> {
         // Nothing that holds the lock can leave the count and the map apart.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn get(&self, commit_root: &[u8; 32]) -> Option<Arc<Observed>> {

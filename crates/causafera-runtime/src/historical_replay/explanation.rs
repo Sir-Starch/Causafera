@@ -173,6 +173,7 @@ impl Reading {
             let cancelled = walk(
                 &self.journal,
                 &self.pages,
+                &self.cache.slot,
                 (from, through),
                 cancel,
                 &mut |_, observed| {

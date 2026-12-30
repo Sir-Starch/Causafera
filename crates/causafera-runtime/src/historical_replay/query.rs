@@ -136,7 +136,7 @@ impl DurableSession {
                 tick: parent.completed_tick.max(journal.first_tick()? + 1),
                 after: None,
             };
-            search(journal, pages, &start, budget, cancel)
+            search(journal, pages, &self.replayed, &start, budget, cancel)
         })
     }
 
@@ -154,7 +154,7 @@ impl DurableSession {
                     "the cursor belongs to another history",
                 ));
             }
-            search(journal, pages, cursor, budget, cancel)
+            search(journal, pages, &self.replayed, cursor, budget, cancel)
         })
     }
 }
@@ -263,6 +263,7 @@ fn parents(
 fn search(
     journal: &Journal,
     pages: &PageStore,
+    cache: &ReplayCache,
     from: &ChildCursor,
     budget: QueryBudget,
     cancel: &mut dyn FnMut() -> bool,
@@ -280,6 +281,7 @@ fn search(
         cancelled = walk(
             journal,
             pages,
+            &cache.slot,
             (from.tick, end),
             cancel,
             &mut |entry, observed| {
