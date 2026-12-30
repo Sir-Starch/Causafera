@@ -40,11 +40,19 @@ fn observer_query(request: Vec<u8>, state: State<'_, ObserverState>) -> CommandR
 #[tauri::command]
 async fn observer_analyze(request: Vec<u8>, state: State<'_, ObserverState>) -> CommandResult {
     let session = Arc::clone(&state.0);
+    // The session is locked to take the question and to present the answer,
+    // not while history is replayed, so the run can be stepped and drawn then.
     let bytes = tauri::async_runtime::spawn_blocking(move || {
-        let mut session = session
-            .lock()
-            .map_err(|_| "observer session lock was poisoned".to_owned())?;
-        session.analyze(&request).map_err(|error| error.to_string())
+        let lock = || {
+            session
+                .lock()
+                .map_err(|_| "observer session lock was poisoned".to_owned())
+        };
+        let job = lock()?.analysis_job().map_err(|error| error.to_string())?;
+        let analysis = job.run().map_err(|error| error.to_string())?;
+        lock()?
+            .present(analysis, &request)
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| format!("observer analysis task failed: {error}"))??;

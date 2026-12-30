@@ -10,6 +10,7 @@
 
 use std::num::NonZeroUsize;
 use std::path::Path;
+use std::sync::Arc;
 
 use causafera_persistence::group_commit::GroupJournal;
 use causafera_persistence::{
@@ -98,7 +99,7 @@ pub struct DurableSession {
     /// The continuation root of the last committed tick.
     root: [u8; 32],
     /// Replayed ticks kept for repeated queries.
-    pub(crate) replayed: ReplayCache,
+    pub(crate) replayed: Arc<ReplayCache>,
     opened: Option<OpenReport>,
     /// Set when the session founded its world, so that its state has held every
     /// window of surface changes from the start. No saved state holds them.
@@ -177,7 +178,7 @@ impl DurableSession {
             founded_here: true,
             last_write: WriteReport::pages(genesis, 1),
             lost: false,
-            replayed: ReplayCache::default(),
+            replayed: Arc::default(),
         })
     }
 
@@ -232,7 +233,7 @@ impl DurableSession {
             founded_here: false,
             last_write: WriteReport::default(),
             lost: false,
-            replayed: ReplayCache::default(),
+            replayed: Arc::default(),
         })
     }
 
@@ -408,6 +409,10 @@ impl DurableSession {
     ) -> Result<causafera_observer_api::ScopedRuntimeSummary, RuntimeError> {
         self.check()?;
         self.runtime.scoped_summary_named(self.root)
+    }
+
+    pub(crate) fn pages(&self) -> &PageStore {
+        &self.pages
     }
 
     /// Reads the directory once everything committed is durable.

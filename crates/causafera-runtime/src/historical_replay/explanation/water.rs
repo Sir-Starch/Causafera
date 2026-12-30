@@ -5,13 +5,14 @@
 use causafera_core::EventAddressV1;
 use causafera_explanation::{
     ExplanationClaim, HYDROLOGY_TRANSFER_ACCEPTED_SCHEMA, HYDROLOGY_TRANSFER_LIMITED_SCHEMA,
-    HydrologyConservationClaim, HydrologyForcingClaim, HydrologyTransferPathClaim, exact_volume,
+    HydrologyConservationClaim, HydrologyForcingClaim, HydrologyStorageClaim,
+    HydrologyTransferPathClaim, exact_volume,
 };
 use causafera_geography::HydrologyCarrierKey;
 use causafera_observer_api::MAX_HYDROLOGY_TRANSFER_SUMMARIES;
 use causafera_types::ChartChunkCoord;
 
-use super::{AddressedExplanation, Cited, INVALID, Observed, conserved, invalid};
+use super::{AddressedExplanation, Cited, INVALID, Observed, Reading, conserved, invalid};
 use crate::hydrology_events::HYDROLOGY_CONSERVATION_EVENT_KIND;
 use crate::hydrology_history_explanation::is_evapotranspiration;
 use crate::hydrology_projection::MAX_EXPLANATION_EVIDENCE_TRACES;
@@ -31,30 +32,75 @@ struct Forced {
     settlements: Vec<EventAddressV1>,
 }
 
-impl DurableSession {
-    /// The storage, forcing, conservation and transfer claims V9 makes over
-    /// `scope` after the head tick. `None` if `cancel` answered `true` first.
-    pub fn hydrology_explanation(
-        &self,
-        scope: Option<ChartChunkCoord>,
-        cancel: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<AddressedExplanation>, RuntimeError> {
-        let time = self.current_time().raw();
-        let Some(observed) = self.replayed_tick(time, cancel)? else {
-            return Ok(None);
-        };
-        self.water(scope, Some((time, &observed)), None, cancel)
-    }
+/// What a water question takes from the head state.
+pub(super) struct WaterHead {
+    scope: Option<ChartChunkCoord>,
+    storage: HydrologyStorageClaim,
+    /// What the storage claim stands on.
+    stored: Vec<EventAddressV1>,
+    /// Applied forcing records: scheduled tick, id, applied tick, origin.
+    applied: Vec<(u64, u64, u64, EventAddressV1)>,
+}
 
-    /// The claims V9 makes over `scope` for the batch whose conservation check
-    /// is `batch`: unknown if the history holds no such event. A batch of more
-    /// transfers than one evidence page is refused, as V9 refuses it.
-    pub fn hydrology_explanation_for_batch(
+impl DurableSession {
+    /// The head's water over `scope`, with the forcing records applied at
+    /// `only` or all of them.
+    pub(super) fn water_head(
         &self,
-        batch: EventAddressV1,
         scope: Option<ChartChunkCoord>,
+        only: Option<u64>,
+    ) -> Result<WaterHead, RuntimeError> {
+        let state = self.runtime().lock_state()?;
+        let storage = state.hydrology.storage_claim(scope).map_err(invalid)?;
+        let stored = storage
+            .evidence_traces
+            .iter()
+            .map(|&trace| state.traces.address(trace).ok_or(INVALID))
+            .collect::<Result<Vec<_>, _>>()?;
+        let applied = state
+            .hydrology
+            .forcing
+            .iter()
+            .filter_map(|record| Some((record, record.applied_at()?)))
+            .filter(|&(_, applied_at)| only.is_none_or(|tick| tick == applied_at))
+            .map(|(record, applied_at)| {
+                let origin = state.traces.address(record.origin_trace()).ok_or(INVALID)?;
+                Ok((
+                    record.scheduled_tick(),
+                    record.forcing_id(),
+                    applied_at,
+                    origin,
+                ))
+            })
+            .collect::<Result<Vec<_>, RuntimeError>>()?;
+        Ok(WaterHead {
+            scope,
+            storage,
+            stored,
+            applied,
+        })
+    }
+}
+
+impl Reading {
+    /// The storage, forcing, conservation and transfer claims V9 makes over the
+    /// head's scope, after the head tick or for the batch whose conservation
+    /// check is `batch`: unknown if the history holds no such event. A batch of
+    /// more transfers than one evidence page is refused, as V9 refuses it.
+    /// `None` if `cancel` answered `true` first.
+    pub(super) fn hydrology(
+        &self,
+        head: &WaterHead,
+        batch: Option<EventAddressV1>,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<AddressedExplanation>, RuntimeError> {
+        let Some(batch) = batch else {
+            let time = self.time.raw();
+            let Some(observed) = self.replayed_tick(time, cancel)? else {
+                return Ok(None);
+            };
+            return self.water(head, Some((time, &observed)), cancel);
+        };
         let Some(tick) = self.tick_of(batch, cancel)? else {
             return Ok(None);
         };
@@ -83,54 +129,23 @@ impl DurableSession {
                 schema_id: HYDROLOGY_TRANSFER_EVIDENCE_SCHEMA.raw(),
             });
         }
-        self.water(scope, found, Some(batch.completed_tick), cancel)
+        self.water(head, found, cancel)
     }
 
-    /// The claims over `scope` from the head state and `batch`, explaining the
-    /// forcing records applied at `only` or all of them.
+    /// The claims from the head and `batch`.
     fn water(
         &self,
-        scope: Option<ChartChunkCoord>,
+        head: &WaterHead,
         batch: Option<(u64, &Observed)>,
-        only: Option<u64>,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<AddressedExplanation>, RuntimeError> {
+        let scope = head.scope;
         let conservation = batch.and_then(|(_, observed)| {
             conserved(observed, HYDROLOGY_CONSERVATION_EVENT_KIND)
                 .zip(observed.evidence.hydrology_conservation.as_ref())
         });
 
-        let (world_seed, storage, mut stored, applied) = {
-            let state = self.runtime().lock_state()?;
-            let storage = state.hydrology.storage_claim(scope).map_err(invalid)?;
-            let stored = storage
-                .evidence_traces
-                .iter()
-                .map(|&trace| state.traces.address(trace).ok_or(INVALID))
-                .collect::<Result<Vec<_>, _>>()?;
-            let applied = state
-                .hydrology
-                .forcing
-                .iter()
-                .filter_map(|record| Some((record, record.applied_at()?)))
-                .filter(|&(_, applied_at)| only.is_none_or(|tick| tick == applied_at))
-                .map(|(record, applied_at)| {
-                    let origin = state.traces.address(record.origin_trace()).ok_or(INVALID)?;
-                    Ok((
-                        record.scheduled_tick(),
-                        record.forcing_id(),
-                        applied_at,
-                        origin,
-                    ))
-                })
-                .collect::<Result<Vec<_>, RuntimeError>>()?;
-            (
-                state.config.deterministic.world_seed,
-                storage,
-                stored,
-                applied,
-            )
-        };
+        let mut stored = head.stored.clone();
         stored.sort_unstable();
         stored.dedup();
         stored.truncate(MAX_EXPLANATION_EVIDENCE_TRACES);
@@ -140,7 +155,7 @@ impl DurableSession {
         // V9 explains no forcing before the first conserved batch.
         let mut forced = Vec::new();
         if let (Some(_), Some((time, observed))) = (conservation, batch) {
-            for (scheduled_tick, forcing_id, applied_at, origin) in applied {
+            for &(scheduled_tick, forcing_id, applied_at, origin) in &head.applied {
                 let earlier;
                 let applying = if applied_at == time {
                     observed
@@ -187,7 +202,7 @@ impl DurableSession {
         let cited = Cited::new(events);
         let position = |address| cited.position(address);
 
-        let mut storage = storage;
+        let mut storage = head.storage.clone();
         storage.evidence_traces = stored.into_iter().map(position).collect();
         let mut claims = storage.to_explanation_claims().map_err(invalid)?;
         if forced.is_empty() {
@@ -256,9 +271,7 @@ impl DurableSession {
             }
         }
 
-        cited
-            .report(world_seed, self.current_time(), claims)
-            .map(Some)
+        cited.report(self.world_seed, self.time, claims).map(Some)
     }
 }
 

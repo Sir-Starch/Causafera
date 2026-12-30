@@ -9,31 +9,26 @@ use causafera_explanation::{
 };
 use causafera_types::SimulationTime;
 
-use super::{AddressedExplanation, Cited, Observed, conserved, invalid};
-use crate::{DurableSession, RuntimeError, THERMAL_CONSERVATION_EVENT_KIND};
+use super::{AddressedExplanation, Cited, Observed, Reading, conserved, invalid};
+use crate::{RuntimeError, THERMAL_CONSERVATION_EVENT_KIND};
 
 const MISSING: RuntimeError = RuntimeError::InvalidSnapshot("missing thermal conservation receipt");
 
-impl DurableSession {
-    /// The claim that the head tick conserved heat. `None` if `cancel`
-    /// answered `true` first.
-    pub fn thermal_conservation_explanation(
+impl Reading {
+    /// The claim that the head tick, or the tick whose conservation check is
+    /// `batch`, conserved heat: unknown if the history holds no such event.
+    /// `None` if `cancel` answered `true` first.
+    pub(super) fn thermal(
         &self,
+        batch: Option<EventAddressV1>,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<AddressedExplanation>, RuntimeError> {
-        let Some(observed) = self.replayed_tick(self.current_time().raw(), cancel)? else {
-            return Ok(None);
+        let Some(batch) = batch else {
+            let Some(observed) = self.replayed_tick(self.time.raw(), cancel)? else {
+                return Ok(None);
+            };
+            return self.heat(&observed)?.ok_or(MISSING).map(Some);
         };
-        self.heat(&observed)?.ok_or(MISSING).map(Some)
-    }
-
-    /// The same claim for the tick whose conservation check is `batch`,
-    /// unknown if the history holds no such event.
-    pub fn thermal_conservation_explanation_for_batch(
-        &self,
-        batch: EventAddressV1,
-        cancel: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<AddressedExplanation>, RuntimeError> {
         let Some(tick) = self.tick_of(batch, cancel)? else {
             return Ok(None);
         };
@@ -50,7 +45,7 @@ impl DurableSession {
         )
         .map_err(invalid)?;
         Cited::new(Vec::new())
-            .report(self.world_seed()?, self.current_time(), vec![claim])
+            .report(self.world_seed, self.time, vec![claim])
             .map(Some)
     }
 
@@ -62,7 +57,7 @@ impl DurableSession {
         ) else {
             return Ok(None);
         };
-        let time = self.current_time();
+        let time = self.time;
         let transfers = &observed.evidence.thermal_transfers;
         let neighbors: BTreeSet<_> = transfers
             .iter()
@@ -97,8 +92,6 @@ impl DurableSession {
         }
         .to_explanation_claim()
         .map_err(invalid)?;
-        cited
-            .report(self.world_seed()?, time, vec![claim])
-            .map(Some)
+        cited.report(self.world_seed, time, vec![claim]).map(Some)
     }
 }

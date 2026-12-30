@@ -266,12 +266,12 @@ export class ObserverSessionController {
     if (this.store.snapshot.analyzing) return;
     this.stop();
     this.store.patch({ analyzing: true, error: undefined, errorKind: undefined });
+    // The host answers for the tick it was asked at, and a step may land
+    // before the answer does.
+    const askedAt = this.store.snapshot.summary?.simulationTicks;
     try {
       const report = await client.analyze();
-      this.store.patch({
-        explanation: report,
-        explanationTicks: this.store.snapshot.summary?.simulationTicks,
-      });
+      this.store.patch({ explanation: report, explanationTicks: askedAt });
     } catch (cause) {
       this.store.patch({ error: message(cause), errorKind: errorKindOf(cause) });
     } finally {

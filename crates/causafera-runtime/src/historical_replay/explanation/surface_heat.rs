@@ -4,21 +4,57 @@
 use causafera_core::EventAddressV1;
 use causafera_explanation::MaterialSurfaceThermalExchangeClaim;
 
-use super::{AddressedExplanation, Cited, invalid};
+use super::{AddressedExplanation, Cited, Reading, invalid};
 use crate::{
     DurableSession, MAX_MATERIAL_SURFACE_TRANSITIONS, MaterialExchangeEvidence, MaterialSurfaceId,
     RuntimeError,
 };
 
 impl DurableSession {
-    /// The latest exchange of `surface` that V9's bounded window would still
-    /// hold, or unknown. `None` if `cancel` answered `true` first.
-    pub fn material_surface_thermal_explanation(
+    /// What `surface` holds now; refuses a surface the world does not have.
+    pub(super) fn retained_heat(&self, surface: MaterialSurfaceId) -> Result<i64, RuntimeError> {
+        self.runtime()
+            .lock_state()?
+            .material_surfaces
+            .get(&surface)
+            .map(|held| held.thermal.retained_energy.get())
+            .ok_or(RuntimeError::InvalidSnapshot("unknown material surface"))
+    }
+}
+
+impl Reading {
+    /// The exchange of `surface` recorded by the event `exchange`, or else the
+    /// latest one V9's bounded window would still hold; unknown if neither is
+    /// there. `None` if `cancel` answered `true` first.
+    pub(super) fn surface_heat(
         &self,
         surface: MaterialSurfaceId,
+        retained: i64,
+        exchange: Option<EventAddressV1>,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<AddressedExplanation>, RuntimeError> {
-        let retained = self.retained_heat(surface)?;
+        let Some(exchange) = exchange else {
+            return self.latest_exchange(surface, retained, cancel);
+        };
+        let Some(tick) = self.tick_of(exchange, cancel)? else {
+            return Ok(None);
+        };
+        let found = tick.as_ref().and_then(|observed| {
+            observed
+                .evidence
+                .material_exchanges
+                .iter()
+                .find(|held| held.id == surface && held.transition == exchange)
+        });
+        self.exchange_report(found, retained).map(Some)
+    }
+
+    fn latest_exchange(
+        &self,
+        surface: MaterialSurfaceId,
+        retained: i64,
+        cancel: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<AddressedExplanation>, RuntimeError> {
         let walked = self.walk_back(
             cancel,
             |held: &mut Vec<MaterialExchangeEvidence>, evidence| {
@@ -42,37 +78,6 @@ impl DurableSession {
         self.exchange_report(latest, retained).map(Some)
     }
 
-    /// The exchange of `surface` recorded by the event `exchange`, or unknown.
-    pub fn material_surface_thermal_explanation_for_event(
-        &self,
-        surface: MaterialSurfaceId,
-        exchange: EventAddressV1,
-        cancel: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<AddressedExplanation>, RuntimeError> {
-        let retained = self.retained_heat(surface)?;
-        let Some(tick) = self.tick_of(exchange, cancel)? else {
-            return Ok(None);
-        };
-        let found = tick.as_ref().and_then(|observed| {
-            observed
-                .evidence
-                .material_exchanges
-                .iter()
-                .find(|held| held.id == surface && held.transition == exchange)
-        });
-        self.exchange_report(found, retained).map(Some)
-    }
-
-    /// What `surface` holds now; refuses a surface the world does not have.
-    fn retained_heat(&self, surface: MaterialSurfaceId) -> Result<i64, RuntimeError> {
-        self.runtime()
-            .lock_state()?
-            .material_surfaces
-            .get(&surface)
-            .map(|held| held.thermal.retained_energy.get())
-            .ok_or(RuntimeError::InvalidSnapshot("unknown material surface"))
-    }
-
     fn exchange_report(
         &self,
         exchange: Option<&MaterialExchangeEvidence>,
@@ -94,6 +99,6 @@ impl DurableSession {
             None => MaterialSurfaceThermalExchangeClaim::unknown(retained),
         }
         .map_err(invalid)?;
-        cited.report(self.world_seed()?, self.current_time(), vec![claim])
+        cited.report(self.world_seed, self.time, vec![claim])
     }
 }

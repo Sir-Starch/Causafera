@@ -19,7 +19,7 @@ mod witness_page;
 
 pub use ancestry::{AncestryCursor, AncestryPage, AncestryStop};
 pub(crate) use cache::ReplayCache;
-pub use explanation::AddressedExplanation;
+pub use explanation::{AddressedExplanation, ExplanationJob, ExplanationQuery};
 pub use query::{ChildCursor, ChildPage, ChildStop, EventLookup, Parents, QueryBudget};
 pub use witness_page::WitnessPage;
 

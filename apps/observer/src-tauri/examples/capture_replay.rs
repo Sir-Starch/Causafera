@@ -76,14 +76,21 @@ fn main() {
         });
     }
 
+    let analysis = session
+        .analysis_job()
+        .and_then(session::AnalysisJob::run)
+        .expect("the analysis must answer");
     let explanation = session
-        .analyze(&encode_query(&ObserverQuery {
-            request_id: 9_000,
-            protocol_version: OBSERVER_PROTOCOL_V1,
-            kind: QueryKind::ScopedExplanation,
-            scope: None,
-            payload: Vec::new(),
-        }))
+        .present(
+            analysis,
+            &encode_query(&ObserverQuery {
+                request_id: 9_000,
+                protocol_version: OBSERVER_PROTOCOL_V1,
+                kind: QueryKind::ScopedExplanation,
+                scope: None,
+                payload: Vec::new(),
+            }),
+        )
         .expect("explanation query must succeed");
 
     let mut json = String::with_capacity(1 << 16);

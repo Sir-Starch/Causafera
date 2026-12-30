@@ -16,16 +16,16 @@ use causafera_explanation::{
     MaterialSurfaceLocalManaTransitionClaim, MaterialSurfaceLoopClaim, NumericClaimValue,
 };
 
-use super::{AddressedExplanation, Cited, INVALID, invalid};
+use super::{AddressedExplanation, Cited, INVALID, Reading, invalid};
 use crate::material_surface::push_into_window;
 use crate::{
     AuditTap, DurableSession, EXPERIMENT_RECIPE_MANA_SOURCE_EVENT_KIND, EventLookup,
     MANA_EVENT_KIND, MaterialContactEvidence, MaterialGateEvidence, MaterialSurfaceId, Runtime,
-    RuntimeError,
+    RuntimeConfig, RuntimeError,
 };
 
 /// The transitions replayed so far, oldest first.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Span {
     contacts: Vec<MaterialContactEvidence>,
     gates: Vec<MaterialGateEvidence>,
@@ -74,19 +74,71 @@ fn described(
         .or_else(|| asked.is_none().then(|| contacts.last()).flatten())
 }
 
+/// What a surface loop question takes from the head state.
+pub(super) struct LoopHead {
+    surface: Option<MaterialSurfaceId>,
+    window: Window,
+    /// Recipe mana sources that ran: address, intensity before and after.
+    sources: Vec<(EventAddressV1, i64, i64)>,
+    repeated_structure_observed: bool,
+}
+
+/// Where the window of surface transitions comes from.
+enum Window {
+    /// The session founded its world, so its state held the whole window.
+    Held(Span),
+    /// No saved state keeps it: the history is replayed, and the founding is
+    /// rebuilt from this recipe.
+    Replayed(Box<RuntimeConfig>),
+}
+
 impl DurableSession {
-    /// The loop through `surface`, or through the surface gated last. `None` if
-    /// `cancel` answered `true` first.
-    pub fn material_surface_loop_explanation(
+    pub(super) fn loop_head(
         &self,
         surface: Option<MaterialSurfaceId>,
+    ) -> Result<LoopHead, RuntimeError> {
+        let held = self.holds_whole_windows();
+        let state = self.runtime().lock_state()?;
+        let window = if held {
+            let (contacts, gates) =
+                state.material_window(|trace| state.traces.address(trace).ok_or(INVALID))?;
+            Window::Held(Span { contacts, gates })
+        } else {
+            Window::Replayed(Box::new(state.config.clone()))
+        };
+        let sources = state
+            .executed_experiment_recipe_mana_sources
+            .iter()
+            .filter_map(|source| {
+                Some((
+                    state.traces.address(source.source_trace)?,
+                    source.before_intensity,
+                    source.after_intensity,
+                ))
+            })
+            .collect();
+        Ok(LoopHead {
+            surface,
+            window,
+            sources,
+            repeated_structure_observed: state.pattern_history.samples().count() >= 2,
+        })
+    }
+}
+
+impl Reading {
+    /// The loop through the head's surface, or through the surface gated last.
+    /// `None` if `cancel` answered `true` first.
+    pub(super) fn surface_loop(
+        &self,
+        head: &LoopHead,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<AddressedExplanation>, RuntimeError> {
-        let time = self.current_time();
-        let held = if self.holds_whole_windows() {
-            self.held_span(cancel)?
-        } else {
-            self.replayed_span(surface, cancel)?
+        let time = self.time;
+        let surface = head.surface;
+        let held = match &head.window {
+            Window::Held(span) => (!cancel()).then(|| span.clone()),
+            Window::Replayed(config) => self.replayed_span(surface, config, cancel)?,
         };
         let Some(span) = held else {
             return Ok(None);
@@ -99,26 +151,6 @@ impl DurableSession {
         )?;
         let observation_start = contacts.first().map_or(time, |first| first.occurred_at);
 
-        let (world_seed, repeated_structure_observed, sources) = {
-            let state = self.runtime().lock_state()?;
-            let sources = state
-                .executed_experiment_recipe_mana_sources
-                .iter()
-                .filter_map(|source| {
-                    Some((
-                        state.traces.address(source.source_trace)?,
-                        source.before_intensity,
-                        source.after_intensity,
-                    ))
-                })
-                .collect::<Vec<_>>();
-            (
-                state.config.deterministic.world_seed,
-                state.pattern_history.samples().count() >= 2,
-                sources,
-            )
-        };
-
         let Some(contact_trace) = transition.contact else {
             let cited = Cited::new(Vec::new());
             let claim = ExplanationClaim::unknown(
@@ -130,13 +162,16 @@ impl DurableSession {
             .map_err(invalid)?;
             let local = MaterialSurfaceLocalManaTransitionClaim::unknown(transition.mana_total)
                 .map_err(invalid)?;
-            return cited.report(world_seed, time, vec![claim, local]).map(Some);
+            return cited
+                .report(self.world_seed, time, vec![claim, local])
+                .map(Some);
         };
 
         let Some(mana_transition) = self.mana_transition(transition.mana_effect, cancel)? else {
             return Ok(None);
         };
-        let source = sources
+        let source = head
+            .sources
             .iter()
             .find(|(address, ..)| Some(*address) == mana_transition);
         let gate = gates.iter().rev().find(|gate| gate.id == transition.id);
@@ -161,7 +196,7 @@ impl DurableSession {
             mana_transition_trace: mana_transition.map(position),
             mana_before: source.map(|&(_, before, _)| before),
             mana_after: source.map(|&(.., after)| after),
-            repeated_structure_observed,
+            repeated_structure_observed: head.repeated_structure_observed,
         }
         .to_explanation_claims()
         .map_err(invalid)?;
@@ -178,7 +213,7 @@ impl DurableSession {
             None => MaterialSurfaceLocalManaTransitionClaim::unknown(transition.mana_total)
                 .map_err(invalid)?,
         });
-        cited.report(world_seed, time, claims).map(Some)
+        cited.report(self.world_seed, time, claims).map(Some)
     }
 
     /// Replays back from the head until the window shows a mana effect on the
@@ -186,6 +221,7 @@ impl DurableSession {
     fn replayed_span(
         &self,
         surface: Option<MaterialSurfaceId>,
+        config: &RuntimeConfig,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<Span>, RuntimeError> {
         let walked = self.walk_back(
@@ -209,31 +245,10 @@ impl DurableSession {
         if cancel() {
             return Ok(None);
         }
-        let mut founding = self.founding_span()?;
+        let mut founding = founding_span(config)?;
         founding.contacts.extend(span.contacts);
         founding.gates.extend(span.gates);
         Ok(Some(founding))
-    }
-
-    /// The transitions the live state holds.
-    fn held_span(&self, cancel: &mut dyn FnMut() -> bool) -> Result<Option<Span>, RuntimeError> {
-        if cancel() {
-            return Ok(None);
-        }
-        let state = self.runtime().lock_state()?;
-        let (contacts, gates) =
-            state.material_window(|trace| state.traces.address(trace).ok_or(INVALID))?;
-        Ok(Some(Span { contacts, gates }))
-    }
-
-    /// The transitions of the founding, which no tick replays.
-    fn founding_span(&self) -> Result<Span, RuntimeError> {
-        let config = self.runtime().lock_state()?.config.clone();
-        let founded = Runtime::new_continuation(config, AuditTap::None)?;
-        let state = founded.lock_state()?;
-        let (contacts, gates) =
-            state.material_window(|trace| state.traces.address(trace).ok_or(INVALID))?;
-        Ok(Span { contacts, gates })
     }
 
     /// The mana change among the causes of `effect`, if there was one; `None`
@@ -265,4 +280,13 @@ impl DurableSession {
         }
         Ok(Some(None))
     }
+}
+
+/// The transitions of the founding, which no tick replays.
+fn founding_span(config: &RuntimeConfig) -> Result<Span, RuntimeError> {
+    let founded = Runtime::new_continuation(config.clone(), AuditTap::None)?;
+    let state = founded.lock_state()?;
+    let (contacts, gates) =
+        state.material_window(|trace| state.traces.address(trace).ok_or(INVALID))?;
+    Ok(Span { contacts, gates })
 }

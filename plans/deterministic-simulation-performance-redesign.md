@@ -1854,6 +1854,17 @@ heap after any of ticks 17 to 64 is 1,002 B per cell, 23 of which the world with
 takes; p95 is 933 ms on 8 workers and 2,163 ms on one, peak resident 2.70 GiB
 ([evidence](../docs/performance/evidence/performance-redesign/d55-memory/README.md)).
 
+### D56 — an explanation is a job with its own journal reader (2026-12-30)
+
+Supersedes D48. Its condition, a host that ticks and explains at once, holds since D53: the desktop
+runs V10, and its commands share one mutex. A job copies from the head state what its question needs
+and opens the journal read-only at that head (`JournalReader`, a `Journal` that cannot append and
+holds no lease). It then replays without the session. The borrowed explanation methods take a job and
+run it, so there is one code path and the two cannot disagree. The founding-record explanation
+replays nothing and stays a plain call. Event lookups (`event`, `parents`, `children`, ancestry) still
+borrow the session: they are bounded by a budget and a cursor, the acceptance names replay and
+Explanation jobs, and no host asks them of a ticking session.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1889,7 +1900,7 @@ takes; p95 is 933 ms on 8 workers and 2,163 ms on one, peak resident 2.70 GiB
   (`2e83288`, kept conveyance graph and handle order), P7f (`7d725a7`, no allocation per resident
   cell) and P7g (`c1bd548`, edges held in vectors); see "P7a execution" to "P7g execution", and D38
   for what is left.
-- [ ] P6: in progress; what is left is the job form of explanations (D48). P6n adds the locale, executor and contact-to-action acceptance tests (see "P6n execution"). P6m puts the V10 explanation and the TypeScript decoders on the protocol (see "P6m execution"); P6l upgrades a segmented bundle. P6k (`a49ef08`; release suite 1391 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the surface-heat and earlier-batch explanations (see "P6k execution"), which gives every V9 explanation a V10 counterpart. P6j (`31a61f9`; release suite 1388 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the heat, founding and surface-loop explanations (see "P6j execution"). P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
+- [x] P6: P6o makes an explanation a job (D56; see "P6o execution"). P6n adds the locale, executor and contact-to-action acceptance tests (see "P6n execution"). P6m puts the V10 explanation and the TypeScript decoders on the protocol (see "P6m execution"); P6l upgrades a segmented bundle. P6k (`a49ef08`; release suite 1391 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the surface-heat and earlier-batch explanations (see "P6k execution"), which gives every V9 explanation a V10 counterpart. P6j (`31a61f9`; release suite 1388 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the heat, founding and surface-loop explanations (see "P6j execution"). P6i (`40daa46`; release suite 1386 passed, 0 failed, 6 ignored; boundary audit 6/6) adds the V10 water explanation (see "P6i execution", D46). P6g adds the V10 runtime summary (see "P6g execution"). P6f (`1b7acdf`)
   adds the V10 world projection (see "P6f execution"). P6a (`a59dc62`) added the V10 command line (see "P6a execution").
 - [ ] P8: the million-cell gate is met on 8 workers since P8d (`0825dc5`, see "P8d execution"), and
   large worlds start with them (D44); the per-cell clause of the memory row is not met (D45); P8a (`37b94e1`) added field workers, off by default; P8b (`1210a40`) cut the handle commit and P8c (`069085f`) the
@@ -3430,6 +3441,27 @@ Three tests, no change of behaviour; each passed when first run.
 Checkpoint `95c2498`. Runtime library tests 223 passed, 0 failed, 2 ignored; `durable_session` 17/17;
 `history_queries` 22/22; clippy `-D warnings` and `cargo fmt --check` clean. Test files only, so the
 full suite was last run at P6m.
+
+### P6o execution: explanations as jobs (2026-12-30)
+
+`ExplanationQuery` names one question and `ExplanationJob` answers it (D56). New tests:
+
+- `an_explanation_job_answers_for_the_head_it_was_taken_at`: every form of the question, on a
+  watered, a sparse and a contact world, founded and resumed and under group durability. The jobs are
+  taken at one head, the session commits seven ticks, and they run on another thread while it commits
+  seven more. Each answer or refusal equals what the session gave at that head.
+- `a_job_about_a_surface_the_world_does_not_have_is_refused_when_taken`.
+- `a_reader_keeps_the_head_it_was_taken_at_while_the_writer_appends` (persistence).
+- `an_analysis_describes_the_tick_it_was_asked_at_however_far_the_run_has_gone` (desktop). It found
+  that a reset during an analysis removed the history under it; a job now keeps the directory until it
+  is done, and the answer for a replaced session is refused.
+
+The frontend recorded the tick an analysis described when the answer arrived; it now records it when
+asked. That line has no test of its own (the store has no harness); typecheck, lint, build and the
+render smoke pass.
+
+Full release suite: 1427 passed, 0 failed, 7 ignored; clippy `-D warnings` and `cargo fmt --check`
+clean; audit source tests 89 pass with the six that fail on this machine for unchanged files.
 
 ### P3k execution: pages go to the store as they are written (2026-12-30)
 

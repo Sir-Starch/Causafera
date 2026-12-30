@@ -8,9 +8,11 @@
 //! at a time.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use thiserror::Error;
 
 use crate::failpoint;
@@ -19,6 +21,8 @@ use crate::page_tree::CommitDescriptorV10;
 const JOURNAL_FORMAT: u64 = 2;
 const DATABASE: &str = "journal.sqlite";
 const LOCK: &str = "journal.lock";
+/// How long a reader waits for a writer that holds the database for a moment.
+const READ_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum JournalError {
@@ -77,8 +81,10 @@ pub struct Journal {
     connection: Connection,
     identity: JournalIdentity,
     head: JournalEntry,
-    /// Held for the life of the writer; the lock ends with the file handle.
-    _lease: File,
+    /// Held for the life of the writer; the lock ends with the file handle. A
+    /// [`JournalReader`] has none.
+    _lease: Option<File>,
+    directory: PathBuf,
 }
 
 fn database(operation: &'static str) -> impl Fn(rusqlite::Error) -> JournalError {
@@ -128,6 +134,19 @@ fn connect(directory: &Path) -> Result<Connection, JournalError> {
         .and_then(|()| connection.pragma_update(None, "synchronous", "FULL"))
         .map_err(database("configure the journal"))?;
     Ok(connection)
+}
+
+/// A journal as it stood when the reader was taken: everything that reads a
+/// [`Journal`], with the head fixed there. It can append nothing.
+#[derive(Debug)]
+pub struct JournalReader(Journal);
+
+impl Deref for JournalReader {
+    type Target = Journal;
+
+    fn deref(&self) -> &Journal {
+        &self.0
+    }
 }
 
 impl JournalIdentity {
@@ -246,7 +265,8 @@ impl PendingJournal {
             connection,
             identity,
             head,
-            _lease: self.lease,
+            _lease: Some(self.lease),
+            directory: self.directory,
         })
     }
 }
@@ -335,8 +355,29 @@ impl Journal {
             connection,
             identity,
             head,
-            _lease: lease,
+            _lease: Some(lease),
+            directory: directory.to_path_buf(),
         })
+    }
+
+    /// The history up to this head through a connection of its own, read
+    /// while this writer goes on appending.
+    pub fn reader(&self) -> Result<JournalReader, JournalError> {
+        let connection = Connection::open_with_flags(
+            self.directory.join(DATABASE),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(database("open the journal for reading"))?;
+        connection
+            .busy_timeout(READ_WAIT)
+            .map_err(database("configure the journal for reading"))?;
+        Ok(JournalReader(Self {
+            connection,
+            identity: self.identity,
+            head: self.head,
+            _lease: None,
+            directory: self.directory.clone(),
+        }))
     }
 
     pub fn identity(&self) -> JournalIdentity {
@@ -587,6 +628,28 @@ mod tests {
         );
         assert_eq!(tail[2].commit_root, head.commit_root);
         assert_eq!(tail[1].predecessor, tail[0].commit_root);
+    }
+
+    #[test]
+    fn a_reader_keeps_the_head_it_was_taken_at_while_the_writer_appends() {
+        let directory = Directory::new("reader");
+        let mut journal = filled(&directory.0, 6);
+        let head = journal.head();
+        let reader = journal.reader().expect("reads");
+        for number in 7..=9 {
+            journal.append(tick(number), false).expect("appends");
+        }
+        assert_eq!(reader.head(), head);
+        assert_eq!(reader.first_tick(), Ok(0));
+        assert_eq!(reader.entry(7), Ok(None));
+        assert_eq!(reader.entry(6), Ok(Some(head)));
+        assert_eq!(reader.replay_range(5, 6), journal.replay_range(5, 6));
+        assert_eq!(reader.replay_range(6, 9), Ok(Vec::new()));
+        // It outlives its writer and holds no lease of its own.
+        drop(journal);
+        let reopened = Journal::open(&directory.0).expect("opens");
+        assert_eq!(reader.entry(6), Ok(Some(head)));
+        assert_eq!(reopened.head().record.tick, 9);
     }
 
     #[test]

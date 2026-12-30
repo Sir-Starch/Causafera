@@ -10,13 +10,15 @@ use causafera_observer_wire::{
     encode_scoped_runtime_summary, encode_stream_envelope,
 };
 use causafera_runtime::{
-    ActiveChunkShape, Durability, DurableSession, HYDROLOGY_BOOTSTRAP_PARAMETERS_SCHEMA_V1,
-    HYDROLOGY_LIMITS_SCHEMA_V1, HydrologyBootstrapParameters, HydrologyConfig,
-    HydrologyForcingSpec, RuntimeConfig, RuntimeError,
+    ActiveChunkShape, AddressedExplanation, Durability, DurableSession, ExplanationJob,
+    ExplanationQuery, HYDROLOGY_BOOTSTRAP_PARAMETERS_SCHEMA_V1, HYDROLOGY_LIMITS_SCHEMA_V1,
+    HydrologyBootstrapParameters, HydrologyConfig, HydrologyForcingSpec, RuntimeConfig,
+    RuntimeError,
 };
 use causafera_types::{ChartChunkCoord, ChunkCoord, SimulationTime, SpatialChartId, WaterVolume};
 use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64};
+use std::sync::Arc;
 use thiserror::Error;
 
 use crate::history_directory::HistoryDirectory;
@@ -51,7 +53,39 @@ pub struct ObserverSession {
     /// The world as the last advance saw it. An unaudited session shows what a
     /// tick moved only while the tick runs.
     world: ScopedWorldSnapshot,
-    _history: HistoryDirectory,
+    /// Tells the analyses of this session from those of one it replaced.
+    identity: Arc<()>,
+    _history: Arc<HistoryDirectory>,
+}
+
+/// An analysis asked of a session and not yet answered. It answers for the tick
+/// it was asked at and needs nothing from the session meanwhile.
+pub struct AnalysisJob {
+    // Declared before the directory, so that it is closed before the directory
+    // is removed.
+    job: ExplanationJob,
+    session: Arc<()>,
+    /// Kept until the job is done, though its session may be reset before.
+    _history: Arc<HistoryDirectory>,
+}
+
+/// An answered analysis, waiting to be presented by the session it came from.
+pub struct Analysis {
+    explanation: AddressedExplanation,
+    session: Arc<()>,
+}
+
+impl AnalysisJob {
+    pub fn run(self) -> Result<Analysis, SessionError> {
+        let explanation = self
+            .job
+            .run(&mut || false)?
+            .ok_or(SessionError::ExplanationStopped)?;
+        Ok(Analysis {
+            explanation,
+            session: self.session,
+        })
+    }
 }
 
 impl ObserverSession {
@@ -67,7 +101,8 @@ impl ObserverSession {
             runtime,
             protocol: ProtocolHandler::for_continuation(SimulationTime::new(0)),
             streams: ObserverStreamHub::default(),
-            _history: history,
+            identity: Arc::default(),
+            _history: Arc::new(history),
         };
         session.refresh_protocol()?;
         Ok(session)
@@ -147,14 +182,31 @@ impl ObserverSession {
         self.publish_runtime(false)
     }
 
-    pub fn analyze(&mut self, request: &[u8]) -> Result<Vec<u8>, SessionError> {
-        let explanation = self
-            .runtime
-            .material_surface_loop_explanation(None, &mut || false)?
-            .ok_or(SessionError::ExplanationStopped)?;
+    pub fn analysis_job(&self) -> Result<AnalysisJob, SessionError> {
+        let query = ExplanationQuery::SurfaceLoop { surface: None };
+        Ok(AnalysisJob {
+            job: self.runtime.explanation_job(query)?,
+            session: Arc::clone(&self.identity),
+            _history: Arc::clone(&self._history),
+        })
+    }
+
+    /// Answers `request` with an analysis of this session.
+    pub fn present(&mut self, analysis: Analysis, request: &[u8]) -> Result<Vec<u8>, SessionError> {
+        if !Arc::ptr_eq(&analysis.session, &self.identity) {
+            return Err(SessionError::SessionReplaced);
+        }
+        let explanation = analysis.explanation;
         self.protocol
             .set_scoped_explanation(&explanation.report, &explanation.event_references())?;
         Ok(self.protocol.handle_query(request)?)
+    }
+
+    /// An analysis asked, answered and presented in one call.
+    #[cfg(test)]
+    fn analyze(&mut self, request: &[u8]) -> Result<Vec<u8>, SessionError> {
+        let analysis = self.analysis_job()?.run()?;
+        self.present(analysis, request)
     }
 
     pub fn reset(&mut self, seed: u64) -> Result<Vec<u8>, SessionError> {
@@ -347,6 +399,8 @@ pub enum SessionError {
     History(#[from] std::io::Error),
     #[error("the explanation was stopped before it answered")]
     ExplanationStopped,
+    #[error("the run was reset while it was being analyzed")]
+    SessionReplaced,
     #[error(transparent)]
     Wire(#[from] WireError),
     #[error(transparent)]
@@ -875,5 +929,34 @@ mod tests {
                 .iter()
                 .any(|claim| claim.schema.raw() == 10 && claim.evidence_traces.len() >= 2)
         );
+    }
+    #[test]
+    fn an_analysis_describes_the_tick_it_was_asked_at_however_far_the_run_has_gone() {
+        let mut session = ObserverSession::new(13).unwrap();
+        session.open_runtime_stream().unwrap();
+        session.advance(4).unwrap();
+        let query = encode_query(&ObserverQuery {
+            request_id: 9,
+            protocol_version: OBSERVER_PROTOCOL_V1,
+            kind: QueryKind::ScopedExplanation,
+            scope: None,
+            payload: Vec::new(),
+        });
+
+        let job = session.analysis_job().unwrap();
+        session.advance(2).unwrap();
+        let analysis = job.run().unwrap();
+        let answer = decode_response(&session.present(analysis, &query).unwrap()).unwrap();
+
+        assert_eq!(answer.status, QueryStatus::Ok);
+        let report = decode_scoped_explanation(&answer.payload).unwrap().0;
+        assert_eq!(report.frames[0].checkpoint_time.raw(), 4);
+
+        let job = session.analysis_job().unwrap();
+        session.reset(14).unwrap();
+        assert!(matches!(
+            session.present(job.run().unwrap(), &query),
+            Err(SessionError::SessionReplaced)
+        ));
     }
 }

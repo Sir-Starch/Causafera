@@ -159,7 +159,7 @@ impl DurableSession {
     }
 }
 
-fn event(
+pub(super) fn event(
     journal: &Journal,
     pages: &PageStore,
     cache: &ReplayCache,

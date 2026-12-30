@@ -15,6 +15,14 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, explanations beside a running session
+
+- `DurableSession::explanation_job` takes an explanation as a job that reads the journal through a
+  connection of its own. It answers for the head it was taken at while the session commits ticks.
+  The existing explanation methods run the same job where they are called.
+- The desktop observer no longer holds its session while an analysis replays history, so the run can
+  be stepped and drawn meanwhile. An analysis is marked with the tick it was asked at.
+
 ### Detailed Development: Performance redesign, memory per cell
 
 - A wet cell of the continuation runtime holds about 1,000 B of live heap, down from about 2,900.

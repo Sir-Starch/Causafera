@@ -75,7 +75,9 @@ it; `physical_roots` in the library gives one root per domain, which says where 
 Running counts such as `physical_events` are not part of a saved state, so they cover one unbroken
 run. The explanation library (`DurableSession::hydrology_explanation` and its thermal,
 bootstrap-record and material-surface-loop siblings) explains the state after the last tick in the
-claims V9 makes; no command prints them.
+claims V9 makes; no command prints them. `DurableSession::explanation_job` takes the same question
+as a job that owns what it reads: it answers for the head it was taken at, on any thread, while the
+session goes on ticking. The desktop analysis runs that way.
 
 ### V9 bundles
 

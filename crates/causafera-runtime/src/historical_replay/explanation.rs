@@ -6,6 +6,7 @@
 //! answer.
 
 mod bootstrap;
+mod job;
 mod material;
 mod surface_heat;
 mod thermal;
@@ -19,11 +20,14 @@ use causafera_explanation::{
     ExplanationClaim, ExplanationFrame, ExplanationIrError, ExplanationReport,
 };
 use causafera_observer_api::EventReference;
+use causafera_persistence::{JournalReader, PageStore};
 use causafera_types::{ExperimentId, SimulationTime, TraceId};
 
-use super::{Observed, ask, walk};
+use super::{Observed, ReplayCache, ask, query, walk};
 use crate::scoped_views::event_reference;
-use crate::{DurableSession, MAX_MATERIAL_SURFACE_TRANSITIONS, RuntimeError, TickEvidence};
+use crate::{EventLookup, MAX_MATERIAL_SURFACE_TRANSITIONS, RuntimeError, TickEvidence};
+
+pub use job::{ExplanationJob, ExplanationQuery};
 
 /// A report whose evidence traces are positions in `events`, counted from one.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,15 +100,23 @@ fn conserved(observed: &Observed, kind: u64) -> Option<EventAddressV1> {
         .map(|witness| witness.address)
 }
 
-impl DurableSession {
-    /// What `tick` showed, replayed; `None` if `cancel` answered `true` first.
+/// What a job reads of the committed history, up to the head it was taken at.
+struct Reading {
+    journal: JournalReader,
+    pages: PageStore,
+    cache: Arc<ReplayCache>,
+    time: SimulationTime,
+    world_seed: u64,
+}
+
+impl Reading {
+    /// What the committed `tick` showed, if the history up to the head holds it.
     fn replayed_tick(
         &self,
         tick: u64,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<Arc<Observed>>, RuntimeError> {
-        let asked =
-            self.read_history(|journal, pages| ask(journal, pages, &self.replayed, tick, cancel))?;
+        let asked = ask(&self.journal, &self.pages, &self.cache, tick, cancel)?;
         if asked.cancelled {
             return Ok(None);
         }
@@ -114,24 +126,26 @@ impl DurableSession {
         Ok(Some(observed))
     }
 
-    fn world_seed(&self) -> Result<u64, RuntimeError> {
-        let state = self.runtime().lock_state()?;
-        Ok(state.config.deterministic.world_seed)
-    }
-
-    /// The tick holding `address`, replayed; holding nothing if no replayable
-    /// tick of this history can. `None` if `cancel` answered `true` first.
+    /// The replay of the tick `address` names: `None` inside if the history has
+    /// no such tick to replay, `None` outside if `cancel` answered `true`.
     fn tick_of(
         &self,
         address: EventAddressV1,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Option<Option<Arc<Observed>>>, RuntimeError> {
         let tick = address.completed_tick;
-        let first = self.read_history(|journal, _| Ok(journal.first_tick()?))?;
-        if tick <= first || tick > self.current_time().raw() {
+        if tick <= self.journal.first_tick()? || tick > self.time.raw() {
             return Ok(Some(None));
         }
         Ok(self.replayed_tick(tick, cancel)?.map(Some))
+    }
+
+    fn event(
+        &self,
+        address: EventAddressV1,
+        cancel: &mut dyn FnMut() -> bool,
+    ) -> Result<EventLookup, RuntimeError> {
+        query::event(&self.journal, &self.pages, &self.cache, address, cancel)
     }
 
     /// Replays back from the head in spans of as many ticks as a material
@@ -146,39 +160,36 @@ impl DurableSession {
         follow: impl Fn(&mut S, S),
         enough: impl Fn(&S) -> bool,
     ) -> Result<Option<(S, bool)>, RuntimeError> {
-        let head = self.current_time().raw();
-        self.read_history(|journal, pages| {
-            // The oldest commit is a state, not a tick that can be replayed.
-            let first = journal.first_tick()?;
-            let oldest = first + 1;
-            let mut collected = S::default();
-            let mut through = head;
-            while through >= oldest {
-                let from = through
-                    .saturating_sub(MAX_MATERIAL_SURFACE_TRANSITIONS as u64 - 1)
-                    .max(oldest);
-                let mut older = S::default();
-                let cancelled = walk(
-                    journal,
-                    pages,
-                    (from, through),
-                    cancel,
-                    &mut |_, observed| {
-                        take(&mut older, observed.evidence);
-                        ControlFlow::Continue(())
-                    },
-                )?;
-                if cancelled {
-                    return Ok(None);
-                }
-                follow(&mut older, collected);
-                collected = older;
-                if from > oldest && enough(&collected) {
-                    return Ok(Some((collected, false)));
-                }
-                through = from - 1;
+        // The oldest commit is a state, not a tick that can be replayed.
+        let first = self.journal.first_tick()?;
+        let oldest = first + 1;
+        let mut collected = S::default();
+        let mut through = self.time.raw();
+        while through >= oldest {
+            let from = through
+                .saturating_sub(MAX_MATERIAL_SURFACE_TRANSITIONS as u64 - 1)
+                .max(oldest);
+            let mut older = S::default();
+            let cancelled = walk(
+                &self.journal,
+                &self.pages,
+                (from, through),
+                cancel,
+                &mut |_, observed| {
+                    take(&mut older, observed.evidence);
+                    ControlFlow::Continue(())
+                },
+            )?;
+            if cancelled {
+                return Ok(None);
             }
-            Ok(Some((collected, first == 0)))
-        })
+            follow(&mut older, collected);
+            collected = older;
+            if from > oldest && enough(&collected) {
+                return Ok(Some((collected, false)));
+            }
+            through = from - 1;
+        }
+        Ok(Some((collected, first == 0)))
     }
 }

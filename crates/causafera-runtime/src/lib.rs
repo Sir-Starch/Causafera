@@ -86,8 +86,8 @@ pub use event_order::{
 pub use experiment::*;
 pub use historical_replay::{
     AddressedExplanation, AncestryCursor, AncestryPage, AncestryStop, ChildCursor, ChildPage,
-    ChildStop, EventLookup, HistoricalEvidence, Parents, QueryBudget, ReplayJob, ReplayOutcome,
-    ReplayStop, ReplayedTick, TickWitnesses, WitnessPage,
+    ChildStop, EventLookup, ExplanationJob, ExplanationQuery, HistoricalEvidence, Parents,
+    QueryBudget, ReplayJob, ReplayOutcome, ReplayStop, ReplayedTick, TickWitnesses, WitnessPage,
 };
 pub use history_transaction::{HistoryCommitPhase, RuntimeHistoryResume};
 pub use hydrology::*;
