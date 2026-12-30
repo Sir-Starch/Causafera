@@ -6,15 +6,21 @@
 //!
 //! Workloads: `w0` (the default recipe), `w1`, `w9`, `w81` (conductive wet
 //! squares), `w256`, `w1m` (conductive wet rectangles of 16 and 32 chunks a
-//! side). The directory should be on the disk whose cost is meant to be counted.
+//! side), `wa` (the bounded actor envelope: nine chunks, eight actors, bootstrap
+//! 512), `w9fine` (`w9` with every cell evaluated fine), and `ws9` and `ws81`
+//! (the same squares dry at genesis, wetted only by the two targeted cells of
+//! the recipe's forcing). The directory should be on the disk whose cost is
+//! meant to be counted.
 //! Every output line is one JSON object: one for each tick, then a summary.
 
 use std::{error::Error, fmt::Write as _, fs, num::NonZeroUsize, path::Path, time::Instant};
 
+use causafera_domains::HydrologyResolutionPolicy;
 use causafera_runtime::{
     ActiveChunkShape, ChunkRectangle, Durability, DurableSession, RuntimeConfig,
-    hydrology_benchmark_config,
+    bootstrap_closure_config, hydrology_benchmark_config,
 };
+use causafera_types::WaterVolume;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -33,8 +39,29 @@ fn config(workload: &str) -> Result<RuntimeConfig> {
             true,
         ))
     };
+    let dry = |radius| -> Result<RuntimeConfig> {
+        let mut config = square(radius);
+        let parameters = config
+            .hydrology
+            .bootstrap_parameters
+            .as_mut()
+            .ok_or("the recipe has no hydrology")?;
+        parameters.initial_surface = WaterVolume::ZERO;
+        parameters.initial_soil = WaterVolume::ZERO;
+        parameters.initial_groundwater = WaterVolume::ZERO;
+        parameters.conveyance_initial_storage = WaterVolume::ZERO;
+        Ok(config)
+    };
     Ok(match workload {
         "w0" => RuntimeConfig::new(20_260_731),
+        "wa" => bootstrap_closure_config(20_260_731),
+        "w9fine" => {
+            let mut config = square(1);
+            config.hydrology.resolution_policy = HydrologyResolutionPolicy::DISABLED;
+            config
+        }
+        "ws9" => dry(1)?,
+        "ws81" => dry(4)?,
         "w1" => hydrology_benchmark_config(0, ActiveChunkShape::Line, true, true),
         "w9" => square(1),
         "w81" => square(4),
