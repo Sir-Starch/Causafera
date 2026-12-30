@@ -125,6 +125,76 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, PageStoreErr
     Ok(Some(bytes))
 }
 
+/// A page set being written. Nothing names it until [`PageWriter::finish`].
+pub struct PageWriter<'a> {
+    store: &'a PageStore,
+    digests: BTreeMap<PageKey, [u8; 32]>,
+    written_pages: usize,
+    reused_pages: usize,
+    written_bytes: u64,
+}
+
+impl PageWriter<'_> {
+    /// Adds one page of the set and makes its object, unless it is held.
+    pub fn put(&mut self, page: &Page) -> Result<(), PageStoreError> {
+        let digest = page.digest();
+        if self.digests.insert(page.key, digest).is_some() {
+            return Err(PageStoreError::DuplicateKey);
+        }
+        if self.digests.len() > MAX_MANIFEST_ENTRIES {
+            return Err(PageStoreError::BadManifest);
+        }
+        let name = object_name(page.key, &digest);
+        let target = self.store.pages.join(&name);
+        let encoded = page.encode()?;
+        // A held object is trusted only if it is the bytes we would write.
+        if read_bounded(&target, MAX_OBJECT_LEN)?.as_deref() == Some(&encoded) {
+            self.reused_pages += 1;
+            return Ok(());
+        }
+        self.store
+            .publish(&OBJECT_STAGES, &target, &name, &encoded)?;
+        self.written_pages += 1;
+        self.written_bytes += encoded.len() as u64;
+        Ok(())
+    }
+
+    /// Writes the manifest of the pages put, which makes the set durable.
+    pub fn finish(self) -> Result<PageWrite, PageStoreError> {
+        let Self {
+            store,
+            digests,
+            written_pages,
+            reused_pages,
+            written_bytes,
+        } = self;
+        let mut outcome = PageWrite {
+            root: page_tree_root(&digests),
+            written_pages,
+            reused_pages,
+            written_bytes,
+        };
+        sync_directory(&store.pages)?;
+        failpoint::reach("objects.directory-synced")?;
+
+        let mut manifest = Vec::with_capacity(HEADER_LEN + digests.len() * ENTRY_LEN);
+        manifest.extend_from_slice(&MANIFEST_MAGIC);
+        manifest.extend_from_slice(&MANIFEST_MAJOR.to_le_bytes());
+        manifest.extend_from_slice(&(digests.len() as u32).to_le_bytes());
+        for (key, digest) in &digests {
+            manifest.extend_from_slice(&key.encode());
+            manifest.extend_from_slice(digest);
+        }
+        let name = hex(&outcome.root);
+        let target = store.manifests.join(&name);
+        store.publish(&MANIFEST_STAGES, &target, &name, &manifest)?;
+        sync_directory(&store.manifests)?;
+        failpoint::reach("manifests.directory-synced")?;
+        outcome.written_bytes += manifest.len() as u64;
+        Ok(outcome)
+    }
+}
+
 impl PageStore {
     /// Opens the store under `root`, creating its directories.
     pub fn open(root: &Path) -> Result<Self, PageStoreError> {
@@ -163,52 +233,22 @@ impl PageStore {
 
     /// Makes the set of pages durable. Objects already held are not rewritten.
     pub fn write(&self, pages: &[Page]) -> Result<PageWrite, PageStoreError> {
-        let mut digests = BTreeMap::new();
+        let mut writer = self.writer();
         for page in pages {
-            if digests.insert(page.key, page.digest()).is_some() {
-                return Err(PageStoreError::DuplicateKey);
-            }
+            writer.put(page)?;
         }
-        if digests.len() > MAX_MANIFEST_ENTRIES {
-            return Err(PageStoreError::BadManifest);
-        }
-        let mut outcome = PageWrite {
-            root: page_tree_root(&digests),
+        writer.finish()
+    }
+
+    /// Takes a set of pages one at a time, so that the caller need not hold it.
+    pub fn writer(&self) -> PageWriter<'_> {
+        PageWriter {
+            store: self,
+            digests: BTreeMap::new(),
             written_pages: 0,
             reused_pages: 0,
             written_bytes: 0,
-        };
-        for page in pages {
-            let name = object_name(page.key, &digests[&page.key]);
-            let target = self.pages.join(&name);
-            let encoded = page.encode()?;
-            // A held object is trusted only if it is the bytes we would write.
-            if read_bounded(&target, MAX_OBJECT_LEN)?.as_deref() == Some(&encoded) {
-                outcome.reused_pages += 1;
-                continue;
-            }
-            self.publish(&OBJECT_STAGES, &target, &name, &encoded)?;
-            outcome.written_pages += 1;
-            outcome.written_bytes += encoded.len() as u64;
         }
-        sync_directory(&self.pages)?;
-        failpoint::reach("objects.directory-synced")?;
-
-        let mut manifest = Vec::with_capacity(HEADER_LEN + digests.len() * ENTRY_LEN);
-        manifest.extend_from_slice(&MANIFEST_MAGIC);
-        manifest.extend_from_slice(&MANIFEST_MAJOR.to_le_bytes());
-        manifest.extend_from_slice(&(digests.len() as u32).to_le_bytes());
-        for (key, digest) in &digests {
-            manifest.extend_from_slice(&key.encode());
-            manifest.extend_from_slice(digest);
-        }
-        let name = hex(&outcome.root);
-        let target = self.manifests.join(&name);
-        self.publish(&MANIFEST_STAGES, &target, &name, &manifest)?;
-        sync_directory(&self.manifests)?;
-        failpoint::reach("manifests.directory-synced")?;
-        outcome.written_bytes += manifest.len() as u64;
-        Ok(outcome)
     }
 
     /// The `(key, digest)` pairs of the manifest named `root`.

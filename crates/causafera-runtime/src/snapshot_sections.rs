@@ -434,17 +434,21 @@ pub fn decode_experiment_recipe_mana_source_receipts_section(
     Ok(receipts)
 }
 
+pub(crate) fn encode_active_chunk(enc: &mut LittleEndianEncoder<'_>, chunk: &ActiveChunkSnapshot) {
+    encode_chart_chunk(enc, chunk.chunk);
+    enc.write_i64(chunk.relevance);
+    enc.write_u8(chunk.level);
+    enc.write_i64(chunk.total_mana);
+    enc.write_u64(chunk.event_count);
+    encode_option_trace(enc, chunk.last_transition);
+}
+
 pub fn encode_spatial_section(snapshot: &SpatialChunkSnapshot) -> Vec<u8> {
     let mut buf = Vec::new();
     let mut enc = LittleEndianEncoder::new(&mut buf);
     enc.write_u64(snapshot.active_chunks.len() as u64);
     for chunk in &snapshot.active_chunks {
-        encode_chart_chunk(&mut enc, chunk.chunk);
-        enc.write_i64(chunk.relevance);
-        enc.write_u8(chunk.level);
-        enc.write_i64(chunk.total_mana);
-        enc.write_u64(chunk.event_count);
-        encode_option_trace(&mut enc, chunk.last_transition);
+        encode_active_chunk(&mut enc, chunk);
     }
     enc.write_u64(snapshot.carrier_adapters.len() as u64);
     for carrier in &snapshot.carrier_adapters {
@@ -2930,7 +2934,10 @@ fn decode_continuity(
     })
 }
 
-fn encode_terrain_carrier(enc: &mut LittleEndianEncoder<'_>, snapshot: &TerrainCarrierSnapshot) {
+pub(crate) fn encode_terrain_carrier(
+    enc: &mut LittleEndianEncoder<'_>,
+    snapshot: &TerrainCarrierSnapshot,
+) {
     encode_chart_chunk(enc, snapshot.chunk);
     enc.write_u8(snapshot.field_extent);
     enc.write_u64(snapshot.world_seed);
@@ -4141,44 +4148,56 @@ pub(crate) fn encode_hydrology_registry(
     enc: &mut LittleEndianEncoder<'_>,
     registry: &crate::HydrologyObjectRegistry,
 ) {
+    let written: Result<(), std::convert::Infallible> =
+        hydrology_registry_pieces(registry, &mut |piece| {
+            piece(enc);
+            Ok(())
+        });
+    let Ok(()) = written;
+}
+
+/// One part of an encoding, handed to whoever holds the buffer.
+pub(crate) type Piece<'a> = dyn Fn(&mut LittleEndianEncoder<'_>) + 'a;
+
+/// The registry's encoding, one length or entry at a time.
+pub(crate) fn hydrology_registry_pieces<E>(
+    registry: &crate::HydrologyObjectRegistry,
+    take: &mut dyn FnMut(&Piece<'_>) -> Result<(), E>,
+) -> Result<(), E> {
     // The registry's four tables. Persisted rather than re-derived, because import
     // has to validate them as bijections against the state they address; deriving
     // them would make that check compare a table with itself.
-    encode_registry_table(enc, registry.cells().len(), |enc| {
-        for (cell, ordinal) in registry.cells() {
+    take(&|enc| enc.write_u64(registry.cells().len() as u64))?;
+    for (cell, ordinal) in registry.cells() {
+        take(&|enc| {
             encode_hydrology_cell(enc, *cell);
             enc.write_u64(*ordinal);
-        }
-    });
-    encode_registry_table(enc, registry.edges().len(), |enc| {
-        for (edge, ordinal) in registry.edges() {
+        })?;
+    }
+    take(&|enc| enc.write_u64(registry.edges().len() as u64))?;
+    for (edge, ordinal) in registry.edges() {
+        take(&|enc| {
             encode_hydrology_cell(enc, edge.low());
             encode_hydrology_cell(enc, edge.high());
             enc.write_u64(*ordinal);
-        }
-    });
-    encode_registry_table(enc, registry.forcing().len(), |enc| {
-        for ((scheduled_tick, forcing_id), ordinal) in registry.forcing() {
+        })?;
+    }
+    take(&|enc| enc.write_u64(registry.forcing().len() as u64))?;
+    for ((scheduled_tick, forcing_id), ordinal) in registry.forcing() {
+        take(&|enc| {
             enc.write_u64(*scheduled_tick);
             enc.write_u64(*forcing_id);
             enc.write_u64(*ordinal);
-        }
-    });
-    encode_registry_table(enc, registry.resolution().len(), |enc| {
-        for (chunk, ordinal) in registry.resolution() {
+        })?;
+    }
+    take(&|enc| enc.write_u64(registry.resolution().len() as u64))?;
+    for (chunk, ordinal) in registry.resolution() {
+        take(&|enc| {
             encode_chart_chunk(enc, *chunk);
             enc.write_u64(*ordinal);
-        }
-    });
-}
-
-fn encode_registry_table(
-    enc: &mut LittleEndianEncoder<'_>,
-    len: usize,
-    write: impl FnOnce(&mut LittleEndianEncoder<'_>),
-) {
-    enc.write_u64(len as u64);
-    write(enc);
+        })?;
+    }
+    Ok(())
 }
 
 pub(crate) fn encode_hydraulic_fraction(

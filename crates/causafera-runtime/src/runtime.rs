@@ -1915,6 +1915,18 @@ impl RuntimeState {
     /// The snapshot with hydrology left empty, for a writer that reads it in
     /// place.
     pub(crate) fn export_without_hydrology(&self) -> RuntimeSnapshotData {
+        let mut data = self.export_without_hydrology_or_terrain();
+        data.spatial.carrier_adapters = self
+            .carrier_adapters
+            .values()
+            .map(TerrainCarrierAdapter::export_snapshot)
+            .collect();
+        data
+    }
+
+    /// For a writer that takes the terrain carriers from the state one at a
+    /// time: they are the largest part of what is left without hydrology.
+    pub(crate) fn export_without_hydrology_or_terrain(&self) -> RuntimeSnapshotData {
         RuntimeSnapshotData {
             hydrology: crate::HydrologyRuntimeState::disabled(),
             recipe: RuntimeRecipeSnapshot {
@@ -1936,11 +1948,7 @@ impl RuntimeState {
                         last_transition: state.last_transition,
                     })
                     .collect(),
-                carrier_adapters: self
-                    .carrier_adapters
-                    .values()
-                    .map(TerrainCarrierAdapter::export_snapshot)
-                    .collect(),
+                carrier_adapters: Vec::new(),
             },
             mana: self.mana.export_snapshot(),
             thermal: ThermalSnapshot {

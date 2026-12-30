@@ -12,7 +12,8 @@ use std::path::Path;
 
 use causafera_core::{CausalHandleTable, CausalTraceSnapshot, EventAddressV1};
 use causafera_persistence::{
-    MAX_PAGE_PAYLOAD, Page, PageKey, PageStore, PageWrite, PersistenceError, page_tree_root,
+    LittleEndianEncoder, MAX_PAGE_PAYLOAD, Page, PageKey, PageStore, PageWrite, PersistenceError,
+    page_tree_root,
 };
 use causafera_types::TraceId;
 
@@ -21,6 +22,7 @@ use crate::{HydrologyRuntimeState, Runtime, RuntimeError, RuntimeSnapshotData, R
 
 mod hydrology;
 mod references;
+mod spatial;
 use references::visit_references;
 
 /// The only page kind so far: a slice of one section.
@@ -58,6 +60,16 @@ const SECTIONS: &[(u16, u16)] = &[
 impl Runtime {
     /// The continuation of a V10 session at its last completed tick.
     pub fn continuation_pages(&self) -> Result<Vec<Page>, RuntimeError> {
+        let mut pages = Vec::new();
+        self.emit_continuation(&mut |page| {
+            pages.push(page);
+            Ok(())
+        })?;
+        Ok(pages)
+    }
+
+    /// Hands [`Self::continuation_pages`] to `sink` one at a time, holding none.
+    pub(crate) fn emit_continuation(&self, sink: &mut PageSink<'_>) -> Result<(), RuntimeError> {
         let state = self.lock_state()?;
         if let Some(error) = state.failure.clone() {
             return Err(error);
@@ -65,24 +77,35 @@ impl Runtime {
         if state.advanced_through != self.current_time() {
             return Err(RuntimeError::PhaseDesynchronized);
         }
-        state.continuation_pages()
+        let Some(table) = state.traces.table() else {
+            return Err(RuntimeError::InvalidSnapshot(
+                "only a V10 session has continuation pages",
+            ));
+        };
+        state.emit_pages(table, sink)
     }
 
     /// The identity of [`Self::continuation_pages`].
     pub fn continuation_root(&self) -> Result<[u8; 32], RuntimeError> {
-        let digests = self
-            .continuation_pages()?
-            .iter()
-            .map(|page| (page.key, page.digest()))
-            .collect();
+        let mut digests = BTreeMap::new();
+        self.emit_continuation(&mut |page| {
+            digests.insert(page.key, page.digest());
+            Ok(())
+        })?;
         Ok(page_tree_root(&digests))
     }
 
     /// Makes the continuation durable under `directory` and returns the root
     /// that names it. Recording which root is current is the caller's.
     pub fn save_continuation(&self, directory: &Path) -> Result<PageWrite, RuntimeError> {
-        let pages = self.continuation_pages()?;
-        Ok(PageStore::open(directory)?.write(&pages)?)
+        self.write_continuation(&PageStore::open(directory)?)
+    }
+
+    /// As [`Self::save_continuation`], into a store already open.
+    pub(crate) fn write_continuation(&self, store: &PageStore) -> Result<PageWrite, RuntimeError> {
+        let mut writer = store.writer();
+        self.emit_continuation(&mut |page| Ok(writer.put(&page)?))?;
+        Ok(writer.finish()?)
     }
 
     /// Resumes the continuation that `root` names under `directory`.
@@ -106,7 +129,12 @@ impl Runtime {
         let mut state = RuntimeState::import_continuation(data, table)?;
         // A page set has one form. Anything import tolerated but would not write
         // itself, such as stray evidence or an unused address, is refused.
-        let written = state.continuation_pages()?;
+        let Some(table) = state.traces.table() else {
+            return Err(RuntimeError::InvalidSnapshot(
+                "only a V10 session has continuation pages",
+            ));
+        };
+        let written = state.pages_over(table)?;
         if written.len() != pages.len() || written.iter().any(|page| !pages.contains(page)) {
             return Err(RuntimeError::InvalidSnapshot(
                 "the page set is not the canonical form of its state",
@@ -121,36 +149,45 @@ impl Runtime {
 }
 
 impl RuntimeState {
-    fn continuation_pages(&self) -> Result<Vec<Page>, RuntimeError> {
-        let Some(table) = self.traces.table() else {
-            return Err(RuntimeError::InvalidSnapshot(
-                "only a V10 session has continuation pages",
-            ));
-        };
-        self.pages_over(table)
-    }
-
     /// The pages of this state with its references resolved by `table`.
     pub(crate) fn pages_over(&self, table: &CausalHandleTable) -> Result<Vec<Page>, RuntimeError> {
+        let mut pages = Vec::new();
+        self.emit_pages(table, &mut |page| {
+            pages.push(page);
+            Ok(())
+        })?;
+        Ok(pages)
+    }
+
+    /// Hands each page of this state to `sink` as soon as it is written.
+    fn emit_pages(
+        &self,
+        table: &CausalHandleTable,
+        sink: &mut PageSink<'_>,
+    ) -> Result<(), RuntimeError> {
         let exported = causafera_core::cost_profile::span("continuation.export");
-        let mut data = self.export_without_hydrology();
+        let mut data = self.export_without_hydrology_or_terrain();
         strip(&mut data);
         drop(exported);
         // Descent is relative to the anchor the state names.
         let anchored = data.physical_counters.latest_mana_trace.is_some()
             && table.anchor() == data.physical_counters.latest_mana_trace;
 
-        let mut pages = Vec::new();
         for &(section, version) in SECTIONS {
             if section == SECTION_EXPERIMENT_MANIFEST && data.experiment_manifest.is_none() {
                 continue;
             }
             if section == HYDROLOGY_SECTION_ID {
                 let _cost = causafera_core::cost_profile::span("continuation.hydrology");
-                pages.extend(hydrology::encode(&self.hydrology, table, anchored)?);
+                hydrology::encode(&self.hydrology, table, anchored, sink)?;
                 continue;
             }
             let _cost = causafera_core::cost_profile::span("continuation.sections");
+            if section == SECTION_SPATIAL_CHUNKS {
+                let out = Sliced::new(sink, page_key(section), version);
+                spatial::encode(&data.spatial, &self.carrier_adapters, table, anchored, out)?;
+                continue;
+            }
             let dictionary = localise(&mut data, section, table, anchored)?;
             let payload = payload(&dictionary, &encode_section(&data, section)?);
             let version = if section == SECTION_RUNTIME_RECIPE {
@@ -158,9 +195,9 @@ impl RuntimeState {
             } else {
                 version
             };
-            push_slices(&mut pages, page_key(section), version, &payload)?;
+            push_slices(sink, page_key(section), version, &payload)?;
         }
-        Ok(pages)
+        Ok(())
     }
 
     /// Drops the handles no saved state would name. A resumed session holds
@@ -284,26 +321,95 @@ fn payload(dictionary: &[(EventAddressV1, bool)], body: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// Adds `payload` under `key` as pages of at most the page cap, numbered by
+/// Takes the pages of a state one at a time.
+type PageSink<'a> = dyn FnMut(Page) -> Result<(), RuntimeError> + 'a;
+
+/// A section written piece by piece and handed on as the pages [`push_slices`]
+/// would cut the whole into, without ever being held whole.
+struct Sliced<'a, 's> {
+    sink: &'a mut PageSink<'s>,
+    key: PageKey,
+    schema_version: u16,
+    pending: Vec<u8>,
+    ordinal: usize,
+}
+
+impl<'a, 's> Sliced<'a, 's> {
+    fn new(sink: &'a mut PageSink<'s>, key: PageKey, schema_version: u16) -> Self {
+        Self {
+            sink,
+            key,
+            schema_version,
+            pending: Vec::new(),
+            ordinal: 0,
+        }
+    }
+
+    /// Starts the section with its dictionary; then come [`Self::write`]s.
+    fn dictionary(&mut self, entries: &[(EventAddressV1, bool)]) -> Result<(), RuntimeError> {
+        self.pending = payload(entries, &[]);
+        self.cut()
+    }
+
+    fn write(&mut self, piece: &Piece<'_>) -> Result<(), RuntimeError> {
+        piece(&mut LittleEndianEncoder::new(&mut self.pending));
+        self.cut()
+    }
+
+    /// Hands on every full page that more bytes follow.
+    fn cut(&mut self) -> Result<(), RuntimeError> {
+        while self.pending.len() > MAX_PAGE_PAYLOAD {
+            let rest = self.pending.split_off(MAX_PAGE_PAYLOAD);
+            let full = std::mem::replace(&mut self.pending, rest);
+            self.hand_on(full)?;
+        }
+        Ok(())
+    }
+
+    fn hand_on(&mut self, payload: Vec<u8>) -> Result<(), RuntimeError> {
+        let page = slice_page(self.key, self.schema_version, self.ordinal, payload)?;
+        self.ordinal += 1;
+        (self.sink)(page)
+    }
+
+    fn finish(mut self) -> Result<(), RuntimeError> {
+        let last = std::mem::take(&mut self.pending);
+        if last.is_empty() {
+            return Ok(());
+        }
+        self.hand_on(last)
+    }
+}
+
+/// Hands on `payload` under `key` as pages of at most the page cap, numbered by
 /// ordinal.
 fn push_slices(
-    pages: &mut Vec<Page>,
+    sink: &mut PageSink<'_>,
     key: PageKey,
     schema_version: u16,
     payload: &[u8],
 ) -> Result<(), RuntimeError> {
     for (ordinal, slice) in payload.chunks(MAX_PAGE_PAYLOAD).enumerate() {
-        pages.push(Page {
-            key: PageKey {
-                page_ordinal: u32::try_from(ordinal)
-                    .map_err(|_| RuntimeError::InvalidSnapshot("a section has too many pages"))?,
-                ..key
-            },
-            schema_version,
-            payload: slice.to_vec(),
-        });
+        sink(slice_page(key, schema_version, ordinal, slice.to_vec())?)?;
     }
     Ok(())
+}
+
+fn slice_page(
+    key: PageKey,
+    schema_version: u16,
+    ordinal: usize,
+    payload: Vec<u8>,
+) -> Result<Page, RuntimeError> {
+    Ok(Page {
+        key: PageKey {
+            page_ordinal: u32::try_from(ordinal)
+                .map_err(|_| RuntimeError::InvalidSnapshot("a section has too many pages"))?,
+            ..key
+        },
+        schema_version,
+        payload,
+    })
 }
 
 fn page_key(section: u16) -> PageKey {

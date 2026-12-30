@@ -15,6 +15,12 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, P3k bounded serialization
+
+- Saving a V10 session no longer builds its page set in memory: pages go to the store as they are
+  written. On the million-cell world one save holds 10 MiB beside the state. Pages and roots are
+  unchanged.
+
 ### Detailed Development: Performance redesign, P6m V10 observer protocol
 
 - The protocol carries a V10 explanation with the events it cites (query kind 8), and the

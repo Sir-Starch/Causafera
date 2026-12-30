@@ -13,7 +13,7 @@ use std::path::Path;
 use causafera_persistence::group_commit::GroupJournal;
 use causafera_persistence::{
     Journal, JournalEntry, JournalError, JournalIdentity, JournalTick, Page, PageStore,
-    PageStoreError, PageWrite, ScrubError, ScrubReport, failpoint, page_tree_root,
+    PageStoreError, PageWrite, ScrubError, ScrubReport, failpoint,
 };
 
 use crate::historical_replay::ReplayCache;
@@ -386,21 +386,17 @@ impl DurableSession {
 
     fn commit(&mut self, tick: u64) -> Result<(), RuntimeError> {
         failpoint::reach("tick.computed").map_err(PageStoreError::from)?;
-        let pages: Vec<Page> = self.runtime.continuation_pages()?;
-        let cost = causafera_core::cost_profile::span("durable.root");
         let checkpoint = tick.is_multiple_of(self.checkpoint_interval);
         let (root, written) = if checkpoint {
-            let written = self.pages.write(&pages)?;
+            let written = self.runtime.write_continuation(&self.pages)?;
             (written.root, WriteReport::pages(written, 1))
         } else {
-            let digests = pages.iter().map(|page| (page.key, page.digest())).collect();
             let row_only = WriteReport {
                 journal_rows: 1,
                 ..WriteReport::default()
             };
-            (page_tree_root(&digests), row_only)
+            (self.runtime.continuation_root()?, row_only)
         };
-        drop(cost);
         let _cost = causafera_core::cost_profile::span("durable.journal");
         match self.commits.as_mut() {
             Some(Commits::Direct(journal)) => {

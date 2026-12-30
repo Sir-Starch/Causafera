@@ -16,7 +16,7 @@ use causafera_persistence::{
 };
 use causafera_types::{ChartChunkCoord, ChunkCoord, SpatialChartId, TraceId, WaterVolume};
 
-use super::{Stored, dictionary, payload, push_slices};
+use super::{PageSink, Sliced, Stored, dictionary, payload, push_slices};
 use crate::snapshot_sections::*;
 use crate::{HydrologyRuntimeState, RuntimeError};
 
@@ -73,13 +73,13 @@ fn chunk_of(key: PageKey) -> ChartChunkCoord {
     )
 }
 
-struct Writer<'a> {
+struct Writer<'a, 's> {
     table: &'a CausalHandleTable,
     anchored: bool,
-    pages: Vec<Page>,
+    sink: &'a mut PageSink<'s>,
 }
 
-impl Writer<'_> {
+impl Writer<'_, '_> {
     /// `write` runs twice: once to learn what it refers to, then to write the
     /// references as indices of that dictionary.
     fn body(
@@ -101,7 +101,17 @@ impl Writer<'_> {
     }
 
     fn whole(&mut self, kind: u16, payload: Vec<u8>) -> Result<(), RuntimeError> {
-        push_slices(&mut self.pages, key(kind), LAYOUT_VERSION, &payload)
+        push_slices(self.sink, key(kind), LAYOUT_VERSION, &payload)
+    }
+
+    /// The registry, which grows with every cell of the world and so is never
+    /// held whole.
+    fn registry(&mut self, registry: &crate::HydrologyObjectRegistry) -> Result<(), RuntimeError> {
+        let mut out = Sliced::new(self.sink, key(REGISTRY), LAYOUT_VERSION);
+        // Nothing here refers to an event.
+        out.dictionary(&[])?;
+        hydrology_registry_pieces(registry, &mut |piece| out.write(piece))?;
+        out.finish()
     }
 
     fn chunk(
@@ -113,12 +123,11 @@ impl Writer<'_> {
         if payload.len() > MAX_PAGE_PAYLOAD {
             return Err(RuntimeError::InvalidSnapshot("a chunk page is too large"));
         }
-        self.pages.push(Page {
+        (self.sink)(Page {
             key: chunk_key(kind, chunk),
             schema_version: LAYOUT_VERSION,
             payload,
-        });
-        Ok(())
+        })
     }
 }
 
@@ -176,7 +185,8 @@ pub(super) fn encode(
     state: &HydrologyRuntimeState,
     table: &CausalHandleTable,
     anchored: bool,
-) -> Result<Vec<Page>, RuntimeError> {
+    sink: &mut PageSink<'_>,
+) -> Result<(), RuntimeError> {
     let HydrologyRuntimeState {
         enabled,
         fields,
@@ -198,7 +208,7 @@ pub(super) fn encode(
     let mut writer = Writer {
         table,
         anchored,
-        pages: Vec::new(),
+        sink,
     };
     let head = writer.body(|enc, reference| {
         encode_bool(enc, *enabled);
@@ -213,16 +223,13 @@ pub(super) fn encode(
     })?;
     writer.whole(HEAD, head)?;
     if !enabled {
-        return Ok(writer.pages);
+        return Ok(());
     }
     writer.whole(
         BOUNDARIES,
         unreferenced(|enc| encode_hydrology_boundaries(enc, boundaries)),
     )?;
-    writer.whole(
-        REGISTRY,
-        unreferenced(|enc| encode_hydrology_registry(enc, registry)),
-    )?;
+    writer.registry(registry)?;
 
     for (&chunk, field) in fields.fields() {
         let values = unreferenced(|enc| {
@@ -281,7 +288,7 @@ pub(super) fn encode(
         })?;
         writer.chunk(EDGE_ORIGINS, chunk, origins)?;
     }
-    Ok(writer.pages)
+    Ok(())
 }
 
 fn write_storage(enc: &mut LittleEndianEncoder<'_>, storage: HydrologyCellStorage) {

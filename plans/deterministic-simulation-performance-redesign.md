@@ -1779,7 +1779,7 @@ that ticks and explains at once. P6 stays unchecked for it.
 - [ ] P2: P2a (`74e819e`), P2b (`3a41976`), P2c1 (`f0a0f01`), P2c2 (`67c5afa`), P2c3 (`e87d71b`),
   P2d1 (`d40edfd`), P2d2 (`131367a`), P2d3 (`4d143ea`) and P2e (`0abf5ff`) complete; P2 is closed
   with the carry-overs of D34. P2f fixed unbounded handle growth (see "P2f execution").
-- [ ] P3: in progress (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
+- [ ] P3: in progress; P3k brings serialization scratch within 16 MiB (see "P3k execution"). (P3f, `88e29db`, paged hydrology; P3h, `ecb5f96`, one-pass reference
   resolution); page tree, page codec and V10 save/resume complete (see "P3a and P3b
   execution" and "P3c execution"); P3i compresses stored pages.
 - [x] P4: P4a (`aec2da6`, commit journal), P4b (`bb01dd1`, durable V10 session), P4c (`55ba0c3`,
@@ -3322,3 +3322,28 @@ Three tests, no change of behaviour; each passed when first run.
 Checkpoint `95c2498`. Runtime library tests 223 passed, 0 failed, 2 ignored; `durable_session` 17/17;
 `history_queries` 22/22; clippy `-D warnings` and `cargo fmt --check` clean. Test files only, so the
 full suite was last run at P6m.
+
+### P3k execution: pages go to the store as they are written (2026-12-30)
+
+The page set was built whole in memory before the store or the root took it. On the wet 32 by 32
+chunk world it is about 520 MiB. Now each page is handed on as soon as it is encoded: `PageStore`
+has a writer that takes one page at a time and names the set at the end, and the durable commit, the
+continuation root and `save_continuation` use it. Two sections that were still large on their own
+are cut as they are written, the hydrology registry (about 75 MiB) and the spatial section, whose
+terrain carriers are also no longer copied out of the state first.
+
+Measured with a counting allocator around one call on that world, release, one run each, zstd's own
+C allocations not counted:
+
+| Call | Scratch before | With pages handed on | With both sections cut | Time |
+|---|---:|---:|---:|---:|
+| `save_continuation`, first write | not measured | 66 MiB | 10 MiB | 1,090 ms |
+| `continuation_root` | not measured | 66 MiB | 10 MiB | 388 ms |
+
+`page_scratch` holds the bound on 81 chunks: before the change one save held 44,879,423 bytes for
+43,220,690 bytes of pages (RED), and now both calls stay under 16 MiB. Page bytes and roots are
+unchanged (`v10_reference`).
+
+The other sections are still copied out of the state and encoded whole. On this world they are small
+(all under 2 MiB); a world in which mana or thermal fields are resident everywhere would need the
+same treatment for them. Opening still holds the whole page set, which the clause does not cover.
