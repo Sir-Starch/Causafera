@@ -233,7 +233,17 @@ fn a_v9_bundle_is_upgraded_and_goes_on() {
     let temp = TempDir::new("upgrade");
     let source = temp.join("v9");
     let path = temp.join("v10");
-    succeeded(&["run", "--seed", "3", "--ticks", "5", "--history", &source]);
+    succeeded(&[
+        "run",
+        "--history-format",
+        "v9",
+        "--seed",
+        "3",
+        "--ticks",
+        "5",
+        "--history",
+        &source,
+    ]);
 
     let upgraded = succeeded(&["upgrade-to-v10", "--source", &source, "--path", &path]);
     assert_eq!(field(&upgraded, "fork_tick"), "5");
@@ -302,7 +312,15 @@ fn what_cannot_be_answered_is_refused() {
     failed(&["create", "--path", &temp.join("unnamed")]);
 
     let bundle = temp.join("bundle");
-    succeeded(&["save", "--ticks", "1", "--path", &bundle]);
+    succeeded(&[
+        "save",
+        "--history-format",
+        "v9",
+        "--ticks",
+        "1",
+        "--path",
+        &bundle,
+    ]);
     let v9 = failed(&["open", "--path", &bundle]);
     assert!(v9.contains("journal"), "{v9}");
 
@@ -362,4 +380,59 @@ fn a_tick_is_listed_a_page_at_a_time() {
     assert_eq!(fields(&first, "event"), all[..2]);
     assert_eq!(fields(&second, "event"), all[2..4]);
     assert_eq!(field(&second, "events"), all.len().to_string());
+}
+
+/// New worlds are V10 (plan P11); V9 is asked for by name.
+#[test]
+fn run_and_save_make_v10_histories_unless_v9_is_asked_for() {
+    let temp = TempDir::new("default-format");
+    let saved = temp.join("saved");
+    let made = succeeded(&["save", "--seed", "3", "--ticks", "4", "--path", &saved]);
+    assert_eq!(field(&made, "format"), "v10");
+    let resumed = succeeded(&["resume", "--path", &saved, "--ticks", "2"]);
+    assert_eq!(field(&resumed, "format"), "v10");
+
+    let transient = succeeded(&["run", "--seed", "3", "--ticks", "6"]);
+    assert_eq!(field(&transient, "history_status"), "temporary");
+    let kept = temp.join("kept");
+    let retained = succeeded(&["run", "--seed", "3", "--ticks", "6", "--history", &kept]);
+    assert_eq!(field(&retained, "history_status"), "retained");
+    for key in ["continuation", "physical"] {
+        assert_eq!(field(&transient, key), field(&retained, key), "{key}");
+        assert_eq!(field(&transient, key), field(&resumed, key), "{key}");
+    }
+
+    // The world is V9's world. A V10 history does not carry V9's running
+    // counters through a save, so only an unbroken run is compared by them.
+    let legacy = succeeded(&[
+        "run",
+        "--seed",
+        "3",
+        "--ticks",
+        "6",
+        "--history-format",
+        "v9",
+    ]);
+    for key in [
+        "ticks",
+        "physical_events",
+        "mana_changes",
+        "mana_total",
+        "mana_maximum",
+        "resolution_level",
+    ] {
+        assert_eq!(field(&legacy, key), field(&transient, key), "{key}");
+    }
+
+    // Nothing is written over.
+    let occupied = failed(&["save", "--ticks", "1", "--path", &saved]);
+    assert!(occupied.contains("is not empty"), "{occupied}");
+    let file = temp.join("file");
+    std::fs::write(&file, b"data").unwrap();
+    let not_a_directory = failed(&["save", "--ticks", "1", "--path", &file]);
+    assert!(
+        not_a_directory.contains("not a directory"),
+        "{not_a_directory}"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"data");
 }

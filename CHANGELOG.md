@@ -15,6 +15,14 @@ This project follows a structured changelog format. Each entry includes:
 
 ## Unreleased
 
+### Detailed Development: Performance redesign, V10 is the default
+
+- `run` and `save` make V10 histories. `--history-format v9` keeps the legacy runtime and bundle, and
+  `resume` recognizes either.
+- The world is the same: an unbroken V10 run and a V9 run of one seed agree on their counts and mana
+  totals. The digest printed by a V9 run is replaced by the `continuation` and `physical` roots.
+- A V10 history does not report ticks lost to a crash, and its running counts are not saved.
+
 ### Detailed Development: Performance redesign, the desktop observer runs V10
 
 - The desktop session runs the continuation runtime, with its journal in a temporary directory. A

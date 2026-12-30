@@ -44,20 +44,21 @@ pub enum Commands {
     },
     /// Run the causal simulation for a bounded number of ticks.
     ///
-    /// The history lives in a temporary store unless `--history` names a bundle
-    /// directory to keep it in.
+    /// Nothing is kept unless `--history` names a directory to keep it in.
     Run {
         #[arg(long, default_value_t = 0)]
         seed: u64,
         #[arg(long, default_value_t = 100)]
         ticks: u64,
-        /// Keep the run's durable history in a new bundle at this path.
+        /// Keep the run's durable history in a new directory at this path.
         #[arg(long)]
         history: Option<String>,
         #[arg(long, value_enum, default_value_t = DurabilityArg::Group)]
         durability: DurabilityArg,
+        #[arg(long, value_enum, default_value_t = history::FormatArg::V10)]
+        history_format: history::FormatArg,
     },
-    /// Run, then save the session as a new bundle directory.
+    /// Run, then save the session as a new history directory.
     ///
     /// The directory is created before the first tick and must not exist yet
     /// (or must be empty). `--ticks 0` saves tick zero.
@@ -70,6 +71,8 @@ pub enum Commands {
         path: String,
         #[arg(long, value_enum, default_value_t = DurabilityArg::Group)]
         durability: DurabilityArg,
+        #[arg(long, value_enum, default_value_t = history::FormatArg::V10)]
+        history_format: history::FormatArg,
     },
     /// Open a saved bundle, report what a crash cost it, and continue running.
     ///
@@ -84,7 +87,7 @@ pub enum Commands {
         #[arg(long)]
         migrate_to: Option<String>,
     },
-    /// Carry a V9 bundle on as a new experimental V10 history. The bundle is
+    /// Carry a V9 bundle on as a new V10 history. The bundle is
     /// only read.
     UpgradeToV10(history::UpgradeArgs),
     /// Say what an upgraded V10 history was made from.
@@ -92,7 +95,7 @@ pub enum Commands {
         #[arg(long)]
         path: std::path::PathBuf,
     },
-    /// Create an experimental V10 history, run it and save it.
+    /// Create a V10 history, run it and save it.
     Create(history::CreateArgs),
     /// Open a V10 history, verify it and report what that read.
     Open {
@@ -189,9 +192,15 @@ fn run() -> Result<(), CliError> {
             ticks,
             history,
             durability,
+            history_format,
         } => {
             if ticks == 0 {
                 return Err(RuntimeError::InvalidTickCount { ticks }.into());
+            }
+            if let history::FormatArg::V10 = history_format {
+                let history = history.as_deref().map(std::path::Path::new);
+                history::run(seed, ticks, history, durability)?;
+                return Ok(());
             }
             let snapshot = if let Some(history) = &history {
                 bundles::create_run_and_save(seed, ticks, history, durability)?
@@ -226,9 +235,15 @@ fn run() -> Result<(), CliError> {
             ticks,
             path,
             durability,
-        } => {
-            bundles::create_run_and_save(seed, ticks, &path, durability)?;
-        }
+            history_format,
+        } => match history_format {
+            history::FormatArg::V10 => {
+                history::save(seed, ticks, std::path::Path::new(&path), durability)?;
+            }
+            history::FormatArg::V9 => {
+                bundles::create_run_and_save(seed, ticks, &path, durability)?;
+            }
+        },
         Commands::Resume {
             path,
             ticks,
@@ -378,6 +393,8 @@ pub enum CliError {
     LegacySnapshotFile { path: String },
     #[error("{path} is not empty")]
     DirectoryNotEmpty { path: String },
+    #[error("{path} exists and is not a directory")]
+    NotADirectory { path: String },
     #[error("{path} is a V10 history, not a legacy snapshot")]
     NotALegacySnapshot { path: String },
     #[error("the query was cancelled")]

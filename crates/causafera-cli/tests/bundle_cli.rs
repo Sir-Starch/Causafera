@@ -87,11 +87,21 @@ fn save_creates_the_complete_layout_and_resume_continues_the_run() {
         // Given
         let temp = TempDir::new(&format!("save-{durability}"));
         let bundle = temp.join("bundle");
-        let control = succeeded(&causafera(&["run", "--seed", "3", "--ticks", "50"]));
+        let control = succeeded(&causafera(&[
+            "run",
+            "--history-format",
+            "v9",
+            "--seed",
+            "3",
+            "--ticks",
+            "50",
+        ]));
 
         // When: 40 ticks are saved, and the bundle is resumed for ten more.
         let saved = succeeded(&causafera(&[
             "save",
+            "--history-format",
+            "v9",
             "--seed",
             "3",
             "--ticks",
@@ -134,6 +144,8 @@ fn a_second_resume_continues_from_the_first() {
     let bundle = temp.join("bundle");
     succeeded(&causafera(&[
         "save",
+        "--history-format",
+        "v9",
         "--seed",
         "4",
         "--ticks",
@@ -157,7 +169,15 @@ fn a_second_resume_continues_from_the_first() {
         "--ticks",
         "0",
     ]));
-    let control = succeeded(&causafera(&["run", "--seed", "4", "--ticks", "30"]));
+    let control = succeeded(&causafera(&[
+        "run",
+        "--history-format",
+        "v9",
+        "--seed",
+        "4",
+        "--ticks",
+        "30",
+    ]));
     assert_eq!(field(&third, "resumed_at"), "30");
     assert_eq!(field(&third, "digest"), field(&control, "digest"));
 }
@@ -168,6 +188,8 @@ fn save_never_overwrites_an_existing_path() {
     let bundle = temp.join("bundle");
     succeeded(&causafera(&[
         "save",
+        "--history-format",
+        "v9",
         "--ticks",
         "2",
         "--path",
@@ -180,6 +202,8 @@ fn save_never_overwrites_an_existing_path() {
     for target in [&bundle, &file] {
         let error = failed(&causafera(&[
             "save",
+            "--history-format",
+            "v9",
             "--ticks",
             "2",
             "--path",
@@ -294,7 +318,15 @@ fn resume_reports_the_ticks_a_crash_lost() {
     assert_eq!(field(&resumed, "resumed_at"), "5");
     assert_eq!(field(&resumed, "lost_ticks"), "1");
     assert_ne!(field(&resumed, "lost_generations"), "none");
-    let control = succeeded(&causafera(&["run", "--seed", "6", "--ticks", "6"]));
+    let control = succeeded(&causafera(&[
+        "run",
+        "--history-format",
+        "v9",
+        "--seed",
+        "6",
+        "--ticks",
+        "6",
+    ]));
     assert_eq!(field(&resumed, "digest"), field(&control, "digest"));
     println!(
         "MARKER:cli_crash lost_ticks=1 lost_generations={}",
@@ -307,11 +339,21 @@ fn run_keeps_its_history_only_when_asked() {
     let temp = TempDir::new("run");
     let bundle = temp.join("bundle");
 
-    let transient = succeeded(&causafera(&["run", "--seed", "7", "--ticks", "6"]));
+    let transient = succeeded(&causafera(&[
+        "run",
+        "--history-format",
+        "v9",
+        "--seed",
+        "7",
+        "--ticks",
+        "6",
+    ]));
     assert_eq!(field(&transient, "history_status"), "temporary");
 
     let retained = succeeded(&causafera(&[
         "run",
+        "--history-format",
+        "v9",
         "--seed",
         "7",
         "--ticks",
@@ -338,6 +380,8 @@ fn resume_refuses_a_damaged_bundle() {
     let bundle = temp.join("bundle");
     succeeded(&causafera(&[
         "save",
+        "--history-format",
+        "v9",
         "--ticks",
         "3",
         "--path",

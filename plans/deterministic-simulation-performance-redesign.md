@@ -1825,6 +1825,19 @@ the session. Choices made:
   job form is still owed to the first host that does. Explanations take up to 2 s here, which the
   interface waits for.
 
+### D54 — V10 is the default of `run` and `save` (2026-12-30)
+
+D50 held the switch for the laboratory, the desktop observer and the job form of explanations. The
+first two run V10 (D52, D53). No host ticks and explains at once, and the command line prints no
+explanation in either format, so D48 does not hold anything a user of `run` or `save` had. The W9
+gates pass. `--history-format v9` keeps legacy create and resume for compatibility tests.
+
+What a user of the default loses against V9, stated rather than matched: the count of traces (V10
+numbers events by address), the report of ticks a crash lost (an uncommitted tick leaves nothing in
+the journal) and running event counts across a save (they are telemetry, outside the continuation
+state). The unmet per-cell memory clause (D45) is a size, not a preservation or a W9 gate, and does
+not hold the switch.
+
 ## Progress
 
 - [x] Orient at clean `main` / `e0a35b9`; inspect merged PR #41 scope and implementation history.
@@ -1880,8 +1893,10 @@ the session. Choices made:
   0 failed, 7 ignored; clippy, `fmt --check`, `git diff --check`, `pnpm lint`, `typecheck`, `build`
   and `smoke` (55 checks) pass; the six source-audit failures of this environment are unchanged.
   The V9 default of `run` and `save` is the next change.
+- [x] P11: `run` and `save` make V10 histories (D54). `history_cli.rs` compares the default run
+  with a kept one, a saved-and-resumed one and a V9 run of the same seed.
 - [ ] P11: the final campaign ran (see "P11 final campaign"); every timing, size and parallel gate
-  is met, the per-cell memory clause is not (D45), and V10 is not the default (D50).
+  is met, the per-cell memory clause is not (D45). V10 is the default (D54).
 
 ### Execution record (2026-11-15)
 

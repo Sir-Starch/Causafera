@@ -45,44 +45,10 @@ CLI names and rendered summaries are non-authoritative developer metadata. Wall-
 ### Saving and resuming a run
 
 ```text
-cargo run -p causafera-cli -- save --seed 42 --ticks 1000 --path run.bundle
-cargo run -p causafera-cli -- resume --path run.bundle --ticks 1000
-cargo run -p causafera-cli -- run --seed 42 --ticks 1000 --history run.bundle --durability every-tick
-```
-
-A saved run is a **bundle directory**, not a file: the whole causal and evidence history
-(`catalog.sqlite`, `segments/`), a checkpoint of the bounded state, and a portable snapshot of it
-(`checkpoints/`, `snapshots/`). `save` creates it before the first tick and refuses any path that
-already holds data. `resume` opens it, restores the latest checkpoint, re-executes and checks every
-durable tick after that checkpoint, and then continues, appending to the same bundle and saving
-again; running `resume --ticks 100` twice is therefore 200 ticks of progress, where the legacy
-single-file snapshot started from the same point both times. For an existing bundle, `--ticks 0`
-only opens and verifies.
-
-Durability is `group` by default (published when 32 ticks or 250 ms have accumulated, so a crash can
-lose the last group) or `every-tick` (nothing reported as done is lost). `resume` prints
-`lost_ticks` and `lost_generations` for the ticks a crash had flushed but not published; they are
-reported, never promoted, and the resumed run simulates them again identically. A legacy
-single-file snapshot cannot be resumed in place. Convert an accepted schema-8 file with
-`cargo run -p causafera-cli -- resume --path legacy.otps --migrate-to run.bundle --ticks 0`.
-Migration validates the source, copies its complete causal graph and available legacy receipts,
-and publishes a new bundle with a catalog-bound proof of the source and destination identities.
-The source remains unchanged; rerunning the same conversion opens the existing bundle without
-duplicating records. The proof names gaps in typed legacy evidence, so a complete causal graph
-does not imply complete historical Explanation. `run` and `lab` keep their history in a temporary
-store unless `run --history` names a bundle.
-
-### Experimental V10 histories
-
-A V10 history is a directory with a commit journal (`journal.sqlite`) and the pages of its
-checkpoints. It is experimental, and it does not keep why anything happened. The reasons are recomputed by replay when asked. The library
-(`DurableSession::hydrology_explanation` and its thermal, bootstrap-record and material-surface-loop
-siblings) explains the state after the last tick in the claims V9 makes; no command prints them.
-
-```text
-cargo run -p causafera-cli -- create --history-format v10 --path run.v10 --seed 42 --ticks 1000
+cargo run -p causafera-cli -- save --seed 42 --ticks 1000 --path run.v10
 cargo run -p causafera-cli -- open --path run.v10
 cargo run -p causafera-cli -- resume --path run.v10 --ticks 1000
+cargo run -p causafera-cli -- run --seed 42 --ticks 1000 --history run.v10 --durability every-tick
 cargo run -p causafera-cli -- history tick --path run.v10 --tick 500
 cargo run -p causafera-cli -- history event --path run.v10 --event <address>
 cargo run -p causafera-cli -- history parents --path run.v10 --event <address>
@@ -92,11 +58,49 @@ cargo run -p causafera-cli -- history evidence --path run.v10 --tick 500
 cargo run -p causafera-cli -- archive verify --full --path run.v10
 ```
 
-`create`, `open` and `resume` print two identities. `continuation` covers everything that decides
-what happens next, event references included. `physical` covers only where matter, water, heat, mana
-and bodies are, so a V9 and a V10 session of one world, or two histories that reached the same
-values, agree on it; `physical_roots` in the library gives one root per domain, which says where two
-worlds differ.
+A saved run is a **V10 history**: a directory with a commit journal (`journal.sqlite`) and the pages
+of its checkpoints. It does not keep why anything happened; the reasons are recomputed by replay when
+asked. `save`, `run --history` and `create --history-format v10` make one and refuse a directory that
+holds anything. `resume --ticks 100` run twice is 200 ticks of progress. Without `--history`, `run`
+keeps nothing.
+
+Durability is `group` by default (ticks are committed in groups of at most 32, so a crash can lose
+the last group) or `every-tick`. A lost tick leaves no trace in the journal: `resume` goes on from the
+last committed one and simulates the rest again identically, without saying how many there were.
+
+`run` and `save` print two identities. `continuation` covers everything that decides what happens
+next, event references included. `physical` covers only where matter, water, heat, mana and bodies
+are, so a V9 and a V10 session of one world, or two histories that reached the same values, agree on
+it; `physical_roots` in the library gives one root per domain, which says where two worlds differ.
+Running counts such as `physical_events` are not part of a saved state, so they cover one unbroken
+run. The explanation library (`DurableSession::hydrology_explanation` and its thermal,
+bootstrap-record and material-surface-loop siblings) explains the state after the last tick in the
+claims V9 makes; no command prints them.
+
+### V9 bundles
+
+`--history-format v9` makes `run` and `save` use the legacy runtime, for comparison with older runs.
+`resume` recognizes which kind of history a path holds.
+
+```text
+cargo run -p causafera-cli -- save --history-format v9 --seed 42 --ticks 1000 --path run.bundle
+cargo run -p causafera-cli -- resume --path run.bundle --ticks 1000
+```
+
+A bundle keeps the whole causal and evidence history (`catalog.sqlite`, `segments/`), a checkpoint
+of the bounded state, and a portable snapshot of it (`checkpoints/`, `snapshots/`). `resume`
+restores the latest checkpoint, re-executes and checks every durable tick after it, and appends to
+the same bundle. It prints `lost_ticks` and `lost_generations` for the ticks a crash had flushed but
+not published; they are reported, never promoted, and simulated again identically. A legacy
+single-file snapshot cannot be resumed in place. Convert an accepted schema-8 file with
+`cargo run -p causafera-cli -- resume --path legacy.otps --migrate-to run.bundle --ticks 0`.
+Migration validates the source, copies its complete causal graph and available legacy receipts, and
+publishes a new bundle with a catalog-bound proof of the source and destination identities. The
+source remains unchanged; rerunning the same conversion opens the existing bundle without
+duplicating records. The proof names gaps in typed legacy evidence, so a complete causal graph does
+not imply complete historical Explanation.
+
+### Histories and upgrades
 
 `create` refuses a directory that is not empty. `create` and `resume` save the head, so the next
 `open` replays nothing; `--durability` and the 32-tick bound of `group` mean the same as for

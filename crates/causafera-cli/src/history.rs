@@ -1,5 +1,6 @@
-//! Experimental V10 histories: a directory holding a commit journal and the
-//! pages of its checkpoints. V9 bundles are handled by [`crate::bundles`].
+//! V10 histories, what `run`, `save` and `create` make: a directory holding a
+//! commit journal and the pages of its checkpoints. V9 bundles, made when asked
+//! for by name, are handled by [`crate::bundles`].
 
 use std::fs;
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -7,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use causafera_core::EventAddressV1;
 use causafera_runtime::{
-    AncestryStop, ChildStop, DEFAULT_CHECKPOINT_INTERVAL, Durability, DurableSession, EventLookup,
-    QueryBudget, RuntimeConfig, UpgradeProof, Witness, upgrade_bundle_to_v10,
+    AncestryStop, AuditTap, ChildStop, DEFAULT_CHECKPOINT_INTERVAL, Durability, DurableSession,
+    EventLookup, QueryBudget, Runtime, RuntimeConfig, UpgradeProof, Witness, upgrade_bundle_to_v10,
 };
 use clap::{Args, Subcommand, ValueEnum};
 
@@ -22,9 +23,19 @@ pub enum HistoryFormat {
     V10,
 }
 
+/// Which kind of history `run` and `save` make.
+#[derive(Clone, Copy, Default, ValueEnum)]
+pub enum FormatArg {
+    /// The continuation runtime. The default.
+    #[default]
+    V10,
+    /// The legacy runtime and its bundle, for comparison with older runs.
+    V9,
+}
+
 #[derive(Args)]
 pub struct CreateArgs {
-    /// The format of the new history; only the experimental V10 is offered.
+    /// The format of the new history; only V10 is offered.
     #[arg(long, value_enum)]
     history_format: HistoryFormat,
     /// A directory that does not exist yet or is empty.
@@ -144,27 +155,101 @@ pub enum ArchiveCommand {
     },
 }
 
-pub fn create(args: &CreateArgs) -> Result<(), CliError> {
-    let HistoryFormat::V10 = args.history_format;
-    let occupied = match fs::read_dir(&args.path) {
+/// A new V10 history at `path`, which must be empty or not exist.
+fn start(path: &Path, seed: u64, checkpoint_interval: u64) -> Result<DurableSession, CliError> {
+    let occupied = match fs::read_dir(path) {
         Ok(mut entries) => entries.next().is_some(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
+            return Err(CliError::NotADirectory {
+                path: path.display().to_string(),
+            });
+        }
         Err(error) => return Err(error.into()),
     };
     if occupied {
         return Err(CliError::DirectoryNotEmpty {
-            path: args.path.display().to_string(),
+            path: path.display().to_string(),
         });
     }
-    let mut session = DurableSession::create(
-        &args.path,
-        RuntimeConfig::new(args.seed),
-        args.checkpoint_interval,
-    )?;
+    Ok(DurableSession::create(
+        path,
+        RuntimeConfig::new(seed),
+        checkpoint_interval,
+    )?)
+}
+
+pub fn create(args: &CreateArgs) -> Result<(), CliError> {
+    let HistoryFormat::V10 = args.history_format;
+    let mut session = start(&args.path, args.seed, args.checkpoint_interval)?;
     advance(&mut session, args.ticks, args.durability)?;
     println!(
         "history_status=created format=v10 path={} tick={} continuation={} physical={}",
         args.path.display(),
+        session.current_time().raw(),
+        hex(&session.continuation_root()?),
+        hex(&session.physical_roots()?.root),
+    );
+    Ok(())
+}
+
+/// `run`: the world of `seed` advanced `ticks`, kept at `history` if named.
+pub fn run(
+    seed: u64,
+    ticks: u64,
+    history: Option<&Path>,
+    durability: DurabilityArg,
+) -> Result<(), CliError> {
+    let (counts, continuation, physical) = if let Some(path) = history {
+        let mut session = start(path, seed, DEFAULT_CHECKPOINT_INTERVAL)?;
+        advance(&mut session, ticks, durability)?;
+        (
+            session.observer_scoped_summary()?.summary,
+            session.continuation_root()?,
+            session.physical_roots()?.root,
+        )
+    } else {
+        let mut runtime = Runtime::new_continuation(RuntimeConfig::new(seed), AuditTap::None)?;
+        for _ in 0..ticks {
+            runtime.advance_tick()?;
+        }
+        (
+            runtime.observer_scoped_summary()?.summary,
+            runtime.continuation_root()?,
+            runtime.physical_roots()?.root,
+        )
+    };
+    println!("simulation_status=ok strict_mode=true format=v10");
+    println!(
+        "ticks={} physical_events={} mana_changes={} resolution_transitions={}",
+        counts.time.raw(),
+        counts.physical_events,
+        counts.mana_cell_changes,
+        counts.resolution_transitions,
+    );
+    println!(
+        "mana_total={} mana_maximum={} resolution_relevance={} resolution_level={} continuation={} physical={}",
+        counts.mana_total,
+        counts.mana_maximum,
+        counts.resolution_relevance,
+        counts.resolution_level,
+        hex(&continuation),
+        hex(&physical),
+    );
+    match history {
+        Some(path) => println!("history_status=retained path={}", path.display()),
+        None => println!("history_status=temporary"),
+    }
+    Ok(())
+}
+
+/// `save`: a run that is kept. `ticks` may be zero, which saves tick zero.
+pub fn save(seed: u64, ticks: u64, path: &Path, durability: DurabilityArg) -> Result<(), CliError> {
+    let mut session = start(path, seed, DEFAULT_CHECKPOINT_INTERVAL)?;
+    advance(&mut session, ticks, durability)?;
+    println!(
+        "snapshot_status=ok format=v10 path={} ticks={} continuation={} physical={}",
+        path.display(),
         session.current_time().raw(),
         hex(&session.continuation_root()?),
         hex(&session.physical_roots()?.root),
